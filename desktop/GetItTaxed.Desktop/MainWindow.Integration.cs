@@ -204,6 +204,8 @@ public partial class MainWindow
             // separate from the completed real audit and its unchanged ledger.
             activeRun = (JsonObject)demonstration.DeepClone(); activeRun["invocation_active"] = true;
             RefreshAvailability();
+            BindingRequire(ChatGptButton.IsEnabled && LocalAssistantButton.IsEnabled,
+                "Active work must not block opening the emergency stop and revocation controls.");
             BindingRequire(!StartAuditButton.IsEnabled && !StartDemoButton.IsEnabled && !ResumeAuditButton.IsEnabled
                 && localMutationButtons.All(button => !button.IsEnabled) && memoryButtons.All(button => !button.IsEnabled)
                 && !InstallUpdateButton.IsEnabled && !RollbackButton.IsEnabled && !SaveUpdateSettingsButton.IsEnabled

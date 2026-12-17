@@ -2268,16 +2268,35 @@ class Application:
             self.desktop_state = {"pages": pages, "current_page": params["current_page"],
                                   "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
             return {"registered": True}
-        if method in {"assistant.connect", "assistant.disconnect", "assistant.status"}:
+        if method in {"assistant.connect", "assistant.disconnect", "assistant.status", "assistant.pair",
+                      "assistant.repair", "assistant.export", "assistant.stop"}:
             from .assistant_connection import dispatch
             with self.lock:
-                # Withdrawal must still work when the learning database is offline.
+                # Emergency withdrawal still works if the learning database failed.
                 context = {}
-                if method == "assistant.status" or (method == "assistant.connect" and params.get("full_control")):
+                if method in {"assistant.status", "assistant.pair", "assistant.repair", "assistant.export"} or (
+                        method == "assistant.connect" and params.get("full_control")):
                     context["namespace"] = self.memory._namespace()
                 result = dispatch(self.data_dir, method, params, **context)
-                if self.control_pipe is not None and method != "assistant.status":
+                if self.control_pipe is not None and method not in {"assistant.status", "assistant.export"}:
                     self.control_pipe.refresh()
+                if method == "assistant.stop":
+                    from .desktop_plugin import stop_work
+                    count, failed = stop_work(self)
+                    result["cancel_requested"] = count
+                    result["message"] += f" Requested cancellation of {count} active operations."
+                    if failed:
+                        result["message"] += " Check remaining background activity in the app."
+                if method != "assistant.status":
+                    from .control_service import record_activity
+                    import secrets
+                    try:
+                        record_activity(self.data_dir / "assistant" / "activity.json", method,
+                                        "repair_needed" if result.get("state") == "repair" else "completed",
+                                        secrets.token_hex(8))
+                    except Exception:
+                        # An unreadable history must never prevent revocation.
+                        result["message"] = result.get("message", "") + " Could not save the activity record."
                 return result
         if method == "workspace.discover":
             from .workspace_discovery import discover
@@ -2561,6 +2580,11 @@ def _serve_transport(data_dir, protocol_input):
     from .control_pipe import DesktopPipe
     application.control_pipe = DesktopPipe(application)
     try:
+        from .desktop_plugin import on_startup
+        on_startup(application)
+    except Exception:
+        emit({"event": "assistant.unavailable", "data": {"message": "Check the local plugin with Connect to ChatGPT."}})
+    try:
         application.control_pipe.refresh()
     except Exception:
         emit({"event": "assistant.unavailable", "data": {"message": "Recreate the local assistant connection."}})
@@ -2571,6 +2595,9 @@ def _serve_transport(data_dir, protocol_input):
             # Optional persistent learning reports its failure without taking
             # the already installed audit core or retained user data offline.
             emit({"event": "intelligence.runtime.unavailable", "data": {"message": str(exc)}})
+    # Preserve the order of local approvals and emergency withdrawal, even
+    # when background work is occupying the ordinary request pool.
+    assistant_requests = ThreadPoolExecutor(max_workers=1, thread_name_prefix="desktop-pairing")
     slow_requests = ThreadPoolExecutor(max_workers=2, thread_name_prefix="application-io")
     def respond(request):
         try:
@@ -2587,7 +2614,9 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("assistant.", "corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.automatic.fetch", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith("assistant."):
+                    assistant_requests.submit(respond, request)
+                elif request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.automatic.fetch", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)
@@ -2595,6 +2624,7 @@ def _serve_transport(data_dir, protocol_input):
                 emit({"id": request.get("id") if isinstance(request, dict) else None, "ok": False,
                       "error": {"code": type(exc).__name__, "message": str(exc)}})
     finally:
+        assistant_requests.shutdown(wait=True, cancel_futures=True)
         application.control_pipe.close()
         application.shutdown()
         slow_requests.shutdown(wait=False, cancel_futures=True)

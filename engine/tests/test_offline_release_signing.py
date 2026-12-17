@@ -19,6 +19,8 @@ from engine.tests.update_fixtures import release_payload
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import acceptance_artifacts
+from plugin_assets import PLUGIN_FILES
+from verify_alia_installation import engine_sources
 from combine_update_feeds import portable_asset, verify_combined
 import prepare_signed_release as offline
 from stamp_acceptance_version import stamp
@@ -44,6 +46,7 @@ class OfflineReleaseSigning(unittest.TestCase):
         self.git("init", "-q")
         self.git("config", "core.autocrlf", "false")
         bodies = {
+            **{name: "synthetic plugin template\n" for name in PLUGIN_FILES},
             "engine/getittaxed/__init__.py": '__version__ = "0.9.0"\n',
             "engine/getittaxed/__main__.py": "# synthetic\n",
             "engine/getittaxed/service.py": "# synthetic\n",
@@ -93,6 +96,7 @@ class OfflineReleaseSigning(unittest.TestCase):
 
     def portable(self, folder, version, platform):
         data = release_payload(platform)
+        data.update({"app/" + name: (self.repo / name).read_bytes() for name in PLUGIN_FILES})
         native = pe_fixture(MACHINES[platform[4:]])
         for name in list(data):
             if name.endswith((".dll", ".exe")):
@@ -118,6 +122,29 @@ class OfflineReleaseSigning(unittest.TestCase):
 
     def prepare(self):
         return offline.prepare(self.release, self.acceptance, 15, self.key, "Test/Fixture")
+
+    def test_plugin_bytes_are_pinned_to_git_for_production_and_acceptance(self):
+        for stamped in (False, True):
+            folder = self.acceptance / "Trust-acceptance-win-x64" if stamped else self.release
+            package = folder / portable_asset("0.9.1" if stamped else "0.9.0", "win-x64")
+            def verify(path):
+                return acceptance_artifacts.verify_engine_population(
+                    path, self.repo, self.source, "0.9.0", stamped=stamped)
+            identity = verify(package)
+            installed = engine_sources(self.repo / "engine/getittaxed")
+            with zipfile.ZipFile(package) as archive:
+                payload = {name: archive.read(name) for name in archive.namelist()}
+            for name in PLUGIN_FILES:
+                self.assertEqual(identity[name], installed[name])
+                with self.subTest(stamped=stamped, name=name):
+                    changed = self.directory / "changed.zip"
+                    with zipfile.ZipFile(changed, "w") as archive:
+                        for item, body in payload.items():
+                            if item == "app/" + name:
+                                body = body.replace(b"\n", b"\r\n")
+                            archive.writestr(item, body)
+                    with self.assertRaisesRegex(ValueError, "Plugin bytes"):
+                        verify(changed)
 
     def test_reconstruct_four_packages_without_touching_live_feed_or_publishing_key(self):
         result = self.prepare()

@@ -10,10 +10,9 @@ import re
 import sys
 import threading
 import uuid
-import zipfile
 
 from . import __version__
-from .config import atomic_json
+from .config import atomic_json, unique_fields
 from .mcp_workspace import _check, _read, _identity, ToolError, Workspace
 
 SKILL = """---
@@ -62,86 +61,157 @@ def _owner(uid, namespace):
     return hashlib.sha256(json.dumps([uid, *namespace], ensure_ascii=True).encode()).hexdigest()
 
 
-def connect(data_dir, options, *, namespace=("local", "local")):
+def _validate(data_dir, options):
     allowed = {"template_path", "source_path", "output_dir", "first_row_headings", "share_results", "confirmed"}
     full = options.get("full_control", False)
     if (type(full) is not bool or set(options) - {"full_control"} != allowed or options["confirmed"] is not True
             or any(type(options[k]) is not bool for k in ("first_row_headings", "share_results"))
             or any(not isinstance(options[k], str) for k in ("template_path", "source_path", "output_dir"))):
         raise ValueError("Confirm the exact inputs and sharing choice in the app.")
-    data = Path(data_dir)
-    selection = _selection(data)
     if not full or any(options[k] for k in ("template_path", "source_path", "output_dir")):
         local = Workspace(options["template_path"], options["source_path"], options["output_dir"],
-                          data, options["share_results"], options["first_row_headings"])
+                          data_dir, options["share_results"], options["first_row_headings"])
         local._preflight()
-    selection.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _check(selection.parent)
+    path = _selection(data_dir)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check(path.parent)
+    return path
+
+
+def _files(grant):
+    from .desktop_plugin import bound_files, SKILL_PATH
+    files = bound_files(grant["id"])
+    if not grant.get("full_control"):
+        release = json.loads(files["plugin.json"])
+        release.update(version=__version__, description="Check a selected Excel template locally and explain audit issues.")
+        release["extensions"]["com.openai"]["interface"]["shortDescription"] = "Check Excel files on this computer"
+        files["plugin.json"] = json.dumps(release, indent=2).encode()
+        files[SKILL_PATH] = SKILL.encode()
+    return files
+
+
+def _grant(options, namespace):
     uid = uuid.uuid4().hex
-    release = {"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-               "name": "get-it-taxed", "version": __version__,
-               "description": "Check a selected Excel template locally and explain audit issues.",
-               "extensions": {"com.openai": {"requires_local_executor": True, "interface": {
-                   "displayName": "Get It Taxed", "shortDescription": "Check Excel files on this computer",
-                   "developerName": "Girish Nallan Chakravathy", "category": "Productivity"}}}}
-    skill = SKILL
-    if full:
-        from .control_tools import SKILL as control_skill
-        skill = control_skill
-        release["description"] = "Operate this PC’s paired Get It Taxed app, including audits, personalization and forecasting."
-        release["extensions"]["com.openai"]["interface"]["shortDescription"] = "Control your Get It Taxed desktop"
-    # No selected template, source, output, or credential is put into the ZIP.
-    # An installed interpreter can find the engine without importing user scripts.
-    engine = Path(__file__).resolve().parents[1]
-    command = {"type": "stdio", "command": str(Path(sys.executable).absolute()),
-               "args": ["-B", "-E", "-X", "utf8", "-u", "-m", "getittaxed.assistant_connection", uid],
-               "cwd": str(engine)}
-    mcp = {"$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
-           "mcpServers": {"get-it-taxed": command}}
-    target = _package(selection, uid)
-    target.parent.mkdir(mode=0o700, exist_ok=True)
-    _check(target.parent)
-    with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("plugin.json", json.dumps(release, indent=2))
-        archive.writestr("mcp.json", json.dumps(mcp, indent=2))
-        archive.writestr("skills/get-it-taxed/SKILL.md", skill)
+    auth = {"pipe_secret": secrets.token_hex(32), "owner": _owner(uid, namespace)} if options.get("full_control") else {}
+    return {**options, **auth, "id": uid}
+
+
+def _stored(path):
     try:
-        auth = {"pipe_secret": secrets.token_hex(32), "owner": _owner(uid, namespace)} if full else {}
-        atomic_json(selection, {**options, **auth, "id": uid,
-                                "package_sha256": hashlib.sha256(target.read_bytes()).hexdigest()})
+        return json.loads(_read_selection(path), object_pairs_hook=unique_fields)
+    except FileNotFoundError:
+        return {}
+
+
+def _authorized(grant, namespace):
+    return bool(grant and grant.get("confirmed") is True
+                and (not grant.get("full_control") or grant.get("owner") == _owner(grant["id"], namespace)))
+
+
+def connect(data_dir, options, *, namespace=("local", "local")):
+    """The original ZIP API never silently gains autonomous permission."""
+    from .desktop_plugin import write_export
+    path = _validate(data_dir, options)
+    grant = _grant(options, namespace)
+    previous = _stored(path)
+    target = _package(path, grant["id"])
+    digest = write_export(target, _files(grant))
+    try:
+        atomic_json(path, {**grant, "package_sha256": digest})
     except Exception:
         target.unlink(missing_ok=True)
         raise
-    return {"package": str(target), "connected": True, "full_control": full, "share_results": options["share_results"]}
+    if previous.get("autonomous"):
+        _unregister()
+    return {"package": str(target), "connected": True, "full_control": options.get("full_control", False),
+            "share_results": options["share_results"]}
+
+
+def _unregister():
+    from . import personal_marketplace
+    try:
+        personal_marketplace.remove(Path.home())
+    except (OSError, ValueError, ToolError):
+        return False
+    return True
+
+
+def _status(path, grant):
+    from . import desktop_plugin
+    try:
+        target = desktop_plugin.find_export(path, grant)
+    except desktop_plugin.BAD_SOURCE:
+        target = ""
+    result = {"connected": True, "full_control": grant.get("full_control", False),
+              "version": __version__, "package": target, "state": "legacy", "marketplace": False,
+              "autonomous": grant.get("autonomous") is True,
+              **{k: grant[k] for k in ("template_path", "source_path", "output_dir", "first_row_headings", "share_results")}}
+    if grant.get("autonomous") is True:
+        result.update(desktop_plugin.status(path, grant))
+    return result
+
+
+def _install(path, grant, *, repair=False):
+    from . import personal_marketplace
+    files = _files(grant)
+    try:
+        personal_marketplace.install(Path.home(), files, repair=repair)
+    except (OSError, ValueError, ToolError):
+        # The approved local transport remains usable via explicit ZIP export.
+        # An unrelated or invalid personal marketplace must never be replaced.
+        result = _status(path, grant)
+        result.update(marketplace=False, state="repair", install_url="", config_path="", config_sha256="",
+                      message="Registration could not finish. Check the personal marketplace or export the plugin ZIP.")
+        return result
+    return _status(path, grant)
 
 
 def dispatch(data_dir, method, params, *, namespace=("local", "local")):
     path = _selection(data_dir)
     if method == "assistant.connect":
         return connect(data_dir, params, namespace=namespace)
-    if method == "assistant.disconnect" and set(params) == {"confirmed"} and params["confirmed"] is True:
+    if method in {"assistant.disconnect", "assistant.stop"} and params == {"confirmed": True} and params["confirmed"] is True:
+        removed = True
         if path.parent.exists():
             _check(path.parent)
+            try:
+                registered = _stored(path).get("autonomous") is True
+            except (OSError, ValueError, AttributeError, ToolError):
+                registered = False
             path.unlink(missing_ok=True)
-        return {"connected": False}
+            if registered:
+                removed = _unregister()
+        result = {"connected": False, "state": "disconnected", "message": "Access revoked."}
+        if not removed:
+            result["message"] += " The marketplace changed. Remove the old entry in ChatGPT."
+        return result
+    if method == "assistant.pair":
+        if params.get("full_control") is not True or params.get("share_results") is not True:
+            raise ValueError("Review and approve app control and private results on this computer.")
+        path = _validate(data_dir, params)
+        grant = _stored(path)
+        if not (_authorized(grant, namespace) and grant.get("autonomous") is True and
+                all(type(grant.get(k)) is type(v) and grant[k] == v for k, v in params.items())):
+            grant = {**_grant(params, namespace), "autonomous": True}
+            _files(grant)  # Reject a damaged bundled source before saving any approval.
+            atomic_json(path, grant)
+        return _install(path, grant)
+    grant = _stored(path)
     if method == "assistant.status" and not params:
-        if not path.exists():
+        if not _authorized(grant, namespace):
             return {"connected": False}
-        approved = json.loads(_read_selection(path))
-        if approved.get("full_control") and approved.get("owner") != _owner(approved["id"], namespace):
-            return {"connected": False}
-        target = _package(path, approved["id"])
-        package = ""
-        try:
-            identity = _identity(_check(target, file=True))
-            if identity[2] <= 1024 * 1024:
-                digest = hashlib.sha256(_read(target, identity, 0, identity[2])).hexdigest()
-                if digest == approved["package_sha256"]:
-                    package = str(target)
-        except (ValueError, KeyError, OSError, ToolError):
-            pass
-        return {"connected": True, "full_control": approved.get("full_control", False), "package": package, **{k: approved[k] for k in (
-            "template_path", "source_path", "output_dir", "first_row_headings", "share_results")}}
+        return _status(path, grant)
+    if not _authorized(grant, namespace):
+        raise ValueError("Connect on this computer first.")
+    if (method == "assistant.repair" and params == {"confirmed": True} and params["confirmed"] is True
+            and grant.get("autonomous") is True):
+        return _install(path, grant, repair=True)
+    if method == "assistant.export" and not params:
+        from .desktop_plugin import export
+        result = _status(path, grant)
+        if not result["package"]:
+            result["package"] = export(path, grant, _files(grant))
+        return result
     raise ValueError("Choose an assistant action in Get It Taxed.")
 
 

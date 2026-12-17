@@ -15,3 +15,11 @@ getittaxed = "getittaxed.__main__:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["getittaxed*"]
+
+[tool.setuptools.package-data]
+getittaxed = [
+    "release-public-key.txt",
+    "plugin_source/plugin.json",
+    "plugin_source/mcp.json",
+    "plugin_source/skills/get-it-taxed/SKILL.md",
+]

@@ -73,7 +73,8 @@ public partial class MainWindow
     {
         bool enabled = ready && !closing && !memoryBusy;
         StartAuditButton.IsEnabled = CanRunIdleOperation;
-        LocalAssistantButton.IsEnabled = ready && !closing && !assistantOpen;
+        // Revocation and emergency stop remain available during active work.
+        ChatGptButton.IsEnabled = LocalAssistantButton.IsEnabled = ready && !closing && !assistantOpen;
         StartDemoButton.IsEnabled = CanRunIdleOperation;
         bool modelSampleReady = HasSavedAuditRoles();
         StartModelSampleButton.IsEnabled = CanRunIdleOperation && modelSampleReady;

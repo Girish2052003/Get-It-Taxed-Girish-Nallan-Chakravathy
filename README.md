@@ -6,6 +6,8 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 
 Check the release number before installing. The source branch can be ahead of the published version.
 
+**Connect to ChatGPT in 0.9.0.** On the same Windows PC, choose **Connect to ChatGPT** in the sidebar. Review the one-time authorization for app control and private data sharing. Finish installation in ChatGPT Desktop and restart it if needed. Normal setup needs no ZIP. Existing connections keep their earlier permissions. [Setup, recovery and emergency stop](docs/LOCAL-ASSISTANT.md) · [Plugin requirements and acceptance](docs/specs/chatgpt-plugin-090.md)
+
 **Using 0.8.3?** On a supported PC, finish the audit and use **Updates → Check online** once after 0.9.0 is published, or run the 0.9.0 installer. From then on the installed app automatically downloads verified updates while running, waits for safe restart and retains rollback.
 
 **Review reports before using them.** User acceptance and live financial validation remain open. Check missing or partial results against the source files.
@@ -22,6 +24,7 @@ Check the release number before installing. The source branch can be ahead of th
 | Create a report from an Excel template | **Template audit** |
 | Change colors, text or a personal profile | **Customize workspace** |
 | Change privacy, limits or expert options | **Settings** |
+| Pair this PC, check recent use or disconnect | **Connect to ChatGPT** |
 | Get step-by-step help on any page | **Ask guide** |
 
 ## Get started

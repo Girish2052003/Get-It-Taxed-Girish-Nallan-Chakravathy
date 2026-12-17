@@ -149,10 +149,12 @@ public partial class MainWindow
                 catch (UserInputException) { refused = true; }
                 BindingRequire(refused, "A relative path or incompatible workbook was used for a formula suggestion.");
             }
+            await ExerciseAssistantPairingAsync();
             return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
-                ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true };
+                ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true,
+                ["assistant_pairing_actions"] = true, ["assistant_install_url_validation"] = true };
         }
         finally
         {

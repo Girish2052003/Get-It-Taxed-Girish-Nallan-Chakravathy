@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "get-it-taxed": {
+      "type": "stdio",
+      "command": "__INSTALLED_ENGINE__",
+      "args": ["-B", "-E", "-X", "utf8", "-u", "-m", "getittaxed.assistant_connection", "__PAIRING_ID__"],
+      "cwd": "__ENGINE_DIRECTORY__"
+    }
+  }
+}

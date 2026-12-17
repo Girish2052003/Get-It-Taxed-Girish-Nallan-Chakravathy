@@ -29,6 +29,63 @@ _RESTRICTED = {"apikey", "xapikey", "authorization", "password", "passphrase", "
                "credential", "credentials", "rawlog", "cookie", "privatekey", "bearertoken"}
 _PERFORMANCE = {"max_workers", "worker_selection", "task_timeout_seconds", "run_timeout_seconds",
                 "planning_page_bytes", "planning_page_selection"}
+_MODEL_TUNING = {"model", "reasoning_effort", "thinking_budget", "temperature", "timeout_seconds"}
+
+
+def _same(left, right):
+    # In Python, True compares equal to 1. Permission flags require exact JSON types.
+    return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(right, sort_keys=True, allow_nan=False)
+
+
+def _routine_settings(current, changes):
+    """Only tuning and model selection on existing, unchanged provider connections."""
+    for key, value in changes.items():
+        if key in _PERFORMANCE or (key in current and _same(value, current[key])):
+            continue
+        if key not in {"roles", "profiles"}:
+            return False
+    known = {profile["id"]: profile for profile in current["profiles"]}
+    if "roles" in changes:
+        roles = changes["roles"]
+        if (not isinstance(roles, dict) or set(roles) - {"planner", "verifier", "repair"} - current["roles"].keys()
+                or any(not isinstance(value, str) or value not in known for value in roles.values())):
+            return False
+    if "profiles" not in changes:
+        return True
+    profiles = changes["profiles"]
+    if not isinstance(profiles, list) or len(profiles) != len(known):
+        return False
+    for profile in profiles:
+        if not isinstance(profile, dict) or not isinstance(profile.get("id"), str):
+            return False
+        if (not isinstance(profile.get("model"), str)
+                or not isinstance(profile.get("reasoning_effort", ""), str)
+                or any(type(profile[k]) not in (int, float) for k in ("thinking_budget", "temperature", "timeout_seconds")
+                       if k in profile and profile[k] is not None)):
+            return False
+        previous = known.pop(profile["id"], None)
+        if previous is None:
+            return False
+        # Ignore only display flags derived from the native key store. Every
+        # transport, adapter, discovery option and unknown future field stays put.
+        ignore = _MODEL_TUNING | {"has_api_key", "credential_state"}
+        if not _same({k: v for k, v in previous.items() if k not in ignore},
+                     {k: v for k, v in profile.items() if k not in ignore}):
+            return False
+    return True
+
+
+def _routine_tuning(subsystem, changes):
+    if not isinstance(changes, dict) or not changes:
+        return False
+    if subsystem == "aicl":
+        from .intelligence.store import TUNING_CHOICES
+        retention = {"max_models", "max_events", "max_training_samples", "replay_groups", "max_state_bytes"}
+        return changes.keys() <= TUNING_CHOICES - retention
+    if subsystem == "alia":
+        from .intelligence.alia.policy import RESOURCE_LIMITS
+        return changes.keys() <= RESOURCE_LIMITS.keys() - {"daily_download_bytes", "max_pack_bytes"}
+    return False
 
 
 def _clean(value):
@@ -83,8 +140,10 @@ def _paths(params):
                 yield name, item
 
 
-def _settings(app, changes):
+def _settings(app, changes, baseline=None):
     current = app.store.get()
+    if baseline is not None and not _same(current, baseline):
+        raise ToolError("Provider settings changed. Read the current settings before applying this change.")
     if set(changes) - (set(DEFAULTS) | set(current)):
         raise ToolError("Read settings.get before changing application settings.")
     if "updates" in changes and changes["updates"] != current["updates"]:
@@ -103,6 +162,22 @@ def _provider(current, profile):
                 raise ToolError("Use a new provider ID for a different endpoint. Add any keys locally.")
 
 
+_ACTIVITY_LOCK = threading.RLock()
+
+
+def record_activity(log, name, status, ref):
+    with _ACTIVITY_LOCK:
+        log.parent.mkdir(exist_ok=True, mode=0o700)
+        _check(log.parent)
+        prior = []
+        if log.exists():
+            _check(log, file=True)
+            prior = json.loads(log.read_bytes())
+        entry = {"time": datetime.now(timezone.utc).isoformat(), "operation": name,
+                 "event": status, "request_id": ref}
+        atomic_json(log, prior[-999:] + [entry])
+
+
 class Control:
     def __init__(self, app, grant, approved, confirm=_local_review):
         self.app, self.grant, self.approved, self.confirm = app, grant, approved, confirm
@@ -119,6 +194,11 @@ class Control:
     def _allowed(self, op):
         return op.effect != "local" and (not op.private or self.grant.get("share_results") is True)
 
+    def _autonomous(self):
+        # No tool parameter, file content, or earlier full-control grant can opt in.
+        return (self.grant.get("autonomous") is True and self.grant.get("full_control") is True
+                and self.grant.get("share_results") is True)
+
     def _history(self):
         if not self.log.exists():
             return []
@@ -126,12 +206,7 @@ class Control:
         return json.loads(self.log.read_bytes())
 
     def _record(self, name, status, ref):
-        with self.lock:
-            self.log.parent.mkdir(exist_ok=True, mode=0o700)
-            _check(self.log.parent)
-            entry = {"time": datetime.now(timezone.utc).isoformat(), "operation": name,
-                     "event": status, "request_id": ref}
-            atomic_json(self.log, self._history()[-999:] + [entry])
+        record_activity(self.log, name, status, ref)
 
     def _fragment(self, receipt, offset):
         with self.lock:
@@ -165,6 +240,7 @@ class Control:
             return self._fragment(**args)
         if tool == "info":
             result = {"app": "Get It Taxed", "version": __version__, "full_control": True,
+                      "autonomous": self._autonomous(),
                       "share_results": self.grant["share_results"], "desktop": True,
                       "operation_count": sum(self._allowed(v) for v in OPERATIONS.values())}
             if self.grant["share_results"]:
@@ -204,7 +280,15 @@ class Control:
         ref = secrets.token_hex(8)
         self._record(op.name, "requested", ref)
         try:
-            needs_review = self._authorize(op, params, effect)
+            autonomous = self._autonomous()
+            if (autonomous and op.name in {"models.local.configure", "models.local.start"}
+                    and params.get("endpoint") == self.app.local_models.state.get("endpoint")):
+                # The caller chose the existing endpoint. Omit it rather than
+                # writing a stale endpoint back if the desktop changes it.
+                params = {k: v for k, v in params.items() if k != "endpoint"}
+            baseline = (self.app.store.get() if autonomous and op.name in {"settings.save", "audit.reconfigure"}
+                        else None)
+            needs_review = self._authorize(op, params, effect, baseline)
             if needs_review and not self.confirm(op, params):
                 raise ToolError("This action requires confirmation on the paired computer.")
             # Wait out any pending desktop mutation, including disconnect or
@@ -212,7 +296,17 @@ class Control:
             # foreground work may need another thread to cancel or complete it.
             with self.app.lock:
                 self._active()
-            result = self._invoke(op.name, params)
+                if not self._allowed(op) or (autonomous and not self._autonomous()):
+                    raise ToolError("The desktop withdrew this permission.")
+                if op.name.startswith("models.") and "profile" in params:
+                    # Check the credential's current destination after waiting for
+                    # any concurrent profile save, before calling the provider.
+                    current = self.app.store.get()
+                    profile = params["profile"]
+                    _provider(current, profile)
+                    if not any(x["id"] == profile.get("id") for x in current["profiles"]):
+                        raise ToolError("Save the provider before making a request.")
+            result = self._invoke(op.name, params, baseline=None if needs_review else baseline)
             if effect != "read" and not params.get("preview"):
                 event = {"method": op.name}
                 if isinstance(result, dict):
@@ -263,18 +357,24 @@ class Control:
             if record.get("run_id") != run or not self._owns_run(record, namespace):
                 raise ToolError("Select an audit in the current account.")
 
-    def _authorize(self, op, p, effect):
+    def _authorize(self, op, p, effect, baseline=None):
         name = op.name
         self._check_runs(p)
         review = effect == "destructive" and not (name == "workspace.reset" and p.get("preview") is True)
+        autonomous = self._autonomous()
+        if autonomous:
+            if op.reversible:
+                review = False
+            elif name in {"settings.save", "audit.reconfigure"} and baseline is not None:
+                review = not _routine_settings(baseline, p["settings"])
+            elif name == "intelligence.configure":
+                review = not _routine_tuning("aicl", p["config"])
+            elif name == "intelligence.alia.configure":
+                review = (p.get("consent") is True or "catalogue_sha256" in p
+                          or not _routine_tuning("alia", p["choices"]))
         if name == "settings.patch":
             if set(p["changes"]) - _PERFORMANCE:
                 raise ToolError("Use settings.save with sharing enabled to edit profiles, budgets or permissions.")
-        if name.startswith("models.") and "profile" in p:
-            current = self.app.store.get()
-            _provider(current, p["profile"])
-            if not any(x["id"] == p["profile"].get("id") for x in current["profiles"]):
-                raise ToolError("Save the provider before making a request.")
         if name == "intelligence.configure" and {"local_assets", "organization_id", "user_id"} & p["config"].keys():
             raise ToolError("Manage machine identity and executable assets in the desktop app.")
         if name == "intelligence.provisioning.discover" and p.get("url"):
@@ -284,7 +384,10 @@ class Control:
         if name == "workspace.save" and (
                 any(k in p for k in ("shared_settings", "import_path")) or p.get("preset") == "undo"
                 or PERMISSIONS.intersection(p.get("values", {}))):
-            review = not p.get("preview")
+            shared = p.get("shared_settings", {})
+            tuning = (autonomous and "import_path" not in p and "preset" not in p and "values" not in p
+                      and _routine_tuning(shared.get("subsystem"), shared.get("values")))
+            review = not p.get("preview") and not tuning
         if name == "memory.configure" or (name == "intelligence.import" and p.get("approve_preferences")):
             review = True
         if name == "files.list":
@@ -307,7 +410,7 @@ class Control:
                 review = True
         return review
 
-    def _invoke(self, method, params):
+    def _invoke(self, method, params, *, baseline=None):
         app = self.app
         if method == "history.list":
             namespace = app.memory._namespace()
@@ -355,7 +458,7 @@ class Control:
         if method == "settings.save":
             with app.lock:
                 self._active()
-                return app.dispatch(method, {**params, "settings": _settings(app, params["settings"])})
+                return app.dispatch(method, {**params, "settings": _settings(app, params["settings"], baseline)})
         if method == "audit.reconfigure":
             from .runtime_configuration import ROUTING_FIELDS
 
@@ -368,7 +471,7 @@ class Control:
                     if (key not in captured or type(changes[key]) is not type(captured[key])
                             or changes[key] != captured[key]):
                         raise ToolError("Only change model routing for a retained audit.")
-                current = _settings(app, {k: v for k, v in changes.items() if k in ROUTING_FIELDS})
+                current = _settings(app, {k: v for k, v in changes.items() if k in ROUTING_FIELDS}, baseline)
                 return {**captured, **{k: current[k] for k in ROUTING_FIELDS if k in current}}
 
             return app.dispatch(method, {"run_id": params["run_id"], "settings": routing})

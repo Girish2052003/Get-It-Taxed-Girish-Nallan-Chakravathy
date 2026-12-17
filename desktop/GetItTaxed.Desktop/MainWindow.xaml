@@ -20,6 +20,9 @@
             <DockPanel LastChildFill="True" Margin="0,0,4,0">
                 <ContentControl x:Name="BrandHeader" DockPanel.Dock="Top" HorizontalContentAlignment="Stretch" />
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
+                    <Button x:Name="ChatGptButton" Content="Connect to ChatGPT" ContentTemplate="{StaticResource WrappedOption}"
+                            Margin="0,8,0,8" IsEnabled="False" Click="OpenLocalAssistant_Click"
+                            ToolTip="Manage local access, check status or stop the assistant." />
                     <Border Background="{DynamicResource SidebarHover}" CornerRadius="7" Padding="10">
                         <StackPanel>
                             <TextBlock x:Name="ConnectionStatus" Text="Starting audit engine…"
@@ -138,8 +141,8 @@
                                 <WrapPanel Margin="0,18,0,0">
                                     <Button x:Name="StartAuditButton" Content="_Start audit" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
                                             IsEnabled="False" Click="StartAudit_Click" />
-                                    <Button x:Name="LocalAssistantButton" Content="Connect a local assistant" Margin="0,0,0,6"
-                                            Click="OpenLocalAssistant_Click" ToolTip="Set up MCP access to selected files on this computer." />
+                                    <Button x:Name="LocalAssistantButton" Content="Connect to ChatGPT" Margin="0,0,0,6"
+                                            Click="OpenLocalAssistant_Click" ToolTip="Manage local access, check status or stop the assistant." />
                                 </WrapPanel>
                             </StackPanel>
                         </Border>

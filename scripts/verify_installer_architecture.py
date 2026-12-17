@@ -26,6 +26,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import windows_runtime
+from plugin_assets import plugin_population
 from published_release_history import windows64_only
 from getittaxed.paths import normalize_system_path
 
@@ -101,6 +102,7 @@ def validate_portable(archive, expected_platform, version):
         raise ValueError("Portable manifest lacks required desktop/private-engine components")
     if set(entries) != set(files) | ROOT_FILES:
         raise ValueError("Portable files differ from the complete manifest population")
+    plugin_population(files, version, prefix="app/")
     for name, digest in files.items():
         if not isinstance(name, str) or not name.startswith("app/"):
             raise ValueError("Manifest files must belong to the application subtree")
@@ -177,6 +179,7 @@ def installed_population(root, expected_platform):
     files = manifest["files"]
     if not REQUIRED_FILES <= files.keys():
         raise AssertionError("Installed manifest is incomplete")
+    plugin_population(files, manifest["version"], prefix="app/")
     actual = {"app/" + path.relative_to(root / "app").as_posix()
               for path in (root / "app").rglob("*") if path.is_file()}
     if actual != set(files):

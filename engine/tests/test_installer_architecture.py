@@ -16,6 +16,7 @@ MODULE = Path(__file__).resolve().parents[2] / "scripts/verify_installer_archite
 SPEC = importlib.util.spec_from_file_location("installer_architecture_validation", MODULE)
 installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
+from plugin_assets import PLUGIN_FILES
 
 
 class InstallerPayloadIntegrityTests(unittest.TestCase):
@@ -73,6 +74,8 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
         # These deliberately are NOT executable PE binaries. Manifest tests
         # may inspect them; full preparation must reject them before packaging.
         files = {name: b"synthetic non-executable component" for name in installer.REQUIRED_FILES}
+        if installer.windows64_only(version):
+            files.update({"app/" + name: b"synthetic plugin template" for name in PLUGIN_FILES})
         files["app/engine/getittaxed/__init__.py"] = f'__version__ = "{version}"\n'.encode("ascii")
         files["app/engine/getittaxed/release-platform.txt"] = b"win-x64\n"
         manifest = {"version": version, "platform": "win-x64", "files": {
@@ -118,6 +121,19 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             with self.subTest(name=name), self.archive(files) as archive:
                 with self.assertRaises(ValueError):
                     installer.validate_portable(archive, "win-x64", "1.2.3")
+
+    def test_plugin_population_is_required_even_with_a_recomputed_manifest(self):
+        files, manifest = self.fixture(version="0.8.3")
+        with self.archive(files) as archive:
+            installer.validate_portable(archive, "win-x64", "0.8.3")
+        for missing in PLUGIN_FILES:
+            files, manifest = self.fixture(version="0.9.0")
+            files.pop("app/" + missing)
+            manifest["files"].pop("app/" + missing)
+            files["manifest.json"] = json.dumps(manifest).encode()
+            with self.subTest(missing=missing), self.archive(files) as archive:
+                with self.assertRaisesRegex(ValueError, "Plugin source"):
+                    installer.validate_portable(archive, "win-x64", "0.9.0")
 
     def test_producer_archive_gate_rejects_smoke_lock_without_weakening_file_integrity(self):
         files, _ = self.fixture()

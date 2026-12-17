@@ -1,4 +1,4 @@
-"""Run both exported plugins with the packaged interpreter and a private test home."""
+"""Exercise the installed personal plugin and both ZIP modes in a private test home."""
 from __future__ import annotations
 
 import base64
@@ -10,19 +10,28 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from urllib.parse import quote
 import zipfile
 
 from openpyxl import Workbook, load_workbook
-from getittaxed.assistant_connection import dispatch
+from getittaxed import __file__ as engine_file, __version__
+from getittaxed.personal_marketplace import install as register_source
+
+
+ENGINE = Path(engine_file).resolve().parents[1]
+PLUGIN_FILES = ("plugin.json", "mcp.json", "skills/get-it-taxed/SKILL.md")
+FULL_CONTROL = dict(full_control=True, share_results=True, confirmed=True,
+                    template_path="", source_path="", output_dir="", first_row_headings=False)
 
 
 def isolated_environment(home):
-    # Neither subprocess may inherit a real profile, credentials or application
+    # No subprocess may inherit a real profile, credentials or application
     # overrides from a developer's shell or the build runner.
     allowed = {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PATH", "PATHEXT", "COMSPEC",
                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "LC_ALL"}
@@ -49,9 +58,19 @@ def wire(command, cwd, env):
         reader.start()
         events = []
 
-        def exchange(request):
-            process.stdin.write(json.dumps(request).encode() + b"\n")
-            process.stdin.flush()
+        revoked = False
+
+        def exchange(request, *, expect_revoked=False):
+            nonlocal revoked
+            try:
+                process.stdin.write(json.dumps(request).encode() + b"\n")
+                process.stdin.flush()
+            except BrokenPipeError:
+                if not expect_revoked:
+                    raise
+                assert process.wait(timeout=10) == 2, "Unexpected exit after revocation"
+                revoked = True
+                return
             if "id" not in request:
                 return
             deadline = time.monotonic() + 90
@@ -60,12 +79,17 @@ def wire(command, cwd, env):
                     line = inbox.get(timeout=max(0, deadline - time.monotonic()))
                 except queue.Empty:
                     raise TimeoutError(f"No response to {request['method']}") from None
+                if line is None and expect_revoked:
+                    assert process.wait(timeout=10) == 2, "Unexpected exit after revocation"
+                    revoked = True
+                    return
                 assert line, f"Closed before reply to {request['method']}"
                 reply = json.loads(line)
                 if "event" in reply:
                     if reply["event"] == "assistant.changed":
                         events.append(reply["data"]["method"])
                     continue
+                assert not expect_revoked, "A stale client received a reply after Stop"
                 assert reply.get("id") == request["id"] and "result" in reply, reply.get("error")
                 return reply["result"]
 
@@ -80,25 +104,50 @@ def wire(command, cwd, env):
                     process.kill()
                     process.wait(timeout=10)
                 reader.join(timeout=5)
-        assert process.returncode == 0
+        assert process.returncode == (2 if revoked else 0)
+
+
+def plugin_files(source):
+    source = Path(source)
+    if source.is_dir():
+        return {name: (source / name).read_bytes() for name in PLUGIN_FILES}
+    with zipfile.ZipFile(source) as archive:
+        assert sorted(archive.namelist()) == sorted(PLUGIN_FILES)
+        return {name: archive.read(name) for name in PLUGIN_FILES}
+
+
+def plugin_command(files, *, full_control=True):
+    descriptor = json.loads(files["plugin.json"])
+    assert descriptor["name"] == "get-it-taxed"
+    assert descriptor["version"] == ("1.0.0" if full_control else __version__)
+    assert descriptor["extensions"]["com.openai"]["requires_local_executor"] is True
+    assert b"get_it_taxed_info" in files["skills/get-it-taxed/SKILL.md"]
+    servers = json.loads(files["mcp.json"])["mcpServers"]
+    assert set(servers) == {"get-it-taxed"}
+    server = servers["get-it-taxed"]
+    assert server["type"] == "stdio" and Path(server["command"]).samefile(sys.executable)
+    assert Path(server["cwd"]).samefile(ENGINE)
+    assert server["args"][:-1] == ["-B", "-E", "-X", "utf8", "-u", "-m", "getittaxed.assistant_connection"]
+    assert re.fullmatch("[a-f0-9]{32}", server["args"][-1])
+    return [server["command"], *server["args"]]
 
 
 @contextmanager
-def plugin(package_path, env):
-    with zipfile.ZipFile(package_path) as package:
-        server = json.loads(package.read("mcp.json"))["mcpServers"]["get-it-taxed"]
-    assert Path(server["command"]).samefile(sys.executable)
-    with wire([server["command"], *server["args"]], server["cwd"], env) as (exchange, _):
+def plugin(source, env, *, full_control=True):
+    with wire(plugin_command(plugin_files(source), full_control=full_control), ENGINE, env) as (exchange, _):
         counter = itertools.count(1)
 
-        def request(method, params, *, notify=False):
+        def request(method, params, *, notify=False, expect_revoked=False):
             body = {"jsonrpc": "2.0", "method": method, "params": params}
             if not notify:
                 body["id"] = next(counter)
-            return exchange(body)
+            return exchange(body, expect_revoked=expect_revoked)
 
-        def call(name, **args):
-            result = request("tools/call", {"name": "get_it_taxed_" + name, "arguments": args})
+        def call(name, *, expect_revoked=False, **args):
+            result = request("tools/call", {"name": "get_it_taxed_" + name, "arguments": args},
+                             expect_revoked=expect_revoked)
+            if expect_revoked:
+                return
             assert not result.get("isError"), (name, result.get("content"))
             return result["structuredContent"]
 
@@ -133,10 +182,10 @@ def verify_audit(call, output):
     print("Local plugin verified two Excel results. SHA256", hashlib.sha256(buffer).hexdigest())
 
 
-def verify_control(data, env):
-    from getittaxed import __file__ as engine_file
+@contextmanager
+def desktop(data, env):
     command = [sys.executable, "-B", "-E", "-X", "utf8", "-u", "-m", "getittaxed", "host", "--data-dir", str(data)]
-    with wire(command, Path(engine_file).resolve().parents[1], env) as (exchange, events):
+    with wire(command, ENGINE, env) as (exchange, events):
         counter = itertools.count()
 
         def host(method, **params):
@@ -144,12 +193,17 @@ def verify_control(data, env):
 
         host("assistant.desktop", pages=["Workspace", "Diagnostics"], current_page="Workspace",
              navigation_locked=False, pace="Medium")
-        grant = host("assistant.connect", full_control=True, share_results=True, confirmed=True,
-                     template_path="", source_path="", output_dir="", first_row_headings=False)
+        yield host, events
+
+
+def verify_control(data, env):
+    with desktop(data, env) as (host, events):
+        grant = host("assistant.connect", **FULL_CONTROL)
         try:
             assert grant["connected"] and grant["full_control"] and grant["share_results"]
             with plugin(grant["package"], env) as call:
-                assert call("info")["full_control"]
+                info = call("info")
+                assert info["full_control"] and not info["autonomous"]
                 actions = call("search", query="appearance")["operations"]
                 assert any(item["name"] == "appearance" for item in actions)
                 modes = call("query", operation="audit.modes", parameters={})["modes"]
@@ -168,7 +222,107 @@ def verify_control(data, env):
     print("Full plugin verified live desktop discovery, navigation events, all mode IDs and shared theme.")
 
 
+def verify_marketplace(home, env):
+    data = home / "GetItTaxed"
+    source = home / ".codex/plugins/get-it-taxed"
+    config = source / "mcp.json"
+    catalogue = home / ".agents/plugins/marketplace.json"
+    selection = data / "assistant/selection.json"
+    link = "codex://plugins/get-it-taxed?marketplacePath=" + quote(str(catalogue), safe="")
+    with desktop(data, env) as (host, events):
+        assert not host("assistant.status")["connected"]
+        assert not source.exists() and not catalogue.exists() and not selection.exists()
+        prepared = json.loads((data / "assistant/prepared.json").read_bytes())
+        assert prepared["app"] == __version__ and prepared["plugin"] == "1.0.0"
+        bundled = ENGINE / "getittaxed/plugin_source"
+        assert prepared["source"] == {name: hashlib.sha256((bundled / name).read_bytes()).hexdigest()
+                                      for name in PLUGIN_FILES}
+        grant = host("assistant.pair", **FULL_CONTROL)
+        for response in (grant, host("assistant.status")):
+            assert response["connected"] and response["marketplace"] and response["state"] == "prepared"
+            assert response["version"] == __version__ and response["message"] and not response["last_seen_utc"]
+            assert not response["package"] and response["install_url"] == link
+            assert Path(response["marketplace_path"]) == catalogue and Path(response["config_path"]) == config
+        assert not list((data / "assistant").rglob("*.zip"))
+        for path in (catalogue, selection, *(source / name for name in PLUGIN_FILES)):
+            assert path.resolve(strict=True) == path and path.is_file()
+        entries = json.loads(catalogue.read_bytes())["plugins"]
+        entry, = [item for item in entries if item["name"] == "get-it-taxed"]
+        assert entry["source"]["source"] == "local"
+        assert (home / entry["source"]["path"]).resolve(strict=True) == source
+        generated = plugin_files(source)
+        assert grant["config_sha256"] == hashlib.sha256(generated["mcp.json"]).hexdigest()
+        for name in ("plugin.json", "skills/get-it-taxed/SKILL.md"):
+            assert generated[name] == (bundled / name).read_bytes()
+        command = plugin_command(generated)
+        approval = json.loads(selection.read_bytes())
+        assert command[-1] == approval["id"]
+        assert all(approval["pipe_secret"].encode() not in item
+                   for item in (*generated.values(), catalogue.read_bytes()))
+        with plugin(source, env) as call:
+            # Protocol initialization alone is not proof of a working tool.
+            assert host("assistant.status")["state"] == "prepared"
+            info = call("info")
+            assert info["full_control"] and info["autonomous"] and info["share_results"]
+            active = host("assistant.status")
+            assert active["state"] == "active" and active["last_seen_utc"]
+            for theme in ("light", "dark"):
+                # This reversible action would ask for confirmation in the
+                # older full-control ZIP. The private test host has no operator.
+                assert call("execute", operation="workspace.cancel")["cancelled"] is False
+                call("execute", operation="appearance", parameters={"values": {"theme": theme}})
+                assert host("workspace.settings", scope="global")["effective"]["theme"] == theme
+            assert events.count("appearance") == 2 and events.count("workspace.cancel") == 2
+            exported = Path(host("assistant.export")["package"])
+            assert exported.resolve(strict=True).is_relative_to(data)
+            assert plugin_files(exported) == generated
+            assert Path(host("assistant.status")["package"]) == exported
+            assert call("query", operation="desktop.status")["current_page"] == "Workspace"
+
+            config.unlink()
+            assert host("assistant.status")["state"] == "repair"
+            host("assistant.repair", confirmed=True)
+            assert plugin_files(source) == generated
+            assert call("query", operation="appearance")["effective"]["theme"] == "dark"
+        with plugin(exported, env) as call:
+            assert call("info")["autonomous"]
+
+    # Simulate the app-managed source left by a previous version. The next
+    # installed host must update it without rotating the user's permission.
+    old = {**json.loads(generated["plugin.json"]), "version": "0.0.0"}
+    # Register it as an owned revision with matching hashes, never as a user edit.
+    previous = {**generated, "plugin.json": json.dumps(old).encode()}
+    register_source(home, previous)
+    assert plugin_files(source) == previous
+    with desktop(data, env) as (host, events):
+        assert plugin_files(source) == generated
+        assert json.loads(selection.read_bytes())["id"] == approval["id"]
+        with plugin(source, env) as call:
+            assert call("query", operation="appearance")["effective"]["theme"] == "dark"
+            assert host("assistant.status")["state"] == "active"
+            run = call("execute", operation="demo.start")["run_id"]
+            stopped = host("assistant.stop", confirmed=True)
+            assert not stopped["connected"] and stopped["cancel_requested"] >= 1
+            assert not host("assistant.status")["connected"] and not selection.exists()
+            assert not config.exists() and not json.loads(catalogue.read_bytes())["plugins"]
+            # Try to write from the already authenticated process, then try
+            # launching a fresh process with a cached command from the ZIP.
+            call("execute", operation="appearance", parameters={"values": {"theme": "light"}}, expect_revoked=True)
+        stale = subprocess.run(command, cwd=ENGINE, env=env, input=b"", capture_output=True, timeout=30)
+        assert stale.returncode == 2 and not stale.stdout
+        deadline = time.monotonic() + 60
+        while (status := host("audit.status", run_id=run))["invocation_active"]:
+            assert time.monotonic() < deadline, "Stop did not release its synthetic audit"
+            time.sleep(.2)
+        assert status["status"] == "cancelled"
+        assert host("workspace.settings", scope="global")["effective"]["theme"] == "dark"
+        assert "appearance" not in events
+    print("Personal marketplace verified local MCP execution, repair, upgrade refresh, ZIP export and revocation.")
+
+
 def verify(home):
+    if not home.is_absolute() or home != home.resolve(strict=True) or any(home.iterdir()):
+        raise ValueError("The installed assistant probe requires an empty temporary home.")
     source = home / "Source"
     source.mkdir()
     template, data, output = home / "Template.xlsx", home / "GetItTaxed", home / "Reports"
@@ -179,14 +333,15 @@ def verify(home):
     workbook.save(template)
     workbook.close()
     env = isolated_environment(home)
-    result = dispatch(data, "assistant.connect", {
-        "confirmed": True, "share_results": True, "first_row_headings": False,
-        "template_path": str(template), "source_path": str(source), "output_dir": str(output)})
-    try:
-        with plugin(result["package"], env) as call:
-            verify_audit(call, output)
-    finally:
-        dispatch(data, "assistant.disconnect", {"confirmed": True})
+    verify_marketplace(home, env)
+    with desktop(data, env) as (host, _):
+        result = host("assistant.connect", confirmed=True, share_results=True, first_row_headings=False,
+                      template_path=str(template), source_path=str(source), output_dir=str(output))
+        try:
+            with plugin(result["package"], env, full_control=False) as call:
+                verify_audit(call, output)
+        finally:
+            host("assistant.disconnect", confirmed=True)
     verify_control(data, env)
 
 

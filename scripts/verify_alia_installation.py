@@ -56,11 +56,26 @@ def text_digest(path):
 
 
 def engine_sources(directory):
+    from plugin_assets import PLUGIN_FILES
+
     directory = Path(directory)
     paths = sorted(directory.rglob("*.py")) + [directory / "release-public-key.txt"]
     demand(paths and all(path.is_file() and not path.is_symlink() for path in paths),
            "The complete installed engine source population is required.")
-    return {"engine/getittaxed/" + path.relative_to(directory).as_posix(): text_digest(path) for path in paths}
+    sources = {"engine/getittaxed/" + path.relative_to(directory).as_posix(): text_digest(path) for path in paths}
+    plugin = directory / "plugin_source"
+    if plugin.exists() or plugin.is_symlink():
+        # Preserve earlier receipts when the engine predates plugin templates.
+        assets = {}
+        demand(plugin.is_dir() and not plugin.is_symlink(), "Invalid plugin source directory.")
+        for path in plugin.rglob("*"):
+            demand(not path.is_symlink(), "Plugin sources cannot include links.")
+            if not path.is_dir():
+                demand(path.is_file(), "Plugin sources must be regular files.")
+                assets["engine/getittaxed/" + path.relative_to(directory).as_posix()] = file_digest(path)
+        demand(assets.keys() == PLUGIN_FILES, "Incomplete or unexpected plugin sources.")
+        sources.update(assets)
+    return sources
 
 
 def source_identity(root=ROOT):

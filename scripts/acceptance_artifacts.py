@@ -9,6 +9,7 @@ import subprocess
 import zipfile
 
 from combine_update_feeds import portable_asset
+from plugin_assets import PLUGIN_FILES, plugin_population
 from release_trust import acceptance_version
 from stamp_acceptance_version import VERSION_FILES, transform
 from verify_alia_installation import validate_result as validate_installed_alia
@@ -43,19 +44,32 @@ def verify_engine_population(portable, repository, source_commit, production, *,
     target = acceptance_version(production)
     tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", source_commit, "engine/getittaxed"],
                                       cwd=repository, text=True).splitlines()
-    selected = [name for name in tracked if name.endswith(".py") or name == "engine/getittaxed/release-public-key.txt"]
+    plugin_population(tracked, production)
+    selected = [name for name in tracked if name.endswith(".py") or name in PLUGIN_FILES
+                or name == "engine/getittaxed/release-public-key.txt"]
     verified = {}
     with zipfile.ZipFile(portable) as archive:
         expected_names = {"app/" + name for name in selected}
-        actual_names = {name for name in archive.namelist() if name.startswith("app/engine/getittaxed/")
-                        and (name.endswith(".py") or name.endswith("/release-public-key.txt"))}
-        if actual_names != expected_names:
+        members = [info.filename for info in archive.infolist() if not info.is_dir()]
+        plugin_population(members, production, prefix="app/")
+        actual_names = [name for name in members if name.startswith("app/engine/getittaxed/")
+                        and (name.endswith(".py") or name.endswith("/release-public-key.txt")
+                             or name.removeprefix("app/") in PLUGIN_FILES)]
+        if len(actual_names) != len(expected_names) or set(actual_names) != expected_names:
             raise ValueError("Acceptance native application has a different engine source population.")
         for name in selected:
             expected = source_bytes(repository, source_commit, name)
             if stamped and name in VERSION_FILES:
                 expected = transform(name, expected, production, target)
-            if archive.read("app/" + name).replace(b"\r\n", b"\n") != expected.replace(b"\r\n", b"\n"):
+            actual = archive.read("app/" + name)
+            # The plugin has its own interface version. Never stamp or normalize
+            # its templates, including their line endings.
+            if name in PLUGIN_FILES:
+                if actual != expected:
+                    raise ValueError("Plugin bytes differ from the reviewed source: " + name)
+                verified[name] = hashlib.sha256(expected).hexdigest()
+                continue
+            if actual.replace(b"\r\n", b"\n") != expected.replace(b"\r\n", b"\n"):
                 raise ValueError("Acceptance native application includes non-version source changes: " + name)
             verified[name] = hashlib.sha256(expected.decode("utf-8").replace("\r\n", "\n")
                                             .replace("\r", "\n").encode("utf-8")).hexdigest()

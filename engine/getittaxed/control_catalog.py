@@ -30,11 +30,12 @@ class Operation:
     effect: str
     private: bool = True
     network: bool = False
+    reversible: bool = False
 
     def describe(self):
         return {"name": self.name, "description": self.description,
                 "inputSchema": deepcopy(self.schema), "effect": self.effect,
-                "private": self.private, "network": self.network}
+                "private": self.private, "network": self.network, "reversible": self.reversible}
 
     def effect_for(self, params):
         if self.name == "workspace.settings" and "export_path" not in params:
@@ -67,7 +68,8 @@ def register(operation: Operation):
     if (not isinstance(operation, Operation) or not isinstance(operation.name, str)
             or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", operation.name)
             or not isinstance(operation.description, str) or not operation.description.strip() or operation.effect not in _EFFECTS
-            or type(operation.private) is not bool or type(operation.network) is not bool):
+            or type(operation.private) is not bool or type(operation.network) is not bool
+            or type(operation.reversible) is not bool or (operation.reversible and operation.effect != "destructive")):
         raise ValueError("A service operation needs a name, description and explicit access policy.")
     schema = operation.schema
     if (not isinstance(schema, dict) or schema.get("type") != "object" or schema.get("additionalProperties") is not False
@@ -82,7 +84,7 @@ def register(operation: Operation):
     _operations[operation.name] = deepcopy(operation)
 
 
-def _add(name, effect, description, fields="", *, private=True, network=False, choices=None):
+def _add(name, effect, description, fields="", *, private=True, network=False, choices=None, reversible=False):
     """Fields use name, name:type or name:type? for optional inputs. Default type is string."""
     props, required = {}, []
     for field in fields.split():
@@ -97,12 +99,16 @@ def _add(name, effect, description, fields="", *, private=True, network=False, c
     for key, values in (choices or {}).items():
         props[key]["enum"] = list(values)
     schema = {"type": "object", "additionalProperties": False, "required": required, "properties": props}
-    register(Operation(name, description, schema, effect, private, network))
+    register(Operation(name, description, schema, effect, private, network, reversible))
 
 
 # The private desktop is the only authority for issuing or expanding a grant.
-_add("assistant.connect", "local", "Approve access and create the personal plugin on this PC.",
-     "template_path source_path output_dir first_row_headings:boolean share_results:boolean confirmed:boolean full_control:boolean?")
+_APPROVAL = "template_path source_path output_dir first_row_headings:boolean share_results:boolean confirmed:boolean full_control:boolean?"
+_add("assistant.connect", "local", "Approve access and create the personal plugin on this PC.", _APPROVAL)
+_add("assistant.pair", "local", "Pair this account and grant routine control on this PC.", _APPROVAL)
+_add("assistant.repair", "local", "Repair the local pairing on this PC.", "confirmed:boolean")
+_add("assistant.stop", "local", "Stop the paired connection on this PC.", "confirmed:boolean")
+_add("assistant.export", "local", "Export the paired plugin from this PC.")
 _add("assistant.status", "local", "Review approval, paths and the private plugin location on this PC.")
 _add("assistant.disconnect", "local", "Revoke a connection in the desktop app.", "confirmed:boolean")
 _add("assistant.desktop", "local", "Only the desktop can report navigation state.",
@@ -165,10 +171,10 @@ _add("audit.configuration", "read", "Read this run's captured settings without c
 _add("audit.reconfigure", "destructive", "Replace model routing and resume while retaining existing limits and receipts.",
      "run_id settings:object", network=True)
 _add("audit.resume", "write", "Resume a retained audit with its original mode and repair counters.", "run_id", network=True)
-_add("audit.cancel", "destructive", "Request cancellation of the selected audit.", "run_id")
+_add("audit.cancel", "destructive", "Request cancellation of the selected audit.", "run_id", reversible=True)
 _add("audit.scopes", "read", "List current branch indices, tasks and the invocation identifier.", "run_id")
 _add("audit.cancel_scope", "destructive", "Stop outstanding work on one active branch or task.",
-     "run_id invocation index:integer task_id?")
+     "run_id invocation index:integer task_id?", reversible=True)
 _add("audit.review", "read", "Review paged scopes or the cell evidence in one report.", "run_id page:integer? report_path?")
 _add("audit.export", "write", "Export a verified report. For XLSX include layout with split=true and rows_per_part.",
      "run_id report_path output_path confirmed:boolean layout:object?")
@@ -218,7 +224,7 @@ _add("workspace.run", "write", "Ask about data or run analytics and forecasts. S
      _WORKSPACE + "action? prompt? run_id? export_path? " +
      " ".join(f"{key}:{_ANALYTICS.get(key, 'value')}?" for key in sorted(WORKSPACE_FIELDS)),
      network=True, choices={"action": ("ask", "help", "analytics", "forecast")})
-_add("workspace.cancel", "destructive", "Cancel the active workspace calculation.")
+_add("workspace.cancel", "destructive", "Cancel the active workspace calculation.", reversible=True)
 _add("workspace.scenario.preview", "read", "Preview a percentage scenario on a completed forecast.",
      _WORKSPACE + "receipt_sha256 scenario_pct:value offset:integer? limit:integer?")
 _add("workspace.ui.feedback", "write", "Record the chosen view for the current result.", _WORKSPACE + "token component")
@@ -239,8 +245,8 @@ _add("models.local.recommendations", "read", "Compare available local models wit
 _add("models.local.configure", "write", "Set the local endpoint or startup timeout in seconds.",
      "endpoint? startup_timeout_seconds:integer?")
 _add("models.local.use", "write", "Assign an installed model to planner, verifier and repair roles.", "model")
-_add("models.local.cancel", "destructive", "Cancel a pending local model job.")
-_add("models.local.stop", "destructive", "Stop the inference service owned by Get It Taxed.")
+_add("models.local.cancel", "destructive", "Cancel a pending local model job.", reversible=True)
+_add("models.local.stop", "destructive", "Stop the inference service owned by Get It Taxed.", reversible=True)
 _add("models.local.start", "write", "Start approved local inference and monitor models.local.status.",
      "endpoint? startup_timeout_seconds:integer? deadline_seconds:number?")
 _add("models.local.pull", "write", "Download a model through the configured local runtime.", "model", network=True)
@@ -283,9 +289,9 @@ _add("intelligence.configure", "destructive", "Apply reviewed learning, privacy,
 _add("intelligence.train", "write", "Train a local model for an installed capability.",
      _company + "capability? algorithm_id?")
 _add("intelligence.evaluate", "write", "Evaluate a local learning model against held-out evidence.", _company + "model_id")
-_add("intelligence.promote", "destructive", "Activate a local model after evaluation.", _company + "model_id")
+_add("intelligence.promote", "destructive", "Activate a local model after evaluation.", _company + "model_id", reversible=True)
 _add("intelligence.rollback", "destructive", "Restore an evaluated model for one capability.",
-     _company + "capability model_id?")
+     _company + "capability model_id?", reversible=True)
 _add("intelligence.feedback", "write", "Rate usefulness from zero to one for a named decision.",
      _company + "decision_id score:number reason?")
 _add("intelligence.preference", "write", "Choose a preferred action for a previous decision.",
@@ -302,7 +308,7 @@ _add("intelligence.demo", "write", "Exercise local learning with an isolated syn
 _add("intelligence.runtime.status", "read", "Inspect optional library availability.")
 _add("intelligence.runtime.import", "local", "Select and authorize a library archive on this PC.", "path sha256?")
 _add("intelligence.background.status", "read", "Inspect the local training queue and resource limits.", _company)
-_add("intelligence.background.cancel", "destructive", "Request cancellation of a training job.", _company + "job_id")
+_add("intelligence.background.cancel", "destructive", "Request cancellation of a training job.", _company + "job_id", reversible=True)
 for _name in ("intelligence.behavior", "intelligence.behavior.record"):
     _add(_name, "write", "Record one permitted interaction under existing behavior consent.", _branch + "event:object")
 _add("intelligence.behavior.record_batch", "write", "Record up to 64 consented interactions atomically.", _branch + "events:array")
@@ -314,7 +320,7 @@ _add("intelligence.behavior.preferences", "read", "Review learned hints without 
 _add("intelligence.behavior.forget", "destructive", "Clear stored behavior and derived feedback for this scope.", _branch)
 _add("intelligence.provisioning.recommendations", "read", "Recommend library groups for this device.")
 _add("intelligence.provisioning.status", "read", "Inspect optional library, model asset and installation state.")
-_add("intelligence.provisioning.cancel", "destructive", "Cancel a pending optional library job.")
+_add("intelligence.provisioning.cancel", "destructive", "Cancel a pending optional library job.", reversible=True)
 _add("intelligence.provisioning.discover", "write", "Retrieve the compatible published ML package catalog.",
      "consent:boolean", network=True)
 _add("intelligence.provisioning.install", "write", "Install a reviewed ML package by its catalog identity.",
@@ -330,7 +336,7 @@ _cognitive = _branch + "execution_mode? expected_epoch:integer? "
 _add("intelligence.alia.policy", "read", "Review local ALIA permissions and runtime state.")
 _add("intelligence.alia.runtime.status", "read", "Inspect persistent learning and maintenance readiness.")
 _add("intelligence.alia.runtime.start", "write", "Start allowed ALIA tasks under the existing policy.")
-_add("intelligence.alia.runtime.stop", "destructive", "Stop the persistent ALIA runtime.")
+_add("intelligence.alia.runtime.stop", "destructive", "Stop the persistent ALIA runtime.", reversible=True)
 _add("intelligence.alia.onboard", "destructive", "Confirm the initial ALIA choices including background permission.",
      "choices:object? consent:boolean catalogue_sha256?", network=True)
 _add("intelligence.alia.configure", "destructive", "Change ALIA background activity and provisioning policy.",
@@ -341,7 +347,7 @@ _add("intelligence.alia.source.revoke", "destructive", "Revoke a source permissi
      _branch + "source_id")
 _add("intelligence.alia.source.status", "read", "Inspect the current source permissions.", _branch)
 _add("intelligence.alia.operations.status", "read", "Inspect ALIA preparation jobs and resources.", _branch)
-_add("intelligence.alia.operations.cancel", "destructive", "Cancel one ALIA preparation job.", _branch + "job_id")
+_add("intelligence.alia.operations.cancel", "destructive", "Cancel one ALIA preparation job.", _branch + "job_id", reversible=True)
 _add("intelligence.alia.status", "read", "Inspect ALIA, including recent learning experiments.", _cognitive)
 _add("intelligence.alia.snapshot", "read", "Review a scoped snapshot of current guidance.", _cognitive)
 _add("intelligence.alia.bootstrap", "read", "Inspect local context discovery and structural classification.", _cognitive + "query?")

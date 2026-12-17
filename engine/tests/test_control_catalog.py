@@ -99,7 +99,8 @@ class ControlCatalog(unittest.TestCase):
                 continue
             methods.update(_desktop_requests(path.read_text(encoding="utf-8-sig")))
         self.assertIn("audit.start", methods)
-        self.assertIn("assistant.connect", methods)
+        self.assertTrue({"assistant.pair", "assistant.status", "assistant.disconnect", "assistant.export",
+                         "assistant.stop", "assistant.repair"} <= methods)
         self.assertFalse(methods - OPERATIONS.keys(), f"Register new Windows RPC policies: {sorted(methods - OPERATIONS.keys())}")
 
     def test_new_operation_is_detected_before_registration(self):

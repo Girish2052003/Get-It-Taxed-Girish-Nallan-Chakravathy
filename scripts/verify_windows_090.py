@@ -4,13 +4,15 @@ from verify_windows_083 import ENGINE, NATIVE, main, require, review_installed
 
 TARGETS = {"win-x64", "win-arm64"}
 CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
-CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 4, "control_authorization": 8,
+CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 4, "control_authorization": 14,
+           "personal_marketplace": 11, "desktop_plugin": 6, "assistant_marketplace_probe": 3,
            "automatic_updates": 9, "windows_64_delivery": 2, "feedback_connections": 5}
 CHECKS = {**ENGINE, **CONTROL}
 
 INSTALLED = {
     **NATIVE,
     "assistant_control": (
+        "live_activity.assistant_pairing_actions live_activity.assistant_install_url_validation "
         "live_activity.assistant_independent_app_grant workspace.windows_personalization.assistant_live_theme "
         "workspace.windows_personalization.assistant_navigation workspace.windows_personalization.assistant_pace"
     ),

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "get-it-taxed",
+  "version": "1.0.0",
+  "description": "Operate your paired Get It Taxed desktop. Run audits, check evidence, personalize the app and analyze or forecast local data.",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "Get It Taxed",
+        "shortDescription": "Control your Get It Taxed desktop",
+        "developerName": "Girish Nallan Chakravathy",
+        "category": "Productivity"
+      }
+    }
+  }
+}

@@ -82,22 +82,29 @@ class DesktopPipe:
         self.app = app
         self.lock = threading.RLock()
         self.current = None
+        self.binding = None
         self.slots = threading.BoundedSemaphore(6)
 
     def close(self):
         with self.lock:
             if self.current is not None:
+                self.binding = None
                 listener, self.current = self.current, None
                 listener.close()
 
     def refresh(self):
         from .assistant_connection import _selection, _read_selection, _owner
         with self.lock:
-            self.close()
             try:
                 raw = _read_selection(_selection(self.app.data_dir))
             except FileNotFoundError:
+                self.close()
                 return
+            # Repairing the same source must not break an active client or try to
+            # bind a second Windows pipe with the same name.
+            if self.current is not None and hmac.compare_digest(self.binding, hashlib.sha256(raw).digest()):
+                return
+            self.close()
             grant = json.loads(raw, object_pairs_hook=unique_fields)
             if grant.get("full_control") is not True:
                 return
@@ -117,6 +124,7 @@ class DesktopPipe:
             control = Control(self.app, grant, approved)
             listener = Listener(address, family=family, authkey=key, backlog=6)
             self.current = listener
+            self.binding = hashlib.sha256(raw).digest()
             threading.Thread(target=self._serve, args=(listener, control), daemon=True).start()
 
     def _serve(self, listener, control):
@@ -142,6 +150,15 @@ class DesktopPipe:
                 try:
                     msg = json.loads(conn.recv_bytes(MAX_REQUEST), object_pairs_hook=unique_fields)
                     value = control.call(msg["tool"], msg["arguments"])
+                    if control.grant.get("autonomous") is True:
+                        from .desktop_plugin import mark_seen
+                        try:
+                            mark_seen(control.app.data_dir, control.grant)
+                        except (OSError, ValueError, ToolError, KeyError):
+                            # Losing a last-seen timestamp must not invite the
+                            # caller to replay a successful financial operation.
+                            pass
+                        control._active()
                     reply = {"result": value}
                 except ToolError as exc:
                     reply = {"error": str(exc)}
