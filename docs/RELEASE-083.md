@@ -1,4 +1,8 @@
-# Windows 0.8.3 preview
+# Windows 0.8.3
+
+[Download Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Setup.exe) · [Installation guide](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/v0.8.3/docs/FIRST-START.md) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/SHA256SUMS.txt)
+
+Already installed? Finish the current audit, then choose **Updates → Check online → Download update**. Follow the prompts and reopen the app from its shortcut. Linux stays on 0.7.2.
 
 ## Start with a new template audit
 
@@ -23,6 +27,6 @@ This check requires one clear grid with consistent formulas for both variation c
 - A failed or incomplete AI review no longer removes valid local work in assisted mode. AI-led runs can keep the separate local workbook after a budget stop.
 - The planner groups repeated evidence when it fits. It checks minimum request and token needs earlier and can pause after repeated timeouts. Resume keeps earlier usage and completed checks.
 - The Windows activity panel distinguishes a stalled request, a limit and a result that needs review. History keeps the local copy linked to its AI audit.
-- [Connect a local assistant](LOCAL-ASSISTANT.md) to start a local audit and share selected diagnostic information from ChatGPT Desktop or another local MCP client.
+- [Connect a local assistant](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/v0.8.3/docs/LOCAL-ASSISTANT.md) to start a local audit and share selected diagnostic information from ChatGPT Desktop or another local MCP client.
 
-These changes do not guarantee that every wording, column or source layout can be interpreted. The app flags uncertain filters, incompatible populations and missing evidence for review. Test builds do not change the signed stable update feed.
+These changes do not guarantee that every wording, column or source layout can be interpreted. The app flags uncertain filters, incompatible populations and missing evidence for review. Check partial results against the source before using them.

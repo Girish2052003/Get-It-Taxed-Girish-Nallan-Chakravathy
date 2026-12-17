@@ -153,6 +153,8 @@ if (-not $SkipInstaller) {
     if ($LASTEXITCODE -ne 0) { throw 'The installed payload did not retain its verified native architecture.' }
     & (Join-Path $installDir 'app/engine/python.exe') -B -m getittaxed self-test
     if ($LASTEXITCODE -ne 0) { throw 'Installed engine smoke check failed' }
+    & (Join-Path $installDir 'app/engine/python.exe') -B (Join-Path $root 'scripts/verify_assistant_package.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Installed local assistant failed the Excel round-trip check.' }
     $installedLauncher = Join-Path $installDir 'GetItTaxed.Launcher.exe'
     $installedGui = Start-Process -FilePath $installedLauncher -ArgumentList '--smoke-test' -PassThru
     if (-not $installedGui.WaitForExit(60000)) { $installedGui.Kill(); throw 'Installed desktop timed out' }

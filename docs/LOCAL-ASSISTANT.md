@@ -1,10 +1,10 @@
 # Use Get It Taxed from ChatGPT Desktop
 
-This feature is in the Windows 0.8.3 preview. The 0.8.2 installer does not include it.
+The local assistant is included in Get It Taxed for Windows starting with 0.8.3.
 
 ## Connect once on this computer
 
-1. Keep the unpacked Get It Taxed app in a folder you will keep. Start **GetItTaxed.Launcher.exe**. Moving that folder later can break the plugin.
+1. Open Get It Taxed from its Windows shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from a permanent folder. Moving the app later can break the plugin.
 2. Open **Template audit**. Choose the master template, one source folder and a separate output folder. Keep the saved plan and extra folder boxes empty. The app searches inside the source folder.
 3. Choose **Connect a local assistant**. Check the three paths. Select **Row 1 has column names** only if it is true for every ordinary source sheet.
 4. Leave **Allow the assistant to read generated Excel workbooks** off for private audits. You can still ask for progress, issue counts and the location of the results in your chosen output folder.
