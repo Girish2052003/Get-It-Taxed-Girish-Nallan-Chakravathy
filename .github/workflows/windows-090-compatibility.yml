@@ -1,0 +1,198 @@
+name: Verify Windows 10 and 11 compatibility for 0.9.0
+on:
+  push:
+    branches: [main]
+    paths: ['updates/reports/0.9.0-windows-compatibility.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+jobs:
+  windows:
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 10.0.x
+    - name: Verify native Microsoft runtime toolchain
+      shell: pwsh
+      run: ./packaging/check-crt.ps1 -Architecture ${{ matrix.architecture }} -EvidencePath artifacts/crt-preflight.json
+    - name: Install build dependencies
+      id: dependencies
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows dependency selection failed.' }
+        python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Windows build dependency installation failed.' }
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Compile all installer architecture choices
+      id: installer-choices
+      shell: pwsh
+      run: ./packaging/test-installer-compile.ps1
+    - name: Check OS policy, PE detection, installation and signed update rules
+      env:
+        PYTHONPATH: engine
+      shell: pwsh
+      run: |
+        python -B -m unittest -v engine.tests.test_architecture engine.tests.test_managed_runtime_windows_gate engine.tests.test_windows_runtime_packaging engine.tests.test_full_control engine.tests.test_installer_architecture engine.tests.test_windows_64_delivery engine.tests.test_update_architecture engine.tests.test_automatic_updates
+        if ($LASTEXITCODE) { throw 'Windows compatibility checks failed.' }
+        $os = Get-CimInstance Win32_OperatingSystem
+        [ordered]@{ source = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID; os = $os.Caption; build = $os.BuildNumber; arch = '${{ matrix.architecture }}' } | ConvertTo-Json | Set-Content artifacts/build-host.json
+    - name: Build, install, and test deployment
+      id: native-build
+      shell: pwsh
+      run: |
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
+    - name: Save tested deployment
+      if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.architecture }}
+        path: |
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/GetItTaxed-*-Windows-${{ matrix.architecture }}.zip
+          artifacts/bundled-demo-log.jsonl
+        if-no-files-found: error
+        retention-days: 30
+    - name: Save build evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Windows-validation-evidence-${{ matrix.architecture }}
+        path: |
+          artifacts/windows-demo/**/run-manifest.json
+          artifacts/installed-demo/**/run-manifest.json
+          artifacts/build-host.json
+          artifacts/installed-demo/desktop-integration.json
+          artifacts/installed-demo/desktop-health-failed.txt
+          artifacts/install-smoke/update-recovery.log
+          artifacts/bundled-demo-log.jsonl
+          artifacts/update-validation.json
+          artifacts/alia-installed.json
+
+          artifacts/native-architecture.json
+          artifacts/installed-native-architecture.json
+          artifacts/runtime-preparation.json
+          artifacts/python-dependency-install.json
+          artifacts/dependency-selection.json
+          artifacts/managed-runtime-validation.json
+          artifacts/crt-preflight.json
+          artifacts/crt-bundle-validation.json
+          artifacts/desktop-coordination.json
+          artifacts/portable-integrity.json
+          artifacts/*-engine.json
+          artifacts/*-launcher.json
+          artifacts/*-update-recovery.log
+        if-no-files-found: ignore
+    name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - architecture: x64
+          runner: windows-2025
+          execution: native
+        - architecture: arm64
+          runner: windows-11-arm
+          execution: native
+  universal-build:
+    name: Assemble universal installer
+    needs:
+    - windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-x64
+        path: tested/x64
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-arm64
+        path: tested/arm64
+    - name: Ensure installer compiler
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
+    - name: Assemble exact native packages
+      shell: pwsh
+      run: |-
+        $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -OutputDirectory artifacts -EnableX64OnArm64
+    - uses: actions/upload-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: |-
+          artifacts/GetItTaxed-*-Setup.exe
+          artifacts/universal-build.json
+  universal-install:
+    name: Universal installer (${{ matrix.case }})
+    if: ${{ !cancelled() && needs['universal-build'].result == 'success' }}
+    needs:
+    - universal-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - case: x64-native
+          runner: windows-2025
+          python: x64
+          choice: auto
+          platform: win-x64
+        - case: arm64-native
+          runner: windows-11-arm
+          python: arm64
+          choice: auto
+          platform: win-arm64
+        - case: arm64-compatible-x64
+          runner: windows-11-arm
+          python: arm64
+          choice: x64
+          platform: win-x64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.python }}
+    - run: python -m pip install -r engine/requirements.txt
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Universal
+        path: tested
+    - name: Install, select architecture, migrate and audit
+      shell: pwsh
+      run: |-
+        $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
+        if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Universal-installer-evidence-${{ matrix.case }}
+        path: |
+          tested/universal-${{ matrix.case }}.json
+          tested/universal-${{ matrix.case }}-logs/**
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
+          tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
+          tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
