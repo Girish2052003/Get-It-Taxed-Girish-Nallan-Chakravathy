@@ -1,3 +1,13 @@
+# Windows 0.8.3
+
+[Windows guide](FIRST-START.md) · [What's new](RELEASE-083.md) · [Connect a local assistant](LOCAL-ASSISTANT.md) · [Installed checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/installed-assessment.json)
+
+Start a fresh template audit to use the new planning and Excel checks. **Open local results** lets you review the local workbook while the AI works. If a request times out or reaches its limit, check **Audit status** in the local copy for verified values and unresolved items. A partial report needs review before use. Full financial acceptance remains open. Linux stays on 0.7.2.
+
+## Previous Windows releases
+
+[0.8.2](RELEASE-082.md) · [0.8.1](RELEASE-081.md)
+
 # Windows 0.8.0
 
 [Windows guide](FIRST-START.md) · [Release details](RELEASE-080.md) · [Installed checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.0/installed-assessment.json)
