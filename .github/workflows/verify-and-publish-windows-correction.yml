@@ -1,0 +1,211 @@
+name: Verify and deliver the 64-bit Windows 0.9.0 correction
+on:
+  push:
+    branches: [main]
+    paths: ['updates/reports/0.9.0-distribution.md']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: publish-stable-update
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.actor == 'Girish2052003' && github.ref == 'refs/heads/main'
+    name: Production update from 0.8.3 (${{ matrix.case }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {case: nt10-x64, runner: windows-2022, arch: x64, package: GetItTaxed-0.9.0.gitu}
+          - {case: x64, runner: windows-2025, arch: x64, package: GetItTaxed-0.9.0.gitu}
+          - {case: arm64, runner: windows-11-arm, arch: arm64, package: GetItTaxed-0.9.0-Windows-arm64.gitu}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: GetItTaxed-Windows-${{ matrix.arch }}
+          github-token: ${{ github.token }}
+          run-id: 50102647365
+          path: tested
+      - name: Fetch the actual 0.8.3 release for this CPU
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.8.3 --pattern 'GetItTaxed-0.8.3-Windows-${{ matrix.arch }}.zip' --dir tested
+      - name: Authenticate the signed package and exercise upgrade, recovery and re-upgrade
+        shell: bash
+        env:
+          CPU: ${{ matrix.arch }}
+          PACKAGE: ${{ matrix.package }}
+          CASE: ${{ matrix.case }}
+        run: |
+          set -euo pipefail
+          python scripts/windows_runtime.py requirements --architecture "$CPU" --requirements engine/requirements.txt --output tested/deps.txt
+          python -m pip install -r tested/deps.txt
+          python scripts/combine_update_feeds.py publisher/v0.9.0 --public-key engine/getittaxed/release-public-key.txt --verify
+          python - <<'PY'
+          import hashlib,json,pathlib,os,sys
+          p=pathlib.Path("tested/GetItTaxed-0.9.0-Windows-"+os.environ["CPU"]+".zip")
+          expected=json.loads(pathlib.Path("publisher/v0.9.0/compatibility.json").read_text())
+          with p.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest()==expected["sha256"][p.name]
+          major,minor,build=sys.getwindowsversion().platform_version
+          assert major==10 and (os.environ["CASE"]!="nt10-x64" or build==20348)
+          print("Actual Windows kernel:",major,minor,build)
+          pathlib.Path("tested/os.json").write_text(json.dumps({"major":major,"minor":minor,"build":build}))
+          PY
+          python scripts/rebuild_update.py "tested/GetItTaxed-0.9.0-Windows-$CPU.zip" "publisher/v0.9.0/$CPU" "tested/$PACKAGE" --public-key engine/getittaxed/release-public-key.txt
+          python scripts/verify_native_distribution.py "tested/GetItTaxed-0.9.0-Windows-$CPU.zip" native-inspection "tested/native-package-$CPU.json" --platform "win-$CPU" --version 0.9.0 --offline-package "tested/$PACKAGE"
+          python scripts/verify_published_upgrade.py "tested/GetItTaxed-0.8.3-Windows-$CPU.zip" "tested/$PACKAGE" previous-installation "tested/upgrade-from-0.8.3-win-$CPU.json" --platform "win-$CPU" --from-version 0.8.3 --to-version 0.9.0 --public-key engine/getittaxed/release-public-key.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-${{ matrix.case }}
+          path: |
+            tested/native-package-*.json
+            tested/upgrade-from-*.json
+            tested/os.json
+          if-no-files-found: error
+  successor:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.actor == 'Girish2052003' && github.ref == 'refs/heads/main'
+    name: Verify the corrected launcher and a signed test update (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2025, arch: x64, live: GetItTaxed-0.9.0.gitu, probe: GetItTaxed-0.9.1.gitu}
+          - {runner: windows-11-arm, arch: arm64, live: GetItTaxed-0.9.0-Windows-arm64.gitu, probe: GetItTaxed-0.9.1-Windows-arm64.gitu}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: GetItTaxed-Windows-${{ matrix.arch }}
+          github-token: ${{ github.token }}
+          run-id: 50102647365
+          path: tested
+      - uses: actions/download-artifact@v4
+        with:
+          name: Trust-acceptance-win-${{ matrix.arch }}
+          github-token: ${{ github.token }}
+          run-id: 50102737809
+          path: isolated
+      - name: Fetch the archived original publisher client
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CPU: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          gh release download v0.5.0 --pattern "GetItTaxed-0.5.0-Windows-$CPU.zip" --pattern "GetItTaxed-0.5.0-Windows-$CPU-Setup.exe" --dir tested
+      - name: Reconstruct and verify both signed packages
+        shell: bash
+        env:
+          CPU: ${{ matrix.arch }}
+          LIVE: ${{ matrix.live }}
+          PROBE: ${{ matrix.probe }}
+        run: |
+          set -euo pipefail
+          python scripts/windows_runtime.py requirements --architecture "$CPU" --requirements engine/requirements.txt --output tested/deps.txt
+          python -m pip install -r tested/deps.txt
+          python - <<'PY'
+          import hashlib,json,pathlib,os
+          hashes=json.loads(pathlib.Path("publisher/v0.9.0/compatibility.json").read_text())["sha256"]
+          for suffix in (".zip","-Setup.exe"):
+              p=pathlib.Path("tested/GetItTaxed-0.9.0-Windows-"+os.environ["CPU"]+suffix)
+              with p.open("rb") as f: assert hashlib.file_digest(f, "sha256").hexdigest()==hashes[p.name]
+          PY
+          key=engine/getittaxed/release-public-key.txt
+          python scripts/rebuild_update.py "tested/GetItTaxed-0.9.0-Windows-$CPU.zip" "publisher/v0.9.0/$CPU" "tested/$LIVE" --public-key "$key"
+          python scripts/rebuild_update.py "isolated/GetItTaxed-0.9.1-Windows-$CPU.zip" "publisher/v0.9.0/acceptance-v0.9.1/$CPU" "isolated/$PROBE" --public-key "$key"
+      - name: Test signed discovery, progress events, activation and the visible desktop
+        shell: bash
+        env:
+          CPU: ${{ matrix.arch }}
+          PROBE: ${{ matrix.probe }}
+        run: |
+          set -euo pipefail
+          python -B scripts/trial_update.py "tested/GetItTaxed-0.9.0-Windows-$CPU.zip" "isolated/$PROBE" "publisher/v0.9.0/acceptance-v0.9.1/$CPU/feed.json" "tested/visible-update-$CPU.json" --platform "win-$CPU"
+      - name: Check legacy signatures, installer replacement, signed update and rollback
+        shell: bash
+        env:
+          CPU: ${{ matrix.arch }}
+          LIVE: ${{ matrix.live }}
+          PROBE: ${{ matrix.probe }}
+        run: |
+          set -euo pipefail
+          python scripts/verify_publisher_migration.py --old-portable "tested/GetItTaxed-0.5.0-Windows-$CPU.zip" --old-installer "tested/GetItTaxed-0.5.0-Windows-$CPU-Setup.exe" --production-portable "tested/GetItTaxed-0.9.0-Windows-$CPU.zip" --installer "tested/GetItTaxed-0.9.0-Windows-$CPU-Setup.exe" --production-update "tested/$LIVE" --next-update "isolated/$PROBE" --installed-version 0.9.0 --platform "win-$CPU" --workspace handoff --evidence "tested/publisher-migration-win-$CPU.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Signed-successor-${{ matrix.arch }}
+          path: |
+            tested/publisher-migration-*.json
+            tested/visible-update-*.json
+          if-no-files-found: warn
+  deliver:
+    name: Publish verified Windows installers and signed update packages
+    needs: [signed, successor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Signed-*
+          path: evidence
+      - name: Retrieve only the tested artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python scripts/delete_merged_branches.py --tested-main "$GITHUB_SHA" --require-only-main --receipt evidence/main.json
+          gh run download 50102647365 -D tested
+          gh run download 50102737809 -D isolated
+      - name: Rebuild without the private key
+        run: |
+          set -euo pipefail
+          python -m pip install -r engine/requirements.txt
+          key=engine/getittaxed/release-public-key.txt
+          python scripts/combine_update_feeds.py publisher/v0.9.0 --public-key "$key" --verify
+          python scripts/rebuild_update.py tested/GetItTaxed-Windows-x64/GetItTaxed-0.9.0-Windows-x64.zip publisher/v0.9.0/x64 outgoing/GetItTaxed-0.9.0.gitu --public-key "$key"
+          python scripts/rebuild_update.py tested/GetItTaxed-Windows-arm64/GetItTaxed-0.9.0-Windows-arm64.zip publisher/v0.9.0/arm64 outgoing/GetItTaxed-0.9.0-Windows-arm64.gitu --public-key "$key"
+          mkdir aggregate
+          for arch in x64 arm64; do
+            cp "evidence/Signed-$arch"/upgrade-from-*.json aggregate/
+            cp "evidence/Signed-successor-$arch"/publisher-migration-*.json aggregate/
+          done
+          cp outgoing/*.gitu aggregate/
+          python scripts/rebuild_update.py isolated/Trust-acceptance-win-x64/GetItTaxed-0.9.1-Windows-x64.zip publisher/v0.9.0/acceptance-v0.9.1/x64 aggregate/GetItTaxed-0.9.1.gitu --public-key "$key"
+          python scripts/rebuild_update.py isolated/Trust-acceptance-win-arm64/GetItTaxed-0.9.1-Windows-arm64.zip publisher/v0.9.0/acceptance-v0.9.1/arm64 aggregate/GetItTaxed-0.9.1-Windows-arm64.gitu --public-key "$key"
+          python scripts/collect_upgrade_evidence.py aggregate 0.9.0 outgoing/previous-upgrade-validation.json
+      - name: Confirm every hash and retain the original Windows 11 release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python publisher/v0.9.0/deliver_correction.py

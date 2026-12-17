@@ -1,0 +1,375 @@
+{
+  "build_sha": "cfea9a22471f30c0b855f6107a12383b2e1dbc82",
+  "build_run": 50102647365,
+  "actions_artifacts": {
+    "GetItTaxed-Windows-x64": {
+      "id": 17141445396,
+      "digest": "sha256:838f37a370995f9a817e1040f8da0e7beee142749ef7b53027cef9b2072bfcf8"
+    },
+    "Windows-validation-evidence-x64": {
+      "id": 17141230748,
+      "digest": "sha256:e59007d756a0a34db4b0576a96d8ba3caeb4741e5b68a31325bb517903ab7216"
+    },
+    "Interactive-update-evidence-x64": {
+      "id": 17139412957,
+      "digest": "sha256:82cfea379be7b8b259447cc71e5ce9e8be250c32321b872739b805bafa5122e7"
+    },
+    "GetItTaxed-Windows-arm64": {
+      "id": 17141510629,
+      "digest": "sha256:8748730d6a0ea8a937a3f4d3d9a94c0e2876e49b547c203875527b485c728d5b"
+    },
+    "Windows-validation-evidence-arm64": {
+      "id": 17138743675,
+      "digest": "sha256:a3e8ad02f266d9b9e04c93e78b2826ef427795059979d2a26209192e8e360f6b"
+    },
+    "Interactive-update-evidence-arm64": {
+      "id": 17140727184,
+      "digest": "sha256:2984cdbf8af50e9c996b55b8fc5ce3d9971bc8607f9de2a1b32ccc3fa4d3c8b4"
+    },
+    "GetItTaxed-Universal": {
+      "id": 17140941559,
+      "digest": "sha256:34184b7e8962b06514bd2d73ede67d01f89f7954775397309ed8f37747ba123b"
+    },
+    "Previous-rollback-evidence": {
+      "id": 17138847992,
+      "digest": "sha256:51aa4642111ef929c56c8a5dacc8ee766bdd129e7b847e11980a3edf2a763231"
+    },
+    "Universal-installer-evidence-arm64-native": {
+      "id": 17141292985,
+      "digest": "sha256:082b586018c2dae5e223425af2b9920f06dba5b8ba3321ae6452c4a884674def"
+    },
+    "Universal-installer-evidence-x64-native": {
+      "id": 17140852985,
+      "digest": "sha256:6fbcdd84aa2afdc7871e1c40596901bcfdd555d56fdda8b35fe8224672ada7d2"
+    },
+    "Universal-installer-evidence-arm64-compatible-x64": {
+      "id": 17141537578,
+      "digest": "sha256:a5eae12302cf15e6e08416c41c0211034d60b519dac906d2df0623c24e946917"
+    },
+    "Universal-installer-evidence-x64-nt10-20348": {
+      "id": 17139514189,
+      "digest": "sha256:a9a8e234bf4163b59b79ba956497d6daaba19a3853d06a6a1606f1330ec20dbb"
+    }
+  },
+  "version": "0.9.0",
+  "test_only_run": 50102737809,
+  "sha256": {
+    "GetItTaxed-0.9.0-Setup.exe": "e599eb76ebfc22a6492a528225861ff1689299ee658d4b50ab4450a4760bc4b9",
+    "GetItTaxed-0.9.0-Windows-10-11-Setup.exe": "e599eb76ebfc22a6492a528225861ff1689299ee658d4b50ab4450a4760bc4b9",
+    "GetItTaxed-0.9.0-Windows-arm64-Setup.exe": "128e856f9a2b1122c623614d827ed0b2ae6b03bc310f374ba32e8c82611661f9",
+    "GetItTaxed-0.9.0-Windows-arm64.zip": "ecfcfc5abf9c047a734aec260b257c3272cb024cba35f6f30eea08aae3aae3c7",
+    "GetItTaxed-0.9.0-Windows-x64-Setup.exe": "485a23520358d4a2e0cbb896434def57e4730b75874105008452858b0e87c73b",
+    "GetItTaxed-0.9.0-Windows-x64.zip": "58a6527b68833188db2cf86be3e45b8dcb1760632935292fb9a79ca8ff706ce2",
+    "GetItTaxed-Setup.exe": "e599eb76ebfc22a6492a528225861ff1689299ee658d4b50ab4450a4760bc4b9",
+    "GetItTaxed-model-paraphrase-minilm-l3-v2-4ca70771034a.gitmodel": "afdbd283d55ff2f593ac67cace5a694c15f1df7e6e1410ed0e797e0fd31f74f0",
+    "GetItTaxed-optional-ml-win-arm64-cp312-54bc6830a5aac047.gitml": "fda878499bcaec77f193f088a31b218c3b49dc49d853c8f1d89de7b9da01e840",
+    "GetItTaxed-optional-ml-win-arm64-cp312-979a091ccc3551c2.gitml": "79fca1a6eb0b16f41fd3b0e51bea437a6b6a16865311ec44b2ff1405e0629b47",
+    "GetItTaxed-optional-ml-win-x64-cp312-54bc6830a5aac047.gitml": "067dd32e7fb7455c4fb7478b7083b303057b1440250228e9179d83a1415402ed",
+    "GetItTaxed-optional-ml-win-x64-cp312-8c54be67452c9398.gitml": "799c02f2af4ffb5e1f2deb795df65896f5e5b2f4326dd22cc742f0d74dbcca65",
+    "GetItTaxed-optional-ml-win-x64-cp312-979a091ccc3551c2.gitml": "213ea13e83192c03dba9bb57e8fe976e9bd960e834e9643fcc595774900514c8",
+    "GetItTaxed-optional-ml-win-x64-cp312-9dfa71b7c81c8d68.gitml": "471f2f9d10dd7188e076f58b83a13ebafaed03c9a2c577d35c12aa2fd41534ef",
+    "GetItTaxed-optional-ml-win-x64-cp312-c5e1eb50ebca8866.gitml": "4377bfae295c42f133813858001750f7a1c4b674d85937d379103e1cfc4e1489",
+    "GetItTaxed-optional-ml-win-x64-cp312-d5965f936cc7c542.gitml": "118791658bcb2a914d8b6c92b56f0869a89c907df92b47460b623e6ec695964a",
+    "GetItTaxed-0.9.0.gitu": "ae5a26d57dead6478e05dc49ff5e1248dd3f038044c74ca545943c7812c15bcb",
+    "GetItTaxed-0.9.0-Windows-arm64.gitu": "96846e984c39b30332bc3fcaedf7e1915e9298450c8bbe492e52f12352cbcb21"
+  },
+  "original_release_id": 486407299,
+  "original_assets": {
+    "alia-installed-win-arm64.json": [
+      895942041,
+      "sha256:a1f2b63157415f422c02171676d1b0718a17da12256ff00ab058d70366f52637"
+    ],
+    "alia-installed-win-x64.json": [
+      895942082,
+      "sha256:edaba2d785da863a878ea4dc7453cc95a4fb265e291b5ef334c4f4e7c5f35b2a"
+    ],
+    "alia-longitudinal.json": [
+      895942093,
+      "sha256:f03079ec86a135dd05681e2b99782351774455d6baf052d6b0dc8ba7d114ca3e"
+    ],
+    "branch-publication-check.json": [
+      895942097,
+      "sha256:5c384c796143ed291445badc4e08feaf29eaa3dc1da00e51a62b3f4a5914012a"
+    ],
+    "BUILD-RECEIPT.txt": [
+      895940862,
+      "sha256:91f51c56172106dbcfddebb9a07ced7458b4c29c65f2a58b6afb2316e15edc29"
+    ],
+    "crt-bundle-validation-arm64.json": [
+      895942136,
+      "sha256:16143f75dd324f3f79f86b00572876a520bdded1b939df864e46686ce4d0f144"
+    ],
+    "crt-bundle-validation-x64.json": [
+      895942144,
+      "sha256:de140444661ea9cfb78eec1608c08164f583ae415b94152d49aa7f58effd620c"
+    ],
+    "desktop-learning-win-arm64.json": [
+      895942159,
+      "sha256:1a18ce7bc781327f12c42cf37b3f171d4b536ed47512f1410b48d38269c476ca"
+    ],
+    "desktop-learning-win-x64.json": [
+      895942181,
+      "sha256:da268982c979df7341b5fd3a9a3aad76a64ead1f41a382fdc8a80c1a6904e4e8"
+    ],
+    "engine-tests.json": [
+      895942215,
+      "sha256:a5cbc0c66c3319625d6916671f4ca65aa0f636f4df80131ad25cdfb681733380"
+    ],
+    "financial-execution-1000.json": [
+      895942234,
+      "sha256:fab47d7688618c7be58fdeb938f6d86d785f39d47b914dadd5f20bbb57934077"
+    ],
+    "financial-execution-10000.json": [
+      895942233,
+      "sha256:a3413a570a8f59c779fd2b133582988e31ab77b8ab27b3fe90673dc652eb8f16"
+    ],
+    "FIRST-START.md": [
+      895940861,
+      "sha256:471e9b291e77f1f7ed7eb53aa9661166308a8c23dc5040d430a77da784be69a5"
+    ],
+    "GetItTaxed-0.9.0-Setup.exe": [
+      895940859,
+      "sha256:92ce4e8a52cfd081c0aec1cce95895c5ccb575126a826817d2ebb98909c42403"
+    ],
+    "GetItTaxed-0.9.0-Windows-arm64-Setup.exe": [
+      895940853,
+      "sha256:d136cfe9945f4ec6a01f7d11afa21a531651d895730dc1009b20c19c4baf3190"
+    ],
+    "GetItTaxed-0.9.0-Windows-arm64.gitu": [
+      896165045,
+      "sha256:8713c30461b3fce3ffb0488d04a42b1828d3a51b48d8cd9d2c8961b2f072ff8b"
+    ],
+    "GetItTaxed-0.9.0-Windows-arm64.zip": [
+      895940851,
+      "sha256:435f5e355a71d70c5ea86667eb12f7ac735cb50ffd68df2cffa14dc63c1204d1"
+    ],
+    "GetItTaxed-0.9.0-Windows-x64-Setup.exe": [
+      895940937,
+      "sha256:c52eecb8e5f068513f113442ab6f9cfbe8299ff9ddf32dee4ed33da579f05717"
+    ],
+    "GetItTaxed-0.9.0-Windows-x64.zip": [
+      895940961,
+      "sha256:77d8c18c4c006b48ab61776afc7b9ee5e9fa9c0b86392c8e625a01d479dd85db"
+    ],
+    "GetItTaxed-0.9.0.gitu": [
+      896163742,
+      "sha256:807cda642a0b1b127fdbf97fa7aec70cf2e873a01250deffaf752fb24a790ff6"
+    ],
+    "GetItTaxed-model-paraphrase-minilm-l3-v2-4ca70771034a.gitmodel": [
+      895941315,
+      "sha256:afdbd283d55ff2f593ac67cace5a694c15f1df7e6e1410ed0e797e0fd31f74f0"
+    ],
+    "GetItTaxed-optional-ml-win-arm64-cp312-54bc6830a5aac047.gitml": [
+      895941322,
+      "sha256:fda878499bcaec77f193f088a31b218c3b49dc49d853c8f1d89de7b9da01e840"
+    ],
+    "GetItTaxed-optional-ml-win-arm64-cp312-979a091ccc3551c2.gitml": [
+      895941325,
+      "sha256:79fca1a6eb0b16f41fd3b0e51bea437a6b6a16865311ec44b2ff1405e0629b47"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-54bc6830a5aac047.gitml": [
+      895941488,
+      "sha256:067dd32e7fb7455c4fb7478b7083b303057b1440250228e9179d83a1415402ed"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-8c54be67452c9398.gitml": [
+      895941591,
+      "sha256:799c02f2af4ffb5e1f2deb795df65896f5e5b2f4326dd22cc742f0d74dbcca65"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-979a091ccc3551c2.gitml": [
+      895941622,
+      "sha256:213ea13e83192c03dba9bb57e8fe976e9bd960e834e9643fcc595774900514c8"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-9dfa71b7c81c8d68.gitml": [
+      895941725,
+      "sha256:471f2f9d10dd7188e076f58b83a13ebafaed03c9a2c577d35c12aa2fd41534ef"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-c5e1eb50ebca8866.gitml": [
+      895941826,
+      "sha256:4377bfae295c42f133813858001750f7a1c4b674d85937d379103e1cfc4e1489"
+    ],
+    "GetItTaxed-optional-ml-win-x64-cp312-d5965f936cc7c542.gitml": [
+      895941855,
+      "sha256:118791658bcb2a914d8b6c92b56f0869a89c907df92b47460b623e6ec695964a"
+    ],
+    "GetItTaxed-Setup.exe": [
+      895941258,
+      "sha256:92ce4e8a52cfd081c0aec1cce95895c5ccb575126a826817d2ebb98909c42403"
+    ],
+    "headless-bindings.json": [
+      895942242,
+      "sha256:1fbd6f51908c1590481c84e058505a3b5416adf822b29eb11ebbc213e29fb73b"
+    ],
+    "installed-assessment.json": [
+      895942272,
+      "sha256:e968a8a8af66c0c035391abec82e6d83d6af8e493b9493b85fafcdb22b0018a2"
+    ],
+    "installed-native-architecture-arm64.json": [
+      895942284,
+      "sha256:5c4b4677d480301d4f864182f09d7b7c2658b6d40b7cf8388a0fdcf7ea23f51b"
+    ],
+    "installed-native-architecture-x64.json": [
+      895942305,
+      "sha256:196886488c0d82aabb8e0c606d45f8b6a5689b46eef21f30a9e58b7042d02890"
+    ],
+    "LEARNING.md": [
+      895941892,
+      "sha256:51ae86e3576794f4d7fd56b2fb72108cdc3dd39bcd098b6072e35223e1908b8e"
+    ],
+    "lifelong-learning.json": [
+      895942322,
+      "sha256:fc056741b3dd24afa70d6295875ddaa08e1924862bba27b3168a156802346da0"
+    ],
+    "managed-runtime-validation-arm64.json": [
+      895942338,
+      "sha256:a1e8b3de1ee404af67e8513ae04b92d34d08c4c3881fc0d08e34588fc508c7a9"
+    ],
+    "managed-runtime-validation-x64.json": [
+      895942343,
+      "sha256:d4714c70ba71e2c2f2f7e88641edfebc1a439ac5e5c68d62d600bcd0e8c3284f"
+    ],
+    "master-assessment.json": [
+      895942345,
+      "sha256:514de6dbfff0f229729633050b5a4458a7c8b21f95e911ea7f51ae2572cabfd2"
+    ],
+    "ML-Catalogue.json": [
+      895941952,
+      "sha256:a642b07d7e867ceefc971e0ce8602f7e7d9973c24f3eb4748c7ad8716c3535f2"
+    ],
+    "native-architecture-arm64.json": [
+      895942374,
+      "sha256:5c4b4677d480301d4f864182f09d7b7c2658b6d40b7cf8388a0fdcf7ea23f51b"
+    ],
+    "native-architecture-x64.json": [
+      895942388,
+      "sha256:196886488c0d82aabb8e0c606d45f8b6a5689b46eef21f30a9e58b7042d02890"
+    ],
+    "native-online-arm64.json": [
+      896176476,
+      "sha256:33ad8b3a9d573f93e5c44254f948fe0e24f7abab4439f7e5f076b86304e04882"
+    ],
+    "native-online-x64.json": [
+      896174542,
+      "sha256:d15cfeb07cf8432fda533b5c39d9b81979478f131045c2dee27e41a82668383d"
+    ],
+    "native-package-arm64.json": [
+      896167499,
+      "sha256:4df8fe1846fc58dbab7296fb622adbe358ec3a465e5e0a3e4f45e655ce1dc556"
+    ],
+    "native-package-x64.json": [
+      896167377,
+      "sha256:0c9aa1fd9a2f5bbf15b7cb7ad1b098572750c08c99aa5d0a9e862925f2f16cda"
+    ],
+    "online-update-validation.json": [
+      896172215,
+      "sha256:761cdeee3129acb0cac6a1b21fb8bbadacf92aa711b8355f07af5d1075047131"
+    ],
+    "optional-ml-catalogue-model-assets.json": [
+      895942400,
+      "sha256:39566524233824cf4ebfab48ecf03bcf16c3e1c3c1dac72dcdf74f14560bda6b"
+    ],
+    "optional-ml-catalogue-win-arm64-cp312.json": [
+      895942538,
+      "sha256:70b039b3f3ce89f229757a9dcf7f45953e994fd6f3dd7f497b7b602beb446880"
+    ],
+    "optional-ml-catalogue-win-x64-cp312.json": [
+      895942408,
+      "sha256:5522e41c1a80ae7dc6bf372fa98c99d3212817a4c69bac58ed210f8d1c3f51c6"
+    ],
+    "portable-integrity-arm64.json": [
+      895942435,
+      "sha256:aaef14a9c934e3cc23afdd4fee58bb08af8a412338da81968e9bc0a5cdbc1b7b"
+    ],
+    "portable-integrity-x64.json": [
+      895942436,
+      "sha256:a495f25c9da7cb89524395683f11516261a67da7939a8204bca65212cb3bdf49"
+    ],
+    "pretrained-provisioning-win-arm64.json": [
+      895942505,
+      "sha256:eda447073fa93313052991a3729bbb800279b4dd069acb39ae844ccb364e7b12"
+    ],
+    "pretrained-provisioning-win-x64.json": [
+      895942506,
+      "sha256:523adc004b8c0d503a6c320536f7c2e39a09adc19b01d082999429608124263b"
+    ],
+    "previous-online-0.8.3-win-arm64.json": [
+      896175130,
+      "sha256:5d1bbdb766ac6fd02a3c3b103c70df8fa73a485020450b037aa6415ca62dd84a"
+    ],
+    "previous-upgrade-validation.json": [
+      896167146,
+      "sha256:8ec2a0acfd7d578f1a8b4e0141d21fcadbcf66274e6e0d334815ea332605b750"
+    ],
+    "readiness-090.json": [
+      896167603,
+      "sha256:c67faf5efbaa96f9283ecbb5454173144958f24b820b81497be6ce9ff1dbcf65"
+    ],
+    "RELEASE-VALIDATION.md": [
+      895941964,
+      "sha256:b189575d776ed8ad7c131b9fa740e9ded2721bef22a7a78361e5f0ce014df42a"
+    ],
+    "runtime-preparation-arm64.json": [
+      895942514,
+      "sha256:40887855cbbdbce4c875b2da13e8140e6f3e0f2db9a0d1343671a44e87d59bd5"
+    ],
+    "runtime-preparation-x64.json": [
+      895942513,
+      "sha256:40a7b868b8eeed60d04170d91a65f86012b763ee2a47887887e27cbda2c62c08"
+    ],
+    "SHA256SUMS.txt": [
+      895942014,
+      "sha256:87385dcd27baa594efa1ba1aa1021d1e78a77a29d0bba2c8d3ad6c0e208f3d3b"
+    ],
+    "source-scale-100000.json": [
+      895942562,
+      "sha256:bd9ffcb9baccea471b5f93087c0275894e249c78504261e7dbe8939f7ad00ce4"
+    ],
+    "source-scale-1000000.json": [
+      895942564,
+      "sha256:a9bf7632f04e65d09c7bed6ca9ddbdbb84f1d6ae8559d072ab7ec0b7566ce6f7"
+    ],
+    "three-mode-benchmark.json": [
+      895942561,
+      "sha256:6f330af9ab498addd7ff78f0e73ce6f04b2d87a68d8623dfb52d210b9f7853e9"
+    ],
+    "universal-acceptance.json": [
+      895942568,
+      "sha256:396c6e636e46871639a1623341048bdbbde420b205cbb952391e1920f3c04b10"
+    ],
+    "universal-arm64-compatible-x64.json": [
+      895942616,
+      "sha256:b1705bf77e645317e8b5820419d01fa3a88af7635c9af46d03053b7bd06a69fd"
+    ],
+    "universal-arm64-native.json": [
+      895942613,
+      "sha256:d46e499ad432497e7fe96e3bdf56d4cd81e10e4253647514ac3af05e81203e1d"
+    ],
+    "universal-build.json": [
+      895942617,
+      "sha256:ba9018688b77683f9d496ebbdde103bba4e04b380e162d685a1e7f96fc3e2d36"
+    ],
+    "universal-x64-native.json": [
+      895942620,
+      "sha256:0a04f8850d23732f48faa6dbe742ee1d8edd6b333960ac8a41d77ff588508182"
+    ],
+    "update-validation-arm64.json": [
+      895942630,
+      "sha256:c188c916ba60885ca7685d48425592331c9151be0c99d66233d7d92fe00bcb8d"
+    ],
+    "update-validation-x64.json": [
+      895942665,
+      "sha256:782db92623d50a68dbe47b5132f52a6f8f1836c36155fa38bb79aedb043b5fd0"
+    ],
+    "v06-requirements-engine.json": [
+      895942675,
+      "sha256:0cee85ef6acc675b48b13c9295321e8fa0ceef176bbf48e47c4ff19753121ad9"
+    ],
+    "v06-requirements-release.json": [
+      896167285,
+      "sha256:940c453f836eec069b13f107280c803d50ea8b0be8e5ffd24f36a630ba1535e6"
+    ],
+    "windows-090-checks.json": [
+      895942670,
+      "sha256:13dea7b47f475532ac3b9e83564570d837cb6b3ecb6e5912673be2ab90ccf302"
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+Source commit: cfea9a22471f30c0b855f6107a12383b2e1dbc82
+Version: 0.9.0
+Build and acceptance workflow: https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/actions/runs/50102647365
+Windows 10 and 11 compatibility correction. This supersedes the first Windows 11 release. The original v0.9.0 tag is historical.
