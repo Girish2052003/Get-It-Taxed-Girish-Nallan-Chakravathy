@@ -351,11 +351,16 @@ def execute_task(task, context):
         return _fail("Attempt is outside the configured repair range.")
     roles = _config(context).get("roles", {})
     from .modes import mode_of
+    no_local_replacement = False
     if context.get("settings", {}).get("execution_mode_contract") == 1 and mode_of(context["settings"]) in {"deterministic", "hybrid"}:
         try:
             from .deterministic.recovery import recover_operation
             template = inspect_template(context["template_path"])
-            operation = recover_operation(task, context, template)
+            inspection = {}
+            operation = recover_operation(task, context, template, inspection=inspection)
+            no_local_replacement = (inspection.get("recompiled_without_binding") is True
+                                    and operation is None and mode_of(context["settings"]) == "deterministic"
+                                    and template["sha256"] == context.get("template_sha256"))
             if operation is not None:
                 effective = _check_effective(task, operation, context, template)
                 result = execution.execute_task(effective, context)
@@ -375,6 +380,15 @@ def execute_task(task, context):
         }
         if result.get("status") not in {"computed", "partial"}:
             result["reason"] = f"Deterministic reinspection: {result.get('reason') or 'Unresolved'}"[:1200]
+            # Only a compiler-declared gap with no new operation after a real
+            # recompile is stable. A failed calculation, I/O or timeout can change.
+            if (no_local_replacement and task.get("kind") == "unresolved" and not task.get("depends_on")
+                    and task.get("deterministic", {}).get("status") == "unresolved"
+                    and result.get("category") in {"ambiguous", "missing", "unsupported"}
+                    and result["category"] == task["operation"].get("category")
+                    and (context.get("previous_failure") or {}).get("category") == result["category"]):
+                from .deterministic.compiler import COMPILER_CONTRACT
+                result["evidence"]["unchanged_local_rule"] = COMPILER_CONTRACT
         return result
     budget = None
     state, save = {}, None

@@ -1807,7 +1807,9 @@ class Application:
             projections = {}
             from . import audit_scopes
             invocation = audit_scopes.publish(directory, scopes, plan)
-            self._update(run_id, status="running", branch_count=len(scopes))
+            self._update(run_id, status="running", branch_count=len(scopes), progress={
+                "phase": "running", "tasks_done": 0, "tasks_total": len(plan["tasks"]) * len(scopes),
+                "message": f"Checking {len(plan['tasks']):,} tasks across {len(scopes):,} audit scopes."})
             budget = max(1, settings["max_workers"])
             branch_workers = min(budget, max(1, len(scopes)))
             task_workers = max(1, budget // branch_workers)

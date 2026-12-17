@@ -13,6 +13,7 @@ Use a copy of the workbook and a separate results folder. The app keeps the orig
 ## What changed
 
 - Large spreadsheets show row progress during long scans. The report writer counts real values, including zero and false. It excludes cleared cells and unused formatting.
+- Local rules stop repeating an unresolved instruction when a fresh check against the same captured evidence still finds no calculation. The issue stays visible after reopening the audit. Temporary errors keep their repair allowance.
 - A failed or incomplete AI review no longer removes valid local work in assisted mode. AI-led runs can keep the separate local workbook after a budget stop.
 - The planner groups repeated evidence when it fits. It checks minimum request and token needs earlier and can pause after repeated timeouts. Resume keeps earlier usage and completed checks.
 - The Windows activity panel distinguishes a stalled request, a limit and a result that needs review. History keeps the local copy linked to its AI audit.

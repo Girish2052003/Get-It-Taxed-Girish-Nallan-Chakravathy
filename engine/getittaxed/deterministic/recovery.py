@@ -11,7 +11,7 @@ from ..workbooks import inspect_template
 from .compiler import compile_requirement
 
 
-def recover_operation(task, context, template=None):
+def recover_operation(task, context, template=None, *, inspection=None):
     """Return a newly validated operation or None, never a financial answer.
 
     The caller owns the persisted logical repair budget and must call its normal
@@ -78,6 +78,8 @@ def recover_operation(task, context, template=None):
                     raise PlanError("Multiple different pinned method contexts apply to this recovery.")
                 guidance = retained["guidance"]
     candidate = compile_requirement(requirement, template, inventory, scope, guidance=guidance)
+    if inspection is not None and candidate["kind"] == "unresolved":
+        inspection["recompiled_without_binding"] = True
     if candidate["kind"] == "unresolved" or candidate["depends_on"] != task.get("depends_on", []):
         return None
     if candidate["operation"] == task.get("operation"):

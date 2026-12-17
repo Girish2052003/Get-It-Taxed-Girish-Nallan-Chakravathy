@@ -28,6 +28,19 @@ def _tool_count(record):
     return count
 
 
+def _unchanged_local_rule(task, settings, failure, attempt):
+    """Keep the unresolved issue, without paying for the same compilation again."""
+    if (attempt < 2 or settings.get("execution_mode_contract") != 1
+            or settings.get("execution_mode") != "deterministic"
+            or task.get("kind") != "unresolved" or task.get("depends_on")
+            or failure.get("category") not in {"ambiguous", "missing", "unsupported"}
+            or failure["category"] != task["operation"].get("category")):
+        return False
+    from .deterministic.compiler import COMPILER_CONTRACT
+    return (task.get("deterministic", {}).get("compiler_contract") == COMPILER_CONTRACT
+            and (failure.get("evidence") or {}).get("unchanged_local_rule") == COMPILER_CONTRACT)
+
+
 def _attempt(task, context, execute_task, verify_task):
     # Independent copies prevent either adapter changing the verifier's inputs.
     task_wire, context_wire = canonical(task), canonical(context)
@@ -238,6 +251,10 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
                 dependencies[k] = list(dict.fromkeys([*dependencies[k], *added]))
         elif attempts[k] >= limit and v["state"] != "waiting":
             issues[k] = last.get(k, _failure("budget_exhausted", "All attempts consumed"))
+        elif (v["state"] == "failed" and v["evidence_attempt"] == attempts[k]
+              and _unchanged_local_rule(tasks[k], context.get("settings", {}),
+                                        {**last.get(k, {}), **latest_evidence.get(k, {})}, attempts[k])):
+            issues[k] = last[k]
     for k, (category, reason) in graph_issues([{**task, "depends_on": dependencies[k]} for k, task in tasks.items()]).items():
         issues[k] = _failure(category, reason)
     parents = defaultdict(list)
@@ -315,7 +332,8 @@ def _schedule(ledger, run, branch, plan, context, policy, logical, temp, execute
             last[k] = {"category": payload["category"], "reason": payload["reason"]}
             if payload.get("evidence"):
                 latest_evidence[k] = {"evidence": payload["evidence"], "evidence_attempt": attempts[k]}
-            if attempts[k] < limit:
+            if attempts[k] < limit and not _unchanged_local_rule(
+                    tasks[k], context.get("settings", {}), payload, attempts[k]):
                 ready.append(k)
                 return
             issues[k] = payload

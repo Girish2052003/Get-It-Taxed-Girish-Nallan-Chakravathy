@@ -35,7 +35,8 @@ ENGINE = {"app_guide": 6, "audit_activity": 5, "source_cell_decoding": 3, "audit
           "observed_precision": 5, "explicit_price_variation": 11, "sales_return_reports": 16,
           "universal_audit_publication": 1, "universal_audit_scheme": 1, "universal_audit_reports": 5,
           "evidence_release": 13, "early_excel": 3, "fast_planning": 7, "hybrid_preservation": 6,
-          "inferred_heading_tables": 17, "delivery_evidence": 8, "mcp": 10, "assistant_connection": 5}
+          "inferred_heading_tables": 17, "delivery_evidence": 8, "mcp": 10, "assistant_connection": 5,
+          "unchanged_rule": 2}
 
 
 def require(condition, reason):
