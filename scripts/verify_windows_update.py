@@ -150,6 +150,30 @@ def main():
     retained("rolled_back")
     checks.append("Explicit previous-version rollback passed the same installed health probe")
 
+    # Simulate the bundled child exiting before its first reply. The launched
+    # desktop can reconnect once, but only a real second handshake may commit.
+    marker = root / "synthetic-early-engine-exit"
+    def interrupt_first_handshake(incoming):
+        entry = incoming / "engine/getittaxed/__main__.py"
+        fixture = ("from pathlib import Path\n"
+                   "marker = Path(__file__).resolve().parents[3] / 'synthetic-early-engine-exit'\n"
+                   "if not marker.exists():\n"
+                   "    marker.touch()\n"
+                   "    raise SystemExit(1)\n")
+        entry.write_bytes(fixture.encode() + entry.read_bytes())
+
+    stage(interrupt_first_handshake)
+    run("--activate", "--no-launch")
+    assert marker.is_file() and not (root / "update-transaction.json").exists()
+    retry_log = (root / "update-recovery.log").read_text(encoding="utf-8-sig")
+    assert "Retrying the private engine once." in retry_log
+    assert "Update committed after desktop/private-engine health verification" in retry_log.split("Retrying the private engine once.")[-1]
+    manager._prepare_activation(root, root / "rollback", rollback=True, wait_pids=[])
+    run("--activate", "--no-launch")
+    unchanged()
+    marker.unlink()
+    checks.append("One early engine exit recovered after a fresh private engine and version handshake")
+
     stage(lambda incoming: (incoming / "engine/getittaxed/__main__.py").write_text(
         "raise RuntimeError('synthetic broken private engine')\n", encoding="utf-8"))
     run("--activate", "--no-launch", success=False)

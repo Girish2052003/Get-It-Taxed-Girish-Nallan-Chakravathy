@@ -53,10 +53,31 @@ public partial class App : Application
         }
     }
 
-    private async Task VerifyInstallationAsync(string[] arguments, int integrationArgument)
+    private static void RecordProbeFailure(string phase, Exception error, bool retry)
+    {
+        // A temporary health directory is deleted after each check. Leave a
+        // short diagnostic with the launcher, never engine output or paths.
+        try
+        {
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+            if (!File.Exists(Path.Combine(root, "update-transaction.json"))) return;
+            string reason = error is EngineException e && e.Code is
+                "engine_start" or "engine_closed" or "request_timeout" or "engine_input" or "engine_missing"
+                ? e.Code : error.GetType().Name;
+            string decision = retry ? "Retrying the private engine once." : "Startup could not be verified.";
+            File.AppendAllText(Path.Combine(root, "update-recovery.log"),
+                $"{DateTime.UtcNow:O} Desktop check failed at {phase} ({reason}). {decision}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private async Task VerifyInstallationAsync(string[] arguments, int integrationArgument, bool canRetry = true)
     {
         string? temporary = null;
         string? outputDirectory = null;
+        var elapsed = Stopwatch.StartNew();
+        bool retry = false;
+        string phase = "health directory";
         int exitCode = 1;
         try
         {
@@ -68,24 +89,30 @@ public partial class App : Application
             outputDirectory = integration ? Path.GetFullPath(arguments[integrationArgument + 1])
                 : temporary = Path.Combine(Path.GetTempPath(), "GetItTaxed-Health-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(outputDirectory);
+            phase = "private engine startup";
             await using (var client = EngineClient.Start(outputDirectory, requireBundled: true))
             {
-                JsonObject hello = await client.RequestAsync("hello", timeout: TimeSpan.FromSeconds(25));
+                phase = "private engine handshake";
+                JsonObject hello = await client.RequestAsync("hello", timeout: TimeSpan.FromSeconds(canRetry ? 25 : 12));
+                phase = "desktop and engine version";
                 string desktopVersion = typeof(App).Assembly.GetName().Version!.ToString(3);
                 if (hello.Number("protocol") != 1 || hello.Text("version") != desktopVersion)
                 {
                     throw new InvalidOperationException("The desktop and private engine versions do not match.");
                 }
                 string releaseFile = Path.Combine(AppContext.BaseDirectory, "installed-release.json");
+                phase = "installed version receipt";
                 if (File.Exists(releaseFile) && JsonNode.Parse(await File.ReadAllTextAsync(releaseFile))?.Text("version") != desktopVersion)
                 {
                     throw new InvalidOperationException("The installed release does not match the application version.");
                 }
-                JsonObject settings = await client.RequestAsync("settings.get", timeout: TimeSpan.FromSeconds(20));
+                phase = "settings initialization";
+                JsonObject settings = await client.RequestAsync("settings.get", timeout: TimeSpan.FromSeconds(canRetry ? 20 : 8));
                 if (settings["settings"] is not JsonObject)
                 {
                     throw new InvalidOperationException("The installed audit engine could not initialize its settings.");
                 }
+                phase = "processor detection";
                 var evidence = new JsonObject { ["desktop_version"] = desktopVersion, ["engine_hello"] = hello.DeepClone(), ["private_engine_handshake"] = true };
                 evidence["desktop_architecture"] = DesktopArchitecture.Snapshot();
                 if (integration)
@@ -110,12 +137,20 @@ public partial class App : Application
                         evidence["alia_bindings"] = await ((MainWindow)MainWindow!).ExerciseAliaBindingsAsync(client, run, outputDirectory);
                     else evidence["windows_form_bindings"] = await ((MainWindow)MainWindow!).ExerciseControlBindingsAsync(client, run, outputDirectory);
                 }
+                phase = "health receipt";
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory, "desktop-integration.json"), evidence.ToJsonString(new() { WriteIndented = true }));
+                phase = "private engine shutdown";
             }
             exitCode = 0;
         }
         catch (Exception exception)
         {
+            // Both the 0.8.3 and current launchers allow 60 seconds. Only an
+            // early transport failure in an isolated smoke test may retry.
+            // Never repeat an audit, a bad version, or a failed integrity check.
+            retry = canRetry && integrationArgument < 0 && elapsed.Elapsed < TimeSpan.FromSeconds(15)
+                && exception is EngineException { Code: "engine_start" or "engine_closed" or "engine_input" };
+            if (integrationArgument < 0) RecordProbeFailure(phase, exception, retry);
             // Health probes contain only synthetic data. Do not copy engine stderr or customer settings.
             if (outputDirectory is not null)
             {
@@ -130,7 +165,12 @@ public partial class App : Application
                 try { Directory.Delete(temporary, recursive: true); }
                 catch (Exception) { }
             }
-            Shutdown(exitCode);
+            if (!retry) Shutdown(exitCode);
+        }
+        if (retry)
+        {
+            await Task.Delay(750);
+            await VerifyInstallationAsync(arguments, integrationArgument, canRetry: false);
         }
     }
 
