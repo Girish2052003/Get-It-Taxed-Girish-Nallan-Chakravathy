@@ -35,7 +35,7 @@ jobs:
         env:
           PYTHONPATH: engine
         run: |
-          python -B -m unittest -v engine.tests.test_early_excel engine.tests.test_fast_planning engine.tests.test_hybrid_preservation engine.tests.test_inferred_heading_tables engine.tests.test_delivery_evidence engine.tests.test_mcp engine.tests.test_assistant_connection engine.tests.test_audit_activity engine.tests.test_source_cell_decoding engine.tests.test_unchanged_rule
+          python -B -m unittest -v engine.tests.test_early_excel engine.tests.test_fast_planning engine.tests.test_hybrid_preservation engine.tests.test_inferred_heading_tables engine.tests.test_delivery_evidence engine.tests.test_mcp engine.tests.test_assistant_connection engine.tests.test_audit_activity engine.tests.test_source_cell_decoding engine.tests.test_unchanged_rule engine.tests.test_prior_formulas
       - name: Package the portable preview and verify its manifest and sample audit
         shell: pwsh
         run: ./packaging/build.ps1 -Architecture x64 -SkipInstaller

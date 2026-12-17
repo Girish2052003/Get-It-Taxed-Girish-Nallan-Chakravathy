@@ -10,6 +10,12 @@ Use a copy of the workbook and a separate results folder. The app keeps the orig
 4. Choose **Open local results** when it appears. The local workbook has its own verification status. AI checks continue separately and may find different requirements.
 5. Check **Audit status** and follow the links to the actual cells. A partial workbook still has work left. A review list explains why the app could not verify any values. A blank is never proof of a zero.
 
+## Check an earlier report for a missing formula
+
+Open **Clarify a template instruction in a new copy**. Choose an earlier completed workbook, then **Find calculation choices**. For invoice price differences, the app can point to the calculation used by matching formulas in the earlier report. Check the direction of subtraction, the rate being compared and the quantity multiplier. Review the wording and save a separate master only if it still fits this audit. Then run that copy against the current source folder.
+
+This check requires one clear grid with consistent formulas for both variation columns. It accepts columns in different positions. Mixed rules, old values without formulas and cross-row calculations do not supply a suggestion. The app copies no amounts and never approves a historical rule on its own.
+
 ## What changed
 
 - Large spreadsheets show row progress during long scans. The report writer counts real values, including zero and false. It excludes cleared cells and unused formatting.

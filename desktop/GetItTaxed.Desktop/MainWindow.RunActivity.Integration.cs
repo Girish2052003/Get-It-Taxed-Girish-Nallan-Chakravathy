@@ -127,6 +127,18 @@ public partial class MainWindow
                 catch (UserInputException) { refused = true; }
                 BindingRequire(refused, "Assistant setup silently dropped a chosen input.");
             }
+            string prior = @"C:\Example\Previous.xlsm";
+            var lookup = ClarificationChoices(activeRun.Text("template_path"), prior);
+            BindingRequire(lookup.Text("reference_path") == prior && lookup.Text("action") == "choices" &&
+                lookup.Count == 3 && !ClarificationChoices(activeRun.Text("template_path"), "").ContainsKey("reference_path"),
+                "A previous workbook must be optional and only used for suggestions.");
+            foreach (string invalid in new[] { "relative.xlsx", @"C:\Example\Previous.pdf" })
+            {
+                bool refused = false;
+                try { ClarificationChoices(activeRun.Text("template_path"), invalid); }
+                catch (UserInputException) { refused = true; }
+                BindingRequire(refused, "A relative path or incompatible workbook was used for a formula suggestion.");
+            }
             return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,

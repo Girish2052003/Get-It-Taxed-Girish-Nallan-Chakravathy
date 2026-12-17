@@ -73,7 +73,11 @@ def clarify(app, params):
         raise ValueError("Select a regular Excel template.")
     master = inspect_template(source)
     if params.get("action") == "choices":
-        return choices(master)
+        result = choices(master)
+        if params.get("reference_path"):
+            from .prior_formulas import annotate
+            annotate(params["reference_path"], result["choices"])
+        return result
     if params.get("expected_template_sha256", master["sha256"]) != master["sha256"]:
         raise ValueError("This template has changed. Check its rules again before choosing a calculation.")
     sheet = params["sheet"]

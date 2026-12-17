@@ -94,6 +94,16 @@ public partial class MainWindow
             });
         });
     }
+    private static JsonObject ClarificationChoices(string path, string reference)
+    {
+        var request = new JsonObject { ["template_path"] = path, ["action"] = "choices" };
+        if (reference.Length == 0) return request;
+        if (!Path.IsPathFullyQualified(reference) || Path.GetExtension(reference).ToLowerInvariant() is not (".xlsx" or ".xlsm"))
+            throw new UserInputException("Choose a completed XLSX or XLSM workbook using its full path, or clear the optional field.");
+        request["reference_path"] = Path.GetFullPath(reference);
+        return request;
+    }
+
     private void BuildMasterClarification(Panel host, TextBox master)
     {
         var panel = new StackPanel();
@@ -101,34 +111,66 @@ public partial class MainWindow
         WsLabel(panel, "Choose the master above. Only replace an existing text instruction when you know its intended meaning. The original workbook stays intact.");
         var sheet = new TextBox(); var cell = new TextBox();
         var instruction = new TextBox { AcceptsReturn = true, MinHeight = 75, MaxHeight = 180, TextWrapping = TextWrapping.Wrap };
+        var reference = new TextBox();
+        WsField(panel, "Previous completed workbook (optional)", reference);
+        var search = WsRow(panel);
+        WsButton(search, "Choose completed workbook", () =>
+#if WINDOWS
+            PickFileAsync(reference, "Choose a completed workbook", "Excel workbooks|*.xlsx;*.xlsm"));
+#else
+            BrowseFileAsync(reference, "Choose a completed workbook", "*.xlsx", "*.xlsm"));
+#endif
+        WsLabel(panel, "A previous formula can suggest a calculation. Check that it still applies. No figures are copied.");
         var choices = new StackPanel();
         string? selectedDigest = null;
-        master.TextChanged += (_, _) => { choices.Children.Clear(); selectedDigest = null; };
-        WsButton(WsRow(panel), "Find calculation choices", async () =>
+        long optionsRevision = 0;
+        void ClearChoices()
+        {
+            optionsRevision++;
+            choices.Children.Clear();
+            if (selectedDigest is null) return;
+            selectedDigest = null;
+            sheet.Text = cell.Text = instruction.Text = "";
+        }
+        master.TextChanged += (_, _) => ClearChoices();
+        reference.TextChanged += (_, _) => ClearChoices();
+        WsButton(search, "Find calculation choices", async () =>
         {
             if (!CorrectionIdle || WsText(master).Length == 0)
                 throw new UserInputException("Choose your template and wait for any active audit to finish.");
-            string path = WsText(master);
-            choices.Children.Clear();
-            var result = await RequestAsync("workspace.clarify", new JsonObject { ["template_path"] = path, ["action"] = "choices" });
-            if (closing || path != WsText(master)) return;
+            ClearChoices();
+            var client = engine;
+            long lookup = optionsRevision;
+            string path = WsText(master), prior = WsText(reference);
+            bool Current() => !closing && ReferenceEquals(client, engine) && lookup == optionsRevision &&
+                path == WsText(master) && prior == WsText(reference);
+            var result = await RequestAsync("workspace.clarify", ClarificationChoices(path, prior));
+            if (!Current()) return;
+            bool Suggested(JsonNode option) => prior.Length > 0 && option.Number("reference_rows") > 0;
+            if (prior.Length > 0 && !result["choices"].Entries().Any(Suggested))
+                WsLabel(choices, "No matching formula was found in the previous workbook. Review the current instructions.");
             WsLabel(choices, result["choices"].Entries().Any()
                 ? "Choose only the calculation you intend. Review the wording below and save a new copy. Repeat for another choice."
-                : "No simple price difference or sales return choices were found. You can still change a text instruction below.");
+                : "No calculation choices were found. You can still change a text instruction below.");
             foreach (var group in result["choices"].Entries().GroupBy(item => (item.Text("sheet"), item.Text("cell"))))
             {
                 WsLabel(choices, $"{group.Key.Item1} · {group.Key.Item2}   {group.First().Text("text")}");
+                foreach (var match in group.Where(Suggested))
+                    WsLabel(choices, $"Suggested from the previous formula  ·  {match.Text("label")}  ·  " +
+                        $"{match.Number("reference_rows"):N0} matching rows on {match.Text("reference_sheet")}", 16);
                 var buttons = WsRow(choices);
                 foreach (var option in group)
                     WsButton(buttons, option.Text("label"), () =>
                     {
+                        if (!Current()) throw new UserInputException("The selected files changed. Find calculation choices again.");
                         sheet.Text = option.Text("sheet");
                         cell.Text = option.Text("cell");
                         instruction.Text = option.Text("instruction");
                         selectedDigest = result.Text("template_sha256");
                         return Task.CompletedTask;
-                    });
+                    }, Suggested(option));
             }
+            ApplyVisualTree(choices);
         });
         panel.Children.Add(choices);
         var location = WsRow(panel);
@@ -138,7 +180,7 @@ public partial class MainWindow
         var actions = WsRow(panel);
         var preview = new StackPanel(); panel.Children.Add(preview);
         long revision = 0;
-        foreach (var box in new[] { master, sheet, cell, instruction })
+        foreach (var box in new[] { master, reference, sheet, cell, instruction })
             box.TextChanged += (_, _) => { revision++; preview.Children.Clear(); };
         WsButton(actions, "Review change", async () =>
         {
