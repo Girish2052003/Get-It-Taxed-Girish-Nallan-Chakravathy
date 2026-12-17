@@ -485,6 +485,10 @@ def review(directory, sha, run):
                               read(folder,"installed-native-architecture.json"), portables[p],
                               {} if windows else read(folder,"posix-build.json"))
         native[p]["update_recovery"] = check_update(p,read(folder,"update-validation.json"))
+        if windows and CANDIDATE == "0.9.0":
+            from verify_candidate_transition import review_trial
+            native[p]["candidate_transition"] = review_trial(
+                read("Transition-validation-evidence-" + p[4:], "candidate-transition.json"), p, portables[p]["archive_sha256"], controls[p]["route"])
     installers = check_installers(read, portables)
     demand(capture()==current, "Source changed during verification")
     (_, master, _), (_, additions, observations) = admit(report)

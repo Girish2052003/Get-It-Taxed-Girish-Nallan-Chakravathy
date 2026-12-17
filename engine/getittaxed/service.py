@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import errno
 import hashlib
 import html
 import json
@@ -25,6 +24,7 @@ from multiprocessing.connection import wait
 from pathlib import Path
 
 from .paths import within_protected_path
+from .run_records import read_run_record as _read_run_record
 from . import __version__
 from .config import SettingsStore, atomic_json, redact, unique_fields
 from .contracts import PlanError, empty_table_result, fingerprint, validate_plan, query_is_tabular, query_output_offsets
@@ -175,29 +175,6 @@ def _read_committed_inventory(path, expected_digest):
     if not isinstance(inventory, dict):
         raise PlanError("The retained source inventory is not a catalog object.")
     return inventory
-
-
-def _read_run_record(path, *, seconds=1.0):
-    """Read one complete checkpoint through bounded Windows sharing conflicts."""
-    deadline = time.monotonic() + seconds
-    delay = .01
-    while True:
-        try:
-            text = path.read_text(encoding="utf-8")
-        except PermissionError as error:
-            code = getattr(error, "winerror", None)
-            # CRT file reads can expose only EACCES for a sharing conflict.
-            # Explicit access denial (WinError 5) and POSIX errors still fail
-            # immediately; persistent ambiguous EACCES keeps its original error.
-            sharing = os.name == "nt" and (code in {32, 33} or (code is None and error.errno == errno.EACCES))
-            remaining = deadline - time.monotonic()
-            if not sharing or remaining <= 0:
-                raise
-            time.sleep(min(delay, remaining))
-            delay = min(.1, delay * 2)
-        else:
-            # Parsing is outside the retry: corrupt checkpoints are never hidden.
-            return json.loads(text)
 
 
 def safe_name(value):
@@ -899,7 +876,7 @@ class Application:
             from .audit_history import recover_history
             recover_history(self)
         for path in (self.data_dir / "runs").glob("*/run.json") if recover else ():
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = _read_run_record(path)
             if record.get("status") in {"queued", "indexing", "planning", "running"} or (record.get("invocation_started_at") and record.get("status") != "verified"):
                 if record.get("invocation_started_at"):
                     spent = max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(record["invocation_started_at"])).total_seconds())

@@ -1,0 +1,94 @@
+name: Additional paired Windows trials
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['publisher/**', 'updates/**', 'docs/screenshots/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paired-windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  large-model:
+    name: Paired Qwen3 4B financial trial (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2025
+          - architecture: arm64
+            runner: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.12.10
+          architecture: ${{ matrix.architecture }}
+      - name: Install native dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency selection failed.' }
+          python -m pip install -r artifacts/windows-build-requirements.txt
+      - name: Test full agentic planning and independently check the saved synthetic reports
+        env:
+          GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
+        run: python -B scripts/verify_paired_financial_windows.py --evidence artifacts/paired-financial-qwen3-4b-${{ matrix.architecture }}.json --timeout-seconds 3600
+      - name: Retain the actual result even when the audit is incomplete
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paired-financial-qwen3-4b-${{ matrix.architecture }}
+          path: artifacts/paired-financial-qwen3-4b-${{ matrix.architecture }}.json
+          if-no-files-found: warn
+  paired-ocr:
+    name: Verify native local OCR via Control on Windows ${{ matrix.architecture }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            architecture: x64
+          - runner: windows-11-arm
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: ${{ matrix.architecture }}
+      - name: Install pinned engine dependencies for the native architecture
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts | Out-Null
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/ocr-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to select native requirements.' }
+          python -m pip install -r artifacts/ocr-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to install native requirements.' }
+      - name: Build temporary Tesseract and verify a synthetic scan through the paired application
+        shell: pwsh
+        env:
+          OCR_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          python scripts/verify_paired_ocr.py --hosted-native-ocr '${{ matrix.architecture }}' --evidence artifacts/paired-ocr.json
+          if ($LASTEXITCODE -ne 0) { throw 'Native OCR or ledger verification failed.' }
+      - name: Retain the successful or unsuccessful OCR receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Paired-OCR-win-${{ matrix.architecture }}
+          path: artifacts/paired-ocr.json
+          if-no-files-found: warn

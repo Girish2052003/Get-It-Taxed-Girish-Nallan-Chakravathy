@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from .config import atomic_json
+from .run_records import read_run_record
 from .contracts import PlanError, canonical, fingerprint
 
 
@@ -12,7 +13,7 @@ def retained_guidance(store, run_dir, template, inventory, scope, *, phase):
     review = None
     record_path = directory / "run.json"
     if record_path.is_file():
-        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record = read_run_record(record_path)
         review = record.get("review_context")
     if store is None and not review:
         return None

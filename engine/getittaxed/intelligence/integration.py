@@ -17,6 +17,7 @@ import re
 import sqlite3
 
 from ..config import atomic_json
+from ..run_records import read_run_record
 from ..contracts import PlanError, canonical, fingerprint
 
 
@@ -50,7 +51,7 @@ def agent_contract_enabled(run_dir):
     path = Path(run_dir) / "run.json"
     if not path.is_file():
         return False
-    return json.loads(path.read_text(encoding="utf-8")).get("agent_intelligence_contract") == 1
+    return read_run_record(path).get("agent_intelligence_contract") == 1
 
 
 def investigate(service, run_dir, template, inventory, scope, request, *, phase="investigation", task_id=""):
@@ -77,7 +78,7 @@ def investigate(service, run_dir, template, inventory, scope, request, *, phase=
     options = {}
     record_path = directory / "run.json"
     if record_path.is_file():
-        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record = read_run_record(record_path)
         if record.get("execution_mode_contract") == 1 and scope.get("branch"):
             options["branch"] = scope["branch"]
     snapshot = service.pin(directory.name, company=company, **options)
@@ -472,7 +473,7 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     record_path = directory / "run.json"
     branch_options = {}
     if record_path.exists():
-        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record = read_run_record(record_path)
         if not record.get("intelligence_contract"):
             return None
         if record.get("execution_mode_contract") and scope.get("branch"):

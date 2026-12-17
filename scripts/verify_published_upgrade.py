@@ -1,8 +1,9 @@
 """Upgrade and roll back an actual published cross-platform client with real signatures.
 
-Every updater call runs in the selected portable's private interpreter. The
-production publisher key and application bytes are never replaced with test
-signatures. Synthetic user data lives only in this isolated acceptance workspace.
+Every updater call runs in the selected portable's private interpreter. Neither
+the production key nor application bytes are changed. An isolated CI rehearsal
+can provide an ephemeral inspection key in memory. Its results are inadmissible
+for production publication. Synthetic user data lives only in this isolated acceptance workspace.
 """
 from __future__ import annotations
 
@@ -23,6 +24,12 @@ from verify_native_distribution import (LINUX_ABI_MODE, execution_mode, native_e
 
 
 def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=False):
+    if result.get("ephemeral_test_key") or result.get("candidate_only"):
+        raise ValueError("A candidate-only rehearsal cannot establish publisher trust.")
+    _validate_transition(result, platform, previous, current, allow_wow64, "production_publisher_signature")
+
+
+def _validate_transition(result, platform, previous, current, allow_wow64, signature_check):
     require_newer_release(current, [previous])
     if result.get("passed") is not True or result.get("upgrade_performed") is not True:
         raise ValueError("A successful actual published-version upgrade is required.")
@@ -51,7 +58,7 @@ def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=
             raise ValueError("A published upgrade stage did not run through its actual installed private engine.")
     required = ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
                 "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
-                "original_recovery_component", "production_publisher_signature",
+                "original_recovery_component", signature_check,
                 "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
                 "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")
     if version_components(current) >= (0, 5, 0):
@@ -61,7 +68,10 @@ def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=
 
 
 def verify(old_portable, update, workspace, evidence, *, platform, previous, current, allow_wow64=False,
-           public_key=None, handoff=None):
+           public_key=None, handoff=None, rehearsal_key=None):
+    trial = rehearsal_key is not None
+    if trial and (platform not in {"win-x64", "win-arm64"} or handoff or public_key or allow_wow64):
+        raise ValueError("Rehearsal requires an isolated native Windows client.")
     require_host_family(platform)
     require_newer_release(current, [previous])
     recorded = PUBLISHED_CLIENTS.get(previous, {}).get(platform)
@@ -146,6 +156,9 @@ print(json.dumps(getattr(upgrade_learning_fixture,sys.argv[4])(sys.argv[1],compa
                "from_version": previous, "to_version": current, "old_portable_sha256": recorded["sha256"],
                "update_sha256": sha256_file(update), "prepared_portable": prepared,
                "stages": stages, "checks": checks, "verified": {}}
+    signature_check = "ephemeral_signature" if trial else "production_publisher_signature"
+    if trial:
+        receipt.update(candidate_only=True, ephemeral_test_key=True)
     baseline = handoff.installed_version if handoff else previous
     if handoff:
         receipt.update(schema=2, installed_version=baseline, acceptance_only=True,
@@ -214,6 +227,27 @@ print(json.dumps(checked))
 from getittaxed.config import SettingsStore
 print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).install(sys.argv[3])))
 """
+    def stage_package():
+        if not trial:
+            return script(install, update)
+        # Exercise the supported manual update path in a fresh disposable
+        # profile. Never persist the test key or change the installed key.
+        return script("""from getittaxed.updates import UpdateManager, UpdateError
+from getittaxed.config import SettingsStore
+settings = SettingsStore(sys.argv[1]).get()
+if settings["updates"].get("trusted_public_key"):
+    raise RuntimeError("The rehearsal needs a clean default profile")
+try:
+    UpdateManager(sys.argv[1],settings).inspect(sys.argv[3])
+except UpdateError as e:
+    if "signature verification failed" not in str(e):
+        raise
+else:
+    raise RuntimeError("A test archive unexpectedly passed production authentication")
+settings["updates"]["trusted_public_key"] = sys.argv[4]
+print(json.dumps(UpdateManager(sys.argv[1], settings).install(sys.argv[3])))
+""", update, rehearsal_key)
+
     rollback = """from getittaxed.updates import UpdateManager
 from getittaxed.config import SettingsStore
 print(json.dumps(UpdateManager(sys.argv[1],SettingsStore(sys.argv[1]).get()).rollback()))
@@ -303,12 +337,18 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
             receipt["installer_handoff_performed"] = True
             checks.append("Actual old client rejected the new publisher signature; the explicit trusted installer preserved all user files and established the new recovery trust baseline")
 
-        staged = script(install, update)
+        staged = stage_package()
         if staged.get("version") != current or not Path(staged["activation_executable"]).samefile(launcher):
             raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
         observe("staged", baseline)
         activate(); observe("activated", current); retained(initialize_learning_schema=has_learning)
-        checks.append("Installer-established client authenticated the acceptance-only package signed by the current publisher key; activation preserved user state and legacy source rows"
+        if trial:
+            from verify_plugin_activation import observe_binding
+            profile = root / "synthetic-pairing"
+            paired = observe_binding(root / "app", profile, "prepare", expected_version=current)
+            checks.append("Default publisher rejected the test package. The isolated test key authenticated it.")
+        else:
+            checks.append("Installer-established client authenticated the acceptance-only package signed by the current publisher key; activation preserved user state and legacy source rows"
                       if handoff else "Original published client authenticated the production-signed update; actual activation preserved user state and legacy source rows")
         integration = root / "upgraded-desktop-audit"
         subprocess.run([str(launcher), "--integration-test", str(integration)], check=True, timeout=300, env=environment)
@@ -341,13 +381,19 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         # Historical retrieval in the rolled-back client may record a new ML
         # decision. Preserve that actual use as the next activation's baseline.
         reupgrade_learning_files = file_fingerprints(data / "intelligence") if has_learning else None
-        script(install, update); activate()
+        stage_package(); activate()
         reactivated_learning_files = retained_learning_bytes(reupgrade_learning_files)
         # Check both activation boundaries before application observation/use.
         observe("reactivated", current); retained()
         if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
             raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
-        checks.append("The same acceptance-only update activated again under the new publisher key and retained exact historical record populations"
+        if trial:
+            if paired != observe_binding(root / "app", profile, "recovered", expected_version=current):
+                raise AssertionError("Reactivation lost the paired plugin binding or changed the catalog.")
+            receipt.update(plugin_pairing_retained=True, operations=paired["operations"])
+            checks.append("Reactivation preserved the plugin, operation inventory, theme and font size")
+        else:
+            checks.append("The same acceptance-only update activated again under the new publisher key and retained exact historical record populations"
                       if handoff else "The same production-signed update activated again and retained exact historical record populations")
         if has_learning:
             if learning_fixture("observe_learning", company=learning_company) != learning_before:
@@ -355,7 +401,7 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
             checks.append("New learning configuration, scoped preferences and evaluated JSON model survived rollback byte-for-byte; re-upgrade reused the same model for actual predictions")
         receipt["verified"] = {key: True for key in ("protected_credential", "provider_configuration", "verified_tasks_and_attempts",
                                                      "approved_audit_memory", "legacy_source_rows", "independent_desktop_workbook_oracle",
-                                                     "original_recovery_component", "production_publisher_signature",
+                                                     "original_recovery_component", signature_check,
                                                      "approved_historical_examples", "historical_artifact_integrity", "historical_method_retrieval",
                                                      "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}
         if has_learning:
@@ -377,7 +423,10 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
                                             "new_report_only_hints": len(report_only_before["hints"]),
                                             "new_kind_interpretation_by_old_binary_tested": False,
                                             "financial_acceptance_claimed": False})
-        if handoff:
+        if trial:
+            receipt["verified"]["production_publisher_signature"] = False
+            _validate_transition(receipt, platform, previous, current, False, "ephemeral_signature")
+        elif handoff:
             from verify_publisher_migration import MIGRATION_CHECKS, validate_migration_result
             receipt["verified"].pop("original_recovery_component")
             receipt["verified"].update({name: True for name in MIGRATION_CHECKS})
@@ -385,6 +434,7 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         else:
             validate_upgrade_result(receipt, platform, previous, current, allow_wow64=allow_wow64)
     except Exception as exc:
+        receipt["passed"] = False
         receipt["error"] = type(exc).__name__ + ": " + str(exc)
         raise
     finally:

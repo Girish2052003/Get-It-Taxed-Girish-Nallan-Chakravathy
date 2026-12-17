@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..paths import within_protected_path
 from ..config import atomic_json
+from ..run_records import read_run_record
 from .contracts import CAPABILITIES
 from .learning import LearningManager
 from .orchestrator import Orchestrator, request_features
@@ -158,7 +159,7 @@ class IntelligenceService:
         if run_id and re.fullmatch(r"[a-f0-9]{32}", str(run_id)):
             path = self.store.data_dir / "runs" / run_id / "run.json"
             if path.is_file():
-                record = json.loads(path.read_text(encoding="utf-8"))
+                record = read_run_record(path)
                 if record.get("intelligence_contract") == 1:
                     config = record.get("intelligence_config", config)
                 else:
@@ -211,7 +212,7 @@ class IntelligenceService:
         if run_id and re.fullmatch(r"[a-f0-9]{32}", str(run_id)):
             path = self.store.data_dir / "runs" / run_id / "run.json"
             if path.exists():
-                record = json.loads(path.read_text(encoding="utf-8"))
+                record = read_run_record(path)
                 if record.get("demonstration") or record.get("model_acceptance"):
                     return {"status": "excluded", "learned": False, "reason": "Demonstrations and model samples are not client training."}
                 if record.get("intelligence_contract") == 1:

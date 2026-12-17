@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from getittaxed import service
+from getittaxed import run_records, service
 
 
 @contextmanager
@@ -81,7 +81,7 @@ class RunRecordConcurrencyTests(unittest.TestCase):
                                 raise PermissionError(errno.EACCES, "Transient Windows read sharing", str(target))
                         return read_text(target, *args, **kwargs)
 
-                    with patch.object(service, "os", SimpleNamespace(name="nt")), \
+                    with patch.object(run_records, "os", SimpleNamespace(name="nt")), \
                             patch.object(Path, "read_text", briefly_denied):
                         if operation == "record":
                             result = app.record(run)
@@ -96,10 +96,98 @@ class RunRecordConcurrencyTests(unittest.TestCase):
                 finally:
                     app.shutdown()
 
+    def test_branch_guidance_memory_and_model_scope_survive_checkpoint_replacement(self):
+        from getittaxed.contracts import fingerprint
+        from getittaxed.intelligence.integration import agent_contract_enabled, retained_audit_intelligence
+        from getittaxed.learning_context import retained_guidance
+
+        with tempfile.TemporaryDirectory() as temporary:
+            app = service.Application(temporary)
+            try:
+                run = "d" * 32
+                directory = app._run_path(run)
+                path = directory / "run.json"
+                scope = {"company": "Lantern", "branch": "West"}
+                template, inventory = {"sha256": "a" * 64}, {"sha256": "b" * 64}
+                review = {"review_id": "c" * 32, "scope": scope, "template_sha256": template["sha256"],
+                          "source_sha256": inventory["sha256"], "guidance": "Recheck the contributing rows",
+                          "policy": "Pending review"}
+                config = dict(app.intelligence.config(), organization_id="branch-team", user_id="reviewer")
+                record = {"run_id": run, "status": "running", "intelligence_config": config,
+                          "intelligence_contract": 1, "agent_intelligence_contract": 1,
+                          "execution_mode": "deterministic", "review_context": review}
+                service.atomic_json(path, record)
+                service.atomic_json(directory / "input-commitment.json", {"review_context_sha256": fingerprint(review)})
+                original_open = Path.open
+
+                def during_publication(operation):
+                    # An earlier branch's completion can overlap the next one's
+                    # first read even with a single executor thread. Deny only
+                    # the checkpoint open, leaving every other read untouched.
+                    attempts = []
+
+                    def briefly_denied(target, *args, **kwargs):
+                        if target == path:
+                            attempts.append(target)
+                            if len(attempts) == 1:
+                                if os.name == "nt":
+                                    with deny_other_read_handles_on_windows(target):
+                                        return original_open(target, *args, **kwargs)
+                                raise PermissionError(errno.EACCES, "Sharing conflict", str(target))
+                        return original_open(target, *args, **kwargs)
+
+                    with patch.object(run_records, "os", SimpleNamespace(name="nt")), \
+                            patch.object(Path, "open", briefly_denied):
+                        result = operation()
+                    self.assertGreaterEqual(len(attempts), 2)
+                    return result
+
+                def guidance():
+                    return retained_guidance(None, directory, template, inventory, scope, phase="repair")
+
+                first = during_publication(guidance)
+                self.assertEqual(first["hints"][0]["proposed_method"], review["guidance"])
+                self.assertEqual(during_publication(guidance), first)
+                result = during_publication(lambda: app.memory.record_working(run, scope, phase="running"))
+                saved = app.memory.get(result["id"], namespace=("branch-team", "reviewer"))
+                self.assertEqual(saved["layer"], "working")
+                self.assertTrue(during_publication(lambda: agent_contract_enabled(directory)))
+                pinned = during_publication(lambda: app.intelligence.pin(run, **scope))
+                self.assertEqual(pinned["scope"]["user_id"], "reviewer")
+                self.assertEqual(pinned["scope"]["branch"], "west")
+                self.assertEqual(app.record(run), record)
+                # A legacy run cannot gain new learning rights on a retry.
+                service.atomic_json(path, {**record, "intelligence_contract": 0})
+                self.assertIsNone(during_publication(lambda: retained_audit_intelligence(
+                    app.intelligence, directory, template, inventory, scope, {}, phase="execution")))
+            finally:
+                app.shutdown()
+
+    def test_memory_checkpoint_reader_retains_strict_validation_and_rejects_access_denial(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = service.Application(temporary)
+            try:
+                run = "e" * 32
+                path = app._run_path(run) / "run.json"
+                service.atomic_json(path, {"run_id": run})
+                denied = PermissionError(errno.EACCES, "Explicit Windows access denial", str(path))
+                denied.winerror = 5
+                with patch.object(run_records, "os", SimpleNamespace(name="nt")), \
+                        patch.object(Path, "open", side_effect=denied) as opened, \
+                        self.assertRaises(PermissionError) as caught:
+                    app.memory._namespace_for_run(run)
+                self.assertIs(caught.exception, denied)
+                self.assertEqual(opened.call_count, 1)
+                path.write_text('{"intelligence_contract":0,"intelligence_contract":1}', encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "Duplicate JSON object keys"):
+                    app.memory._namespace_for_run(run)
+            finally:
+                app.shutdown()
+
     def test_persistent_windows_read_denial_is_bounded_and_preserves_original_error(self):
         error = PermissionError(errno.EACCES, "Persistent Windows read denial")
         path = Path("unused-run-record.json")
-        with patch.object(service, "os", SimpleNamespace(name="nt")), \
+        with patch.object(run_records, "os", SimpleNamespace(name="nt")), \
                 patch.object(Path, "read_text", side_effect=error) as read:
             started = time.monotonic()
             with self.assertRaises(PermissionError) as caught:
@@ -118,13 +206,13 @@ class RunRecordConcurrencyTests(unittest.TestCase):
         path = Path("unused-run-record.json")
         for platform, error in failures:
             with self.subTest(platform=platform, error=str(error)), \
-                    patch.object(service, "os", SimpleNamespace(name=platform)), \
+                    patch.object(run_records, "os", SimpleNamespace(name=platform)), \
                     patch.object(Path, "read_text", side_effect=error) as read:
                 with self.assertRaises(PermissionError) as caught:
                     service._read_run_record(path)
                 self.assertIs(caught.exception, error)
                 self.assertEqual(read.call_count, 1)
-        with patch.object(service, "os", SimpleNamespace(name="nt")), \
+        with patch.object(run_records, "os", SimpleNamespace(name="nt")), \
                 patch.object(Path, "read_text", return_value='{"attempts":') as read:
             with self.assertRaises(json.JSONDecodeError):
                 service._read_run_record(path)

@@ -450,6 +450,54 @@ jobs:
         - architecture: arm64
           runner: windows-11-arm
           execution: native
+  candidate-upgrade:
+    name: Isolated upgrade and rollback (${{ matrix.architecture }})
+    needs: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x64
+            runner: windows-2025
+          - architecture: arm64
+            runner: windows-11-arm
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.architecture }}
+        path: artifacts
+    - name: Install native inspection dependencies
+      shell: pwsh
+      run: |
+        python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output artifacts/native-requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Native dependency selection failed.' }
+        python -m pip install -r artifacts/native-requirements.txt
+    - name: Rehearse 0.8.3 upgrade, rollback and plugin persistence before publisher signing
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        $architecture = '${{ matrix.architecture }}'
+        gh release download v0.8.3 --pattern "GetItTaxed-0.8.3-Windows-$architecture.zip" --dir artifacts
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to obtain the published transition client.' }
+        Remove-Item Env:GH_TOKEN
+        python -B scripts/verify_candidate_transition.py --architecture $architecture --artifacts artifacts
+        if ($LASTEXITCODE -ne 0) { throw 'Candidate upgrade rehearsal failed.' }
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Transition-validation-evidence-${{ matrix.architecture }}
+        path: artifacts/candidate-transition.json
+        if-no-files-found: error
   universal-build:
     name: Assemble universal installer
     if: ${{ !cancelled() }}
@@ -542,7 +590,7 @@ jobs:
         if-no-files-found: warn
   installed-evidence:
     name: Reconcile installed and repeated financial results
-    needs: [engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, universal-install]
+    needs: [engine, optional-ml-models, optional-ml-packs, financial-scale, source-scale, windows, universal-install, candidate-upgrade]
     runs-on: ubuntu-24.04
     permissions:
       contents: read

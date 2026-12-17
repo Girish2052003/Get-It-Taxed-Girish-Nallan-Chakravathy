@@ -29,6 +29,7 @@ from .audit_memory_guidance import correction_guidance, validate_guidance
 from .contracts import canonical, fingerprint, valid_checks, valid_result, validate_plan
 from .ledger import task_receipt
 from .paths import normalize_system_path
+from .run_records import read_run_record
 from .workbooks import digest_file, inspect_template
 
 
@@ -203,7 +204,7 @@ class MemoryStore:
         if isinstance(run_id, str) and IDENT.fullmatch(run_id):
             path = self.data_dir / "runs" / run_id / "run.json"
             if path.exists():
-                record = _json_file(path)
+                record = read_run_record(path, loader=_json_file)
                 if record.get("intelligence_contract") == 1:
                     if record.get("intelligence_namespace_available") is False:
                         raise _NamespaceUnavailable("This audit did not establish a learning namespace at creation")
@@ -805,7 +806,7 @@ class MemoryStore:
                 options = {}
                 record_path = self.data_dir / "runs" / str(run_id) / "run.json"
                 if run_id and isinstance(scope, dict) and scope.get("branch") and record_path.is_file():
-                    record = json.loads(record_path.read_text(encoding="utf-8"))
+                    record = read_run_record(record_path)
                     if record.get("execution_mode_contract") == 1:
                         options["branch"] = scope["branch"]
                 snapshot = intelligence.pin(run_id, company=(scope.get("company") or "") if isinstance(scope, dict) else "", **options) if run_id else None
@@ -919,7 +920,7 @@ class MemoryStore:
         run_root = checked_path(self.data_dir / "runs", directory=True)
         if directory.parent != run_root or not IDENT.fullmatch(directory.name):
             raise ValueError("Learning requires an existing run in this installation's private run store")
-        record = _json_file(directory / "run.json")
+        record = read_run_record(directory / "run.json", loader=_json_file)
         if record.get("run_id") != directory.name or record.get("status") != "verified":
             raise ValueError("Only a completed verified local run may award engine-verified memory")
         if supplied_record is not None and fingerprint(record) != fingerprint(supplied_record):
@@ -1119,7 +1120,7 @@ class MemoryStore:
         directory = checked_path(run_dir, directory=True)
         if directory.parent != checked_path(self.data_dir / "runs", directory=True) or not IDENT.fullmatch(directory.name):
             raise ValueError("Failure learning requires a retained local audit run")
-        record = _json_file(directory / "run.json")
+        record = read_run_record(directory / "run.json", loader=_json_file)
         if run_record is not None and fingerprint(record) != fingerprint(run_record):
             raise ValueError("Run record changed before failure learning")
         if record.get("demonstration") or record.get("model_acceptance"):
