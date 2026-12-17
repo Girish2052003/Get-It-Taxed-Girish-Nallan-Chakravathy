@@ -286,19 +286,23 @@ class Trial:
     def sample(self):
         # A real model may be unable to solve this task. Preserve every partial
         # outcome. Never count the returned run ID as a solved audit.
-        result = self.receipt["sample"] = {"passed": False, "status": "unavailable"}
+        from scripts.financial_local_model import LIMITS, INFERENCE, audit_evidence
+        result = self.receipt["sample"] = {"passed": False, "status": "unavailable",
+                                         "budget_seconds": LIMITS["run_timeout_seconds"]}
         before = self.app.store.get()
         try:
             settings = self.app.store.get()
             profile, = settings["profiles"]
-            profile.update(max_output_tokens=2048, timeout_seconds=90)
-            profile["extra_body"]["options"]["num_ctx"] = 8192
-            self.app.store.save(settings)
+            settings.update(LIMITS)
+            profile.update(INFERENCE)
+            settings = self.app.store.save(settings)
+            offline(settings)
             run = self.call("models.acceptance.start")["run_id"]
-            deadline = time.monotonic() + min(self.remaining(), 150)
+            deadline = time.monotonic() + min(self.remaining(), LIMITS["run_timeout_seconds"] + 45)
             while run in self.app.active and time.monotonic() < deadline:
-                time.sleep(.2)
+                time.sleep(.5)
             if run in self.app.active:
+                result["supervisor_timeout"] = True
                 self.call("audit.cancel", run_id=run)
                 deadline = time.monotonic() + min(self.remaining(), 60)
                 while run in self.app.active and time.monotonic() < deadline:
@@ -306,7 +310,20 @@ class Trial:
             report = self.call("run.details", run_id=run)
             result.update(status=report["status"], verified_cells=report["summary"].get("verified_cells", 0),
                           reports=len(report.get("reports", [])), mode=report.get("execution_mode"))
-            result["passed"] = (report["run_id"] == run and report["invocation_active"] is False
+            audit = audit_evidence(self.app, run)
+            live = self.app.record(run)
+            matched = all(live["settings"][k] == settings[k] for k in (
+                "roles", "profiles", "network_mode", "allow_remote_ai", *LIMITS))
+            responses = audit["responses"]
+            roles = sorted({row["role"] for row in responses if row["protocol"] == "ollama"
+                     and row["completion_state"] == "complete" and row["usage"].get("output_tokens", 0) > 0})
+            result.update(elapsed_seconds=audit["elapsed_seconds"], issues=audit["issue_categories"],
+                          planning=audit["planning_attempts"], independent_check=audit["independent_check"],
+                          completed_roles=roles, observed_responses=len(responses), profile_match=matched)
+            result["passed"] = (matched and not live.get("configuration_revisions")
+                                and {"planner", "verifier"} <= set(roles) and audit["independent_check"]["passed"]
+                                and not result.get("supervisor_timeout")
+                                and report["run_id"] == run and report["invocation_active"] is False
                                 and result["mode"] == "agentic" and result["status"] == "verified"
                                 and result["verified_cells"] == 20 and result["reports"] == 2)
         except Exception as exc:

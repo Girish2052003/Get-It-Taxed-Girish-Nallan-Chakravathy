@@ -365,7 +365,7 @@ jobs:
         GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
-        python scripts/verify_managed_runtime.py --paired-control --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+        python scripts/verify_managed_runtime.py --paired-control --timeout-seconds 3600 --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Preserve native model evidence before packaging
       if: always()
@@ -438,7 +438,8 @@ jobs:
           artifacts/*-update-recovery.log
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
-    timeout-minutes: 75
+    # Include the complete financial sample budget before the native suite.
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:

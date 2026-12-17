@@ -418,6 +418,10 @@ def native_control_evidence(read, sha, run, platform, ml, suite):
     if checks["models.acceptance.start"]["passed"]:
         fields(checks["models.acceptance.start"], passed=True, reports=2, verified_cells=20,
                mode="agentic", status="verified")
+        sample = checks["models.acceptance.start"]
+        fields(sample["independent_check"], passed=True)
+        demand({"planner", "verifier"} <= set(sample["completed_roles"]) and sample["profile_match"] is True,
+               "The model sample did not prove the configured planner and verifier ran")
         verified.add("models.acceptance.start")
     if platform in ml["encoder_platforms"]:
         asset = read("ML-receipts-" + platform, "paired-asset-evaluation-" + platform + ".json")
