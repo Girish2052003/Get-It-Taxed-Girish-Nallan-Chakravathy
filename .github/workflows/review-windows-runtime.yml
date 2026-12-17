@@ -1,0 +1,71 @@
+name: Inspect official Windows ARM64 runtime archive
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/review-windows-runtime.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r engine/requirements.txt
+      - name: Look up the official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/ollama/ollama/releases/latest > "$RUNNER_TEMP/official-release.json"
+      - name: Check the archive, PE headers and import tables without running the payload
+        env:
+          PYTHONPATH: engine
+        run: |
+          python - <<'PY'
+          import collections, hashlib, json, os, subprocess, tempfile
+          from pathlib import Path
+          from getittaxed.architecture import pe_architecture, pe_imports
+          from getittaxed.local_models import _official_runtime_asset, _safe_zip_path
+          from getittaxed.runtime_archives import extract_runtime
+
+          release = json.loads((Path(os.environ['RUNNER_TEMP']) / 'official-release.json').read_text())
+          asset = _official_runtime_asset(release, {'system':'Windows', 'native_arch':'arm64', 'native_platform':'win-arm64'})
+          assert not release['prerelease'] and not release['draft']
+          assert asset['url'] == 'https://github.com/ollama/ollama/releases/download/' + release['tag_name'] + '/ollama-windows-arm64.zip'
+          with tempfile.TemporaryDirectory() as tmp:
+              source = Path(tmp) / 'package.zip'
+              subprocess.run(['curl','-fsSL','--proto','=https','--retry','2','--max-filesize','2147483648',
+                              '--output',str(source),asset['url']],check=True)
+              root = Path(tmp) / 'payload'
+              root.mkdir()
+              with source.open('rb') as f:
+                  if hashlib.file_digest(f, 'sha256').hexdigest() != asset['sha256']:
+                      raise ValueError('Publisher checksum mismatch')
+                  f.seek(0)
+                  files = extract_runtime(f,root,_safe_zip_path,lambda: None)
+              images = {}
+              for item in files:
+                  path = root / item['path']
+                  if path.suffix.lower() in {'.exe','.dll','.pyd'}:
+                      images[item['path']] = dict(arch=pe_architecture(path), sha256=item['sha256'], imports=pe_imports(path))
+              foreign = {}
+              for name,image in images.items():
+                  if image['arch'] != 'arm64':
+                      users = [n for n,other in images.items() if n != name and Path(name).name.lower() in other['imports']]
+                      foreign[name] = dict(**image, imported_by=users)
+              report = dict(archive=asset, release=release['tag_name'], files=len(files),
+                            checked=collections.Counter(i['arch'] for i in images.values()),
+                            foreign=foreign, already_approved_by_this_check=False)
+              print(json.dumps(report,sort_keys=True))
+              Path('inspection.json').write_text(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-ARM64-runtime-inspection
+          path: inspection.json
+          if-no-files-found: error
