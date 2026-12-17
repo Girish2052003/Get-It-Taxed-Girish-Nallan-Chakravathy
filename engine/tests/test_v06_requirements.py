@@ -194,9 +194,9 @@ class FormalReleaseGateTests(unittest.TestCase):
             for platform, item in result["platforms"].items():
                 self.assertEqual(sha256(directory / f"alia-installed-{platform}.json"), item["receipt_sha256"])
                 self.assertIn("registration_backend", item)
-            self.assertEqual(set(result["platforms"]), {"win-x64", "win-arm64", "win-x86"})
+            self.assertEqual(set(result["platforms"]), {"win-x64", "win-arm64"})
             self.assertTrue(result["platforms"]["win-arm64"]["native_execution"])
-            self.assertFalse(result["platforms"]["win-x86"]["native_execution"])
+            self.assertTrue(result["platforms"]["win-x64"]["native_execution"])
             for field in ("os_login_event_observed", "os_reboot_observed", "gui_close_observed"):
                 self.assertIs(result[field], False)
             wrong = receipt_fixture("win-x64", source)

@@ -15,8 +15,14 @@ public partial class MainWindow
     private string? inspectedPackage;
     private long updateInspectionRevision;
     private DateTime lastUpdateCheckUtc = DateTime.MinValue;
-    private string automaticDownloadIdentity = "";
-    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromMinutes(1) };
+    private DateTime nextUpdatePollUtc = DateTime.MinValue;
+    private DateTime? automaticRestartUtc;
+    private bool fetchingMandatoryUpdate;
+    private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private bool CanRestartForAutomaticUpdate =>
+        CanRunIdleOperation && !refreshingApp && !connecting && !comparingAcceptance &&
+        !savingWorkspace && !wsRunning && !behaviorSaving && !flushingProviderEdits &&
+        settingsWriteGate.CurrentCount > 0 && OwnedWindows.Count == 0;
 
     private void InitializeMaintenance()
     {
@@ -32,8 +38,8 @@ public partial class MainWindow
         SaveUpdateSettingsButton.IsEnabled = enabled && !runningModelProbe;
         ManifestUrl.IsEnabled = enabled;
         PublisherKey.IsEnabled = enabled;
-        AutomaticUpdateCheck.IsEnabled = enabled;
-        AutomaticUpdateDownload.IsEnabled = enabled;
+        AutomaticUpdateCheck.IsEnabled = false;
+        AutomaticUpdateDownload.IsEnabled = false;
         CheckUpdatesButton.IsEnabled = enabled;
         DownloadUpdateButton.IsEnabled = enabled && pendingUpdateAvailable;
         ImportUpdateButton.IsEnabled = enabled;
@@ -79,11 +85,10 @@ public partial class MainWindow
             settings["updates"] = reply["settings"]?["updates"]?.DeepClone() ?? update.DeepClone();
             ManifestUrl.Text = settings["updates"].Text("manifest_url");
             PublisherKey.Text = settings["updates"].Text("trusted_public_key");
-            AutomaticUpdateCheck.IsChecked = settings["updates"].Flag("auto_check");
-            AutomaticUpdateDownload.IsChecked = settings["updates"].Flag("auto_download");
-            lastUpdateCheckUtc = DateTime.MinValue; automaticDownloadIdentity = "";
+            AutomaticUpdateCheck.IsChecked = true;
+            AutomaticUpdateDownload.IsChecked = true;
             ResetUpdateInspection();
-            ShowNotice("Update source and automatic preferences saved. Provider drafts remain available for their separate Save action.");
+            ShowNotice("Manual update source saved. Automatic updates always use the built-in publisher.");
         });
 
     private void UpdatePackage_Changed(object sender, TextChangedEventArgs args)
@@ -181,33 +186,72 @@ public partial class MainWindow
         UpdateMore.Visibility = UpdateDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    // The automatic publisher channel carries no user settings or audit content.
+    // Keep transfer in the background. Stage only with exclusive idle ownership.
     private async Task MaybeCheckUpdatesAsync()
     {
-        if (!CanRunIdleOperation || settings.Text("network_mode") != "online" || !settings["updates"].Flag("auto_check")
-            || DateTime.UtcNow - lastUpdateCheckUtc < TimeSpan.FromHours(6)) return;
-        lastUpdateCheckUtc = DateTime.UtcNow;
-        maintenanceBusy = true; RefreshAvailability();
+        if (installationProbe || !ready || closing || engine is null || fetchingMandatoryUpdate || maintenanceBusy) return;
+        var client = engine;
+        if (automaticRestartUtc is null)
+        {
+            if (DateTime.UtcNow < nextUpdatePollUtc) return;
+            fetchingMandatoryUpdate = true;
+            lastUpdateCheckUtc = DateTime.UtcNow;
+            try
+            {
+                JsonObject result = await client.RequestAsync("updates.automatic.fetch", timeout: TimeSpan.FromMinutes(60));
+                if (!ReferenceEquals(client, engine) || closing || !ready) return;
+                nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(15);
+                if (result.Flag("ready"))
+                {
+                    automaticRestartUtc = DateTime.UtcNow.AddMinutes(1);
+                    UpdateStatus.Text = $"Update {result.Text("version")} is ready. Save your changes. The app will restart automatically in one minute or after your active work finishes.";
+                    ShowNotice(UpdateStatus.Text, applicationWide: true);
+                }
+                else if (result.Flag("recovery_hold") || UpdatePackagePath.Text.Length == 0)
+                    UpdateStatus.Text = result.Text("message");
+            }
+            catch (Exception exception) when (IsUiException(exception))
+            {
+                if (!ReferenceEquals(client, engine) || closing) return;
+                nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(1);
+                UpdateStatus.Text = "Automatic update will retry. " + UserMessage(exception);
+            }
+            finally { fetchingMandatoryUpdate = false; }
+            return;
+        }
+
+        if (DateTime.UtcNow < automaticRestartUtc.Value || !CanRestartForAutomaticUpdate) return;
+        try { await FlushProviderEditsAsync(); }
+        catch (Exception exception) when (IsUiException(exception))
+        {
+            UpdateStatus.Text = "Waiting to save changes before restarting. " + UserMessage(exception);
+            return;
+        }
+        if (!ReferenceEquals(client, engine) || !CanRestartForAutomaticUpdate || providerSaveTimer.IsEnabled) return;
+        maintenanceBusy = true;
+        RefreshAvailability();
+        IsEnabled = false;
         try
         {
-            JsonObject result = await RequestAsync("updates.check");
-            pendingUpdateAvailable = result.Flag("available"); RenderUpdateResponse(result);
-            string identity = result.Text("version") + "\n" + settings["updates"].Text("manifest_url");
-            if (!AuditOwnsWorkspace && !localModelsBusy && pendingUpdateAvailable && settings["updates"].Flag("auto_download") && automaticDownloadIdentity != identity)
-            {
-                JsonObject package = await RequestAsync("updates.download", timeout: TimeSpan.FromMinutes(30));
-                if (package.Text("package_path").Length == 0) throw new EngineException("update_response", "The engine did not return the downloaded package.");
-                UpdatePackagePath.Text = package.Text("package_path");
-                await InspectPackageAsync();
-                if (!string.Equals(inspectedPackage, Path.GetFullPath(package.Text("package_path")), StringComparison.OrdinalIgnoreCase)) return;
-                automaticDownloadIdentity = identity;
-                ShowNotice("A signed update is downloaded and inspected. Open Updates when you are ready to install and restart.");
-            }
+            UpdateStatus.Text = "Installing the verified update. The app will restart automatically.";
+            JsonObject response = await client.RequestAsync("updates.automatic.install", timeout: TimeSpan.FromMinutes(15));
+            await ActivateVersionAsync(response);
         }
         catch (Exception exception) when (IsUiException(exception))
         {
-            UpdateStatus.Text = "Automatic update check: " + UserMessage(exception);
+            if (!ReferenceEquals(client, engine) || closing) return;
+            // Another request may have won the engine's idle guard. Recheck the
+            // signed release and cached package before making a fresh attempt.
+            automaticRestartUtc = null;
+            nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(1);
+            UpdateStatus.Text = "Automatic installation will retry. " + UserMessage(exception);
         }
-        finally { maintenanceBusy = false; RefreshAvailability(); }
+        finally
+        {
+            maintenanceBusy = false;
+            if (!closing) { IsEnabled = true; RefreshAvailability(); }
+        }
     }
 
     private async void InstallUpdate_Click(object sender, RoutedEventArgs args) =>

@@ -21,7 +21,6 @@ from verify_v06_requirements import (CANDIDATE, DESKTOP_CHECKS, PLATFORMS, deman
 from verify_v07_requirements import PARTIAL, PASS, WAIT, reconcile, load, REGISTER
 
 WINDOWS = {"x64-native": ("x64", "auto", "native"), "arm64-native": ("arm64", "auto", "native"),
-           "x64-compatible-x86": ("x86", "x86", "wow64_compatibility"),
            "arm64-compatible-x64": ("x64", "x64", "emulated_compatibility")}
 MODES = ("deterministic", "hybrid", "agentic")
 OBSERVATIONS = {
@@ -31,11 +30,11 @@ OBSERVATIONS = {
     "GIT-421": "Typed provider, model and endpoint editing with a settings round trip on each installed target.",
     "GIT-454": "Two full saved-report runs on each of 1,000 and 10,000 distinct workbooks with identical input bytes.",
     "GIT-455": "Two complete physical inventories with 100,000 and 1,000,000 paths and known repeated content.",
-    "GIT-481": "The same Windows setup installed and ran WPF with private Python, native libraries and local CRT on four architecture cases. The hosts also have development tools.",
+    "GIT-481": "The same Windows setup installed and ran WPF with private Python, native libraries and local CRT on three 64-bit architecture cases. The hosts also have development tools.",
     "GIT-482": "Three Windows and two Linux packages with executed desktop and private engine.",
     "GIT-483": "Four Windows selection cases and four Linux selection cases, including host and payload identity.",
     "GIT-485": "Bundled private Linux application and interpreter on both Linux hosts. See documented OS prerequisites.",
-    "GIT-486": "Each target opened the installed window and completed two synthetic branch reports. Windows x86 used WOW64.",
+    "GIT-486": "Each target opened the installed window and completed two synthetic branch reports.",
     "GIT-503": "Reviewed captured scope, dates and instructions for saved branch reports and exercised source binding on the installed Windows interface.",
     "GIT-512": "The installed history and inline recommendation actions preserved report selection, unsubmitted corrections and edited settings when refreshed.",
     "GIT-518": "The installed history view enabled opening the verified report, showed branch-specific evidence and exposed the existing correction form.",
@@ -65,7 +64,7 @@ NATIVE_OBSERVATIONS = {
     "AIUX-083": "The high-contrast palette activated in each installed mode. The 512 seeded palette trials included high-contrast checks at 7 to 1 and standard text checks at 4.5 to 1. This covers computed contrast.",
     "AIUX-086": "The installed controls applied a minimum prompt height of 48 and a focus border width of 5 on a newly generated field. This covers the tested interaction targets.",
     "AIUX-092": "A saved deterministic horizon left hybrid defaults unchanged. Each mode loaded its own editor schema. Linked tests exercised scope inheritance and distinct saved model assignments in assisted modes.",
-    "AIUX-098": "The installed Windows package targets exercised real desktop controls, appearance, settings, generated fields and accessibility properties in three modes. Windows x86 used WOW64. OS signals were simulated and the matrix covers only its runner images.",
+    "AIUX-098": "The installed Windows package targets exercised real desktop controls, appearance, settings, generated fields and accessibility properties in three modes. OS signals were simulated and the matrix covers only its runner images.",
     "AIUX-100": "Installed WPF windows drove the private engine through actual audit-start clicks in three modes. Deterministic and hybrid runs verified. Agentic retained its mode through a controlled provider failure and resume.",
     "UIRUN-15": "In every installed mode, simulated high contrast, 200% scaling and reduced motion changed the ordinary workspace and stopped its transition. A generated field inherited the enlarged type and configured focus width. Native assistive software was outside this check."
 }
@@ -213,7 +212,7 @@ def check_payloads(system, inputs, portables):
 
 
 def check_migration(data, host, cpu):
-    """Recheck the migration evidence, including the two Windows x86 refusal cases."""
+    """Recheck the migration evidence, including active desktop and historical x86 refusal cases."""
     fields(data, architecture_migration_tested=host != cpu)
     if host == cpu:
         fields(data, architecture_migration_user_data=None, legacy_source_migration_guard=None,
@@ -231,17 +230,18 @@ def check_migration(data, host, cpu):
     for key, arch in (("before_process", host), ("after_process", cpu)):
         demand(isinstance(state.get(key), dict), "Missing process identity " + key)
         fields(state[key], native_arch=host, process_arch=arch, emulated=host != arch)
+    active = data.get("active_desktop_migration_guard")
+    demand(isinstance(active, dict), "Missing active-desktop migration refusal")
+    flags(active, "actual_installed_gui_opened", "visible_owned_window", "cross_process_default_directory_identity",
+          "migration_rejected", "active_gui_preserved", "application_files_unchanged",
+          "retained_fixture_data_unchanged", "normal_shutdown_released_coordination")
     if cpu == "x86":
         legacy = data.get("legacy_source_migration_guard")
-        active = data.get("active_desktop_migration_guard")
-        demand(isinstance(legacy, dict) and isinstance(active, dict), "Missing x86 migration refusal results")
+        demand(isinstance(legacy, dict), "Missing x86 migration refusal results")
         fields(legacy, migration_rejected=True, application_files_unchanged=True, private_files_unchanged=True,
                legacy_source_commitments_rewritten=False)
         demand(positive_integer(legacy.get("legacy_records_checked")), "Missing legacy records")
         digest(legacy.get("legacy_index_sha256"))
-        flags(active, "actual_installed_gui_opened", "visible_owned_window", "cross_process_default_directory_identity",
-              "migration_rejected", "active_gui_preserved", "application_files_unchanged",
-              "retained_fixture_data_unchanged", "normal_shutdown_released_coordination")
 
 
 def check_installers(read, portables):
@@ -252,7 +252,8 @@ def check_installers(read, portables):
         host = case.split("-")[0]
         fields(data, platform="win-"+cpu, native_os_architecture=host, execution_mode=execution,
                requested_architecture=choice, version=CANDIDATE, passed=True, native_execution=host==cpu,
-               independent_xlsx_oracle=True, x86_included=True, desktop_private_engine_handshake=True)
+               independent_xlsx_oracle=True, x86_included=False, desktop_private_engine_handshake=True)
+        demand("x86" in data["rejected_architectures"], "32-bit installer refusal was not tested")
         fields(data["desktop_architecture"], native_arch=host, process_arch=cpu, payload_platform="win-"+cpu,
                emulated=host!=cpu)
         engine = data["engine"]
@@ -372,7 +373,8 @@ def check_update(platform, data):
         demand(positive_integer(stage["files"]), "Empty signed stage")
         digest(stage["manifest_sha256"])
         digest(stage["package_sha256"])
-        prefix = ("Complete staged version activated", "Explicit previous-version rollback passed",
+        prefix = ("Idle packaged MCP client released the private runtime",
+                  "Complete staged version activated", "Explicit previous-version rollback passed",
                   "Initialization failure restored", "Staged bytes changed")
     else:
         fields(data, passed=True, platform=platform, version=CANDIDATE, same_version_activation_test=True,

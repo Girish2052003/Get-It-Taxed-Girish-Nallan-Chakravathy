@@ -8,7 +8,7 @@ permissions:
 jobs:
   preview:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[audit preview]')
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 30
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'

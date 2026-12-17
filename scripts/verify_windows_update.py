@@ -11,6 +11,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
@@ -20,6 +22,45 @@ from getittaxed.architecture import architecture_info, installed_platform
 from getittaxed.updates import UpdateError, UpdateManager, sha256_file
 from windows_runtime import require_execution
 from verify_windows_signed_stage import validate_stage
+
+
+def waiting_plugin(app, home):
+    """Keep the bundled interpreter and its DLLs open across a signed activation."""
+    home.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, LOCALAPPDATA=str(home))
+    engine = app / "engine"
+    python = engine / "python.exe"
+    helper = """
+import json
+from getittaxed.__main__ import default_data_dir
+from getittaxed.assistant_connection import connect
+print(json.dumps(connect(default_data_dir(), {
+    "confirmed": True, "full_control": True, "share_results": False, "first_row_headings": False,
+    "template_path": "", "source_path": "", "output_dir": "",
+})))
+"""
+    setup = subprocess.run([str(python), "-B", "-E", "-X", "utf8", "-c", helper],
+                           stdout=subprocess.PIPE, cwd=engine, env=env, check=True, timeout=60)
+    with zipfile.ZipFile(json.loads(setup.stdout)["package"]) as archive:
+        command = json.loads(archive.read("mcp.json"))["mcpServers"]["get-it-taxed"]
+    assert Path(command["command"]).samefile(python) and Path(command["cwd"]).samefile(engine)
+    return subprocess.Popen([command["command"], *command["args"]], cwd=engine, env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+def verify_handshake(plugin):
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-11-25", "capabilities": {},
+                        "clientInfo": {"name": "activation-test", "version": "1"}}}
+    plugin.stdin.write(json.dumps(hello).encode() + b"\n")
+    plugin.stdin.flush()
+    result = []
+    reader = threading.Thread(target=lambda: result.append(plugin.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(60)
+    if not result or not result[0]:
+        raise AssertionError("The installed MCP client did not initialize before staging.")
+    assert json.loads(result[0])["result"]["serverInfo"]["version"] == __version__
 
 
 def main():
@@ -81,10 +122,17 @@ def main():
         assert not (root / "update-transaction.json").exists()
         run("--smoke-test")
 
-    stage(authenticate=True)
-    run("--activate", "--no-launch")
+    with waiting_plugin(app, root / "update-test-data" / "client") as plugin:
+        verify_handshake(plugin)
+        stage(authenticate=True)
+        journal = json.loads((root / "update-transaction.json").read_text(encoding="utf-8"))
+        assert plugin.pid in journal["wait_pids"]
+        run("--activate", "--no-launch")
+        # A client may keep its end of stdin open through the entire update.
+        assert plugin.wait(timeout=10) == 0 and not plugin.stdin.closed
     unchanged()
     assert (root / "rollback/GetItTaxed.Desktop.exe").is_file()
+    checks.append("Idle packaged MCP client released the private runtime before signed activation")
     checks.append("Complete staged version activated after real desktop/private-engine handshake")
 
     manager._prepare_activation(root, root / "rollback", rollback=True, wait_pids=[])

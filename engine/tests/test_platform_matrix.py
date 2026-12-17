@@ -32,15 +32,15 @@ class NativeTestPopulation(unittest.TestCase):
         def read(folder,filename):
             self.assertEqual(filename,"platform-tests.json")
             return self.sample("win-"+folder.split("-")[-1] if folder.startswith("Windows-") else folder.split("log-")[-1])
-        windows = {"win-x64", "win-arm64", "win-x86"}
+        windows = {"win-x64", "win-arm64"}
         self.assertEqual(windows, suites.PLATFORMS)
         with patch.object(suites, "checkout_identity", return_value="b"*64):
             active = suites.compare_suites(read, self.central, self.current)
             self.assertEqual(windows, set(active["per_platform"]))
-            self.assertEqual(["three"], active["no_host_pass"])
-            self.assertEqual(["win-x86"], active["selective_passes"]["two"])
+            self.assertEqual(["three", "two"], active["no_host_pass"])
+            self.assertNotIn("two", active["selective_passes"])
             self.assertIn("two", active["per_platform"]["win-arm64"]["skipped"])
-            with patch.object(suites, "PLATFORMS", windows | {"linux-x64", "linux-arm64"}):
+            with patch.object(suites, "PLATFORMS", windows | {"win-x86", "linux-x64", "linux-arm64"}):
                 report = suites.compare_suites(read, self.central, self.current)
         self.assertEqual(2,report["passed_on_one_or_more_targets"])
         self.assertEqual(["three"],report["no_host_pass"])

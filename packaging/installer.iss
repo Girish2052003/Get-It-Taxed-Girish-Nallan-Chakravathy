@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.8.3"
+  #define AppVersion "0.9.0"
 #endif
 #ifndef UniversalInstaller
   #define UniversalInstaller 0
@@ -10,12 +10,11 @@
 #ifndef AllowX64OnArm64
   #define AllowX64OnArm64 0
 #endif
-#ifndef IncludeX86
-  #define IncludeX86 0
+#ifdef IncludeX86
+  #error Only Windows x64 and ARM64 are supported.
 #endif
-; ISCC /D values are strings; convert numeric feature switches explicitly.
-#if (AppArchitecture != "x64") && (AppArchitecture != "arm64") && (AppArchitecture != "x86")
-  #error AppArchitecture must be x86, x64, or arm64.
+#if (AppArchitecture != "x64") && (AppArchitecture != "arm64")
+  #error AppArchitecture must be x64 or arm64.
 #endif
 
 [Setup]
@@ -27,25 +26,15 @@ AppPublisherURL=https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chak
 DefaultDirName={localappdata}\Programs\Get It Taxed
 DefaultGroupName=Get It Taxed
 PrivilegesRequired=lowest
+MinVersion=10.0.22621
 #if Int(UniversalInstaller)
-  #if Int(IncludeX86)
-ArchitecturesAllowed=x86os x64os arm64
-  #else
 ArchitecturesAllowed=x64os arm64
-  #endif
 ArchitecturesInstallIn64BitMode=x64os arm64
-MinVersion=10.0.17763
 OutputBaseFilename=GetItTaxed-{#AppVersion}-Setup
 #elif AppArchitecture == "arm64"
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
-MinVersion=10.0.22621
 OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-arm64-Setup
-#elif AppArchitecture == "x86"
-ArchitecturesAllowed=x86os x64os
-ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0.17763
-OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-x86-Setup
 #else
   #if Int(AllowX64OnArm64)
 ArchitecturesAllowed=x64compatible
@@ -54,7 +43,6 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
   #endif
-MinVersion=10.0.17763
 OutputBaseFilename=GetItTaxed-{#AppVersion}-Windows-x64-Setup
 #endif
 OutputDir={#OutputDir}
@@ -108,11 +96,7 @@ Source: "{#X64SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package
 Source: "{#Arm64SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: InstallArm64
 Source: "{#Arm64SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallArm64
 Source: "{#Arm64SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallArm64
-  #if Int(IncludeX86)
-Source: "{#X86SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: InstallX86
-Source: "{#X86SourceDir}\..\GetItTaxed.Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion; Check: InstallX86
-Source: "{#X86SourceDir}\..\manifest.json"; DestDir: "{app}"; DestName: "package-manifest.json"; Flags: ignoreversion; Check: InstallX86
-  #endif
+
 #else
 Source: "{#SourceDir}\engine\getittaxed\release-public-key.txt"; DestName: "installer-publisher-key.txt"; Flags: dontcopy
 Source: "{#SourceDir}\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -137,19 +121,6 @@ const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{27643427-A3F1-4DA6-9D66-30211152B70C}_is1';
   InvalidFileAttributes = $FFFFFFFF;
   ReparsePointAttribute = $400;
-  LegacyIndexMessage = 'Retained legacy audit indexes require the 64-bit historical source reader. Keep or restore an x64 or ARM64 Get It Taxed application. This x86 choice has not changed your application or audit data.';
-  LegacyIndexScanMessage = 'The installer could not check compatibility of your retained audit history. Keep the recommended 64-bit application, or close Get It Taxed and retry. Your application and audit data have not been changed.';
-
-type
-  TLegacyFindData = record
-    Attributes: Cardinal;
-    CreationTime, AccessTime, WriteTime: TFileTime;
-    SizeHigh, SizeLow, Reserved0, Reserved1: Cardinal;
-    FileName: array[0..259] of Char;
-    AlternateName: array[0..13] of Char;
-    ReservedTail: array[0..15] of Byte;
-  end;
-
 var
   RequestedArchitecture: String;
   PayloadArchitecture: String;
@@ -166,19 +137,9 @@ var
 function GetFileAttributesW(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
-function LegacyFindFirst(FileName: String; var Found: TLegacyFindData): UINT_PTR;
-  external 'FindFirstFileW@kernel32.dll stdcall';
-function LegacyFindNext(Handle: UINT_PTR; var Found: TLegacyFindData): Boolean;
-  external 'FindNextFileW@kernel32.dll stdcall';
-function LegacyFindClose(Handle: UINT_PTR): Boolean;
-  external 'FindClose@kernel32.dll stdcall';
-function LegacyScanTicks: Cardinal;
-  external 'GetTickCount@kernel32.dll stdcall';
-
 function NativeArchitecture: String;
 begin
   case ProcessorArchitecture of
-    paX86: Result := 'x86';
     paX64: Result := 'x64';
     paArm64: Result := 'arm64';
   else
@@ -205,23 +166,15 @@ var
 begin
   Result := '';
   if NativeArchitecture = 'unsupported' then
-    Result := 'This installer requires recognized Windows x86, x64, or ARM64 architecture. ARM32, RISC-V and unrecognized architectures are not supported.'
-  else if (Architecture <> 'x64') and (Architecture <> 'arm64') and (Architecture <> 'x86') then
-    Result := 'Choose automatic, x86, x64, or ARM64 architecture. This installer has no ARM32 or RISC-V application.'
-#if Int(UniversalInstaller) && !Int(IncludeX86)
-  else if Architecture = 'x86' then
-    Result := 'This installer does not contain the Windows x86 application.'
-#endif
+    Result := 'This installer needs Windows 11 version 22H2 or newer on an x64 or ARM64 computer.'
+  else if (Architecture <> 'x64') and (Architecture <> 'arm64') then
+    Result := 'Choose Automatic, x64, or ARM64. This release has no 32-bit application.'
 #if !Int(UniversalInstaller)
   else if Architecture <> '{#AppArchitecture}' then
     Result := 'This installer contains only the {#AppArchitecture} application. Use the universal Get It Taxed installer to choose a different supported build.'
 #endif
   else if (Architecture = 'arm64') and (NativeArchitecture <> 'arm64') then
     Result := 'The ARM64 application requires ARM64 Windows. Choose automatic or x64 on this computer.'
-  else if (Architecture <> 'x86') and (NativeArchitecture = 'x86') then
-    Result := 'This computer runs 32-bit Windows and requires the x86 application.'
-  else if (Architecture = 'x86') and (NativeArchitecture = 'arm64') then
-    Result := 'This release supports x86 on 32-bit or x64 Windows. Choose the native ARM64 application on this computer.'
   else if (Architecture = 'x64') and (NativeArchitecture = 'arm64') then
   begin
 #if Int(AllowX64OnArm64)
@@ -283,13 +236,6 @@ begin
   begin
     CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x64 in compatibility mode');
     CompatibilityArchitecture := 'x64';
-  end;
-#endif
-#if Int(IncludeX86)
-  if NativeArchitecture = 'x64' then
-  begin
-    CompatibilityChoiceIndex := ArchitecturePage.Add('Windows x86 (32-bit). Older audits may need the 64-bit version.');
-    CompatibilityArchitecture := 'x86';
   end;
 #endif
   ArchitecturePage.SelectedValueIndex := 0;
@@ -410,90 +356,6 @@ begin
   end;
 end;
 
-function LegacyScanExpired(Started: Cardinal): Boolean;
-var
-  Elapsed: Int64;
-begin
-  // Use only a 32-bit Windows API result for the short scan budget. The tick
-  // count wraps; widen before subtracting and correct the elapsed value.
-  Elapsed := Int64(LegacyScanTicks) - Int64(Started);
-  if Elapsed < 0 then Elapsed := Elapsed + 4294967296;
-  Result := Elapsed > 20000;
-end;
-
-function LegacyIndexProblem(Directory: String; Started: Cardinal; Depth: Integer): String;
-var
-  Found: TLegacyFindData;
-  Handle: UINT_PTR;
-  Name, Child: String;
-  Attributes: Cardinal;
-  Error, Index: Integer;
-begin
-  Result := '';
-  if (Depth > 128) or LegacyScanExpired(Started) then
-  begin
-    Result := LegacyIndexScanMessage;
-    Exit;
-  end;
-  Attributes := GetFileAttributesW(Directory);
-  Error := DLLGetLastError;
-  if Attributes = InvalidFileAttributes then
-  begin
-    if (Depth <> 0) or ((Error <> 2) and (Error <> 3)) then
-      Result := LegacyIndexScanMessage;
-    Exit;
-  end;
-  if ((Attributes and ReparsePointAttribute) <> 0) or
-    ((Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0) then
-  begin
-    Result := LegacyIndexScanMessage;
-    Exit;
-  end;
-  Handle := LegacyFindFirst(AddBackslash(Directory) + '*', Found);
-  Error := DLLGetLastError;
-  if Handle = UINT_PTR(-1) then
-  begin
-    if Error <> 2 then Result := LegacyIndexScanMessage;
-    Exit;
-  end;
-  try
-    repeat
-      if LegacyScanExpired(Started) then
-      begin
-        Result := LegacyIndexScanMessage;
-        Exit;
-      end;
-      Name := '';
-      for Index := 0 to 259 do
-      begin
-        if Found.FileName[Index] = #0 then Break;
-        Name := Name + Found.FileName[Index];
-      end;
-      if (Name <> '.') and (Name <> '..') then
-      begin
-        if (Found.Attributes and ReparsePointAttribute) <> 0 then
-          Result := LegacyIndexScanMessage
-        else if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-        begin
-          Child := AddBackslash(Directory) + Name;
-          Result := LegacyIndexProblem(Child, Started, Depth + 1);
-        end
-        else if CompareText(ExtractFileExt(Name), '.duckdb') = 0 then
-          Result := LegacyIndexMessage;
-        if Result <> '' then Exit;
-      end;
-      if not LegacyFindNext(Handle, Found) then
-      begin
-        Error := DLLGetLastError;
-        if Error <> 18 then Result := LegacyIndexScanMessage;
-        Exit;
-      end;
-    until False;
-  finally
-    LegacyFindClose(Handle);
-  end;
-end;
-
 function IsOwnedInstallation(Directory: String): Boolean;
 var
   Marker, RecordedRoot, RegisteredRoot: String;
@@ -580,26 +442,12 @@ begin
     if PublisherTrustChanges then
       Log('Explicit installer publisher trust handoff: replacing program recovery history; separate user appdata is retained.');
   end;
-  // x86 has no DuckDB wheel. Preserve the existing reader and all commitments
-  // instead of replacing it with an application that cannot reopen old runs.
-  // This includes data retained after uninstall; an empty fresh setup is fine.
-  if PayloadArchitecture = 'x86' then
+  // Keep the installed desktop and the replacement installer mutually exclusive.
+  Result := AcquireDesktopInstallationGate(RemoveBackslashUnlessRoot(DataDirectory));
+  if Result <> '' then
   begin
-    Result := AcquireDesktopInstallationGate(RemoveBackslashUnlessRoot(DataDirectory));
-    if Result = '' then
-    begin
-      Log('GetItTaxed x86 desktop coordination acquired for the retained-history check.');
-      if HasReparseAncestor(DataDirectory) then
-        Result := LegacyIndexScanMessage
-      else Result := LegacyIndexProblem(RemoveBackslashUnlessRoot(DataDirectory), LegacyScanTicks, 0);
-    end;
-    if Result <> '' then
-    begin
-      ReleaseDesktopInstallationGate;
-      Log('GetItTaxed x86 history preflight: ' + Result);
-      Exit;
-    end;
-    Log('GetItTaxed x86 history preflight: no retained legacy DuckDB index was found.');
+    Log('GetItTaxed desktop coordination: ' + Result);
+    Exit;
   end;
   Log('GetItTaxed selected payload: win-' + PayloadArchitecture + '; native Windows: ' + NativeArchitecture);
 end;
@@ -607,7 +455,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   // BeforeInstall/Check exceptions do not reliably stop Inno installation.
-  // Coordinate before the scan, keep the desktop absent through replacement,
+  // Keep the desktop absent through replacement,
   // then release before a successful install offers to launch the application.
   if CurStep = ssPostInstall then ReleaseDesktopInstallationGate;
 end;
@@ -643,9 +491,4 @@ end;
 function InstallArm64: Boolean;
 begin
   Result := PayloadArchitecture = 'arm64';
-end;
-
-function InstallX86: Boolean;
-begin
-  Result := PayloadArchitecture = 'x86';
 end;

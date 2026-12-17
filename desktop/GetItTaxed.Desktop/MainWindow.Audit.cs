@@ -39,13 +39,30 @@ public partial class MainWindow
     private bool TrackedAuditActive => RunIsBusy(activeRun) || RunIsBusy(historyRun);
     private bool AuditOwnsWorkspace => deletingHistory || startingRun || changingRuns.Count > 0 || TrackedAuditActive
         || activeRun.Flag("configuration_update_pending") || historyRun.Flag("configuration_update_pending");
-    private bool CanRunIdleOperation => ready && !workspaceBusy && !closing && !AuditOwnsWorkspace && !savingSettings && !memoryBusy && !intelligenceBusy
-        && !localModelsBusy && !maintenanceBusy && !runningModelProbe && !mlProvisioningBusy && !mlProvisioningRunning && !correctionBusy && !aliaBusy;
+    // Keep availability, user guidance and the installed-test diagnostics on the same guard.
+    private string? IdleBlocker => !ready || closing ? "the app to be ready"
+        : workspaceBusy ? "the workspace task to finish"
+        : deletingHistory ? "history removal to finish"
+        : startingRun || changingRuns.Count > 0 ? "the audit change to finish"
+        : RunIsBusy(activeRun) ? "the current audit to release its files"
+        : RunIsBusy(historyRun) ? "the selected history run to finish"
+        : AuditOwnsWorkspace ? "the audit configuration change to finish"
+        : savingSettings ? "settings to finish saving"
+        : memoryBusy ? "the audit memory task to finish"
+        : intelligenceBusy ? "the learning task to finish"
+        : localModelsBusy ? "the local model task to finish"
+        : maintenanceBusy ? "app maintenance to finish"
+        : runningModelProbe ? "the connection test to finish"
+        : mlProvisioningBusy || mlProvisioningRunning ? "the learning tool installation to finish"
+        : correctionBusy ? "the report correction to finish"
+        : aliaBusy ? "the ALIA task to finish" : null;
+    private bool CanRunIdleOperation => IdleBlocker is null;
 
-    private void RequireIdleOperation()
+    private void RequireIdleOperation([System.Runtime.CompilerServices.CallerMemberName] string caller = "")
     {
-        if (!CanRunIdleOperation)
-            throw new UserInputException("Wait for the current audit or background operation to finish. You can change the current audit's model roles in Connect AI and apply them without resetting its progress or budgets.");
+        if (IdleBlocker is string reason)
+            throw new UserInputException((installationProbe ? caller + " · " : "") + "Wait for " + reason + "." +
+                (TrackedAuditActive ? " You can still change model roles in Connect AI without resetting progress or budgets." : ""));
     }
 
     private static JsonObject RunParams(string runId) => new() { ["run_id"] = runId };
@@ -429,7 +446,21 @@ public partial class MainWindow
 
     private async Task ChangeRunAsync(string action, string? runId)
     {
-        if (action == "audit.resume") RequireIdleOperation();
+        if (action == "audit.resume" && runId is not null)
+        {
+            // A completion event is queued through the dispatcher. It may arrive after an
+            // idle status response and briefly mark the same run as still finishing.
+            // Join any in-flight autosave and re-read that run before enforcing the guard.
+            var owner = engine;
+            bool selected = activeRunId == runId;
+            await providerWrite;
+            if (RunIsBusy(activeRun) && activeRunId == runId && !IsActiveStatus(activeRun.Text("status")) ||
+                RunIsBusy(historyRun) && SelectedHistoryId == runId && !IsActiveStatus(historyRun.Text("status")))
+                await RefreshRunAsync(runId);
+            if (closing || !ReferenceEquals(owner, engine) || (selected ? activeRunId : SelectedHistoryId) != runId)
+                throw new UserInputException("The selected audit changed. Choose it again.");
+            RequireIdleOperation();
+        }
         if (runId is null || !changingRuns.Add(runId))
         {
             return;
@@ -522,6 +553,11 @@ public partial class MainWindow
 
     private void ApplyEngineEvent(EngineEvent signal)
     {
+        if (signal.Name == "assistant.changed")
+        {
+            QueueAssistantChange(signal);
+            return;
+        }
         ObserveBehaviorAuditOutcome(signal);
         string? runId = signal.RunId;
         if (string.IsNullOrEmpty(runId))

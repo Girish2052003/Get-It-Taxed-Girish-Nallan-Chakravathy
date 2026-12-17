@@ -26,6 +26,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import windows_runtime
+from published_release_history import windows64_only
 from getittaxed.paths import normalize_system_path
 
 PLATFORMS = ("win-x64", "win-arm64", "win-x86")
@@ -66,6 +67,8 @@ def validate_portable(archive, expected_platform, version):
     """Validate names, declared population, every file hash, and release identity."""
     if expected_platform not in PLATFORMS or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("A concrete supported platform and three-part version are required")
+    if expected_platform == "win-x86" and windows64_only(version):
+        raise ValueError("New Windows releases cannot include x86 portables")
     entries, seen, size = {}, set(), 0
     for info in archive.infolist():
         name = info.filename.rstrip("/") if info.is_dir() else info.filename
@@ -387,7 +390,7 @@ def active_desktop(root, data_directory):
             raise AssertionError("The actual installed desktop did not open its window and expected per-user mutex")
         yield process
         if process.poll() is not None:
-            raise AssertionError("A refused x86 installation terminated the active desktop")
+            raise AssertionError("A refused installation terminated the active desktop")
         if not desktop_windows(process.pid, close=True):
             raise AssertionError("The active desktop lost its owned window before normal close")
         process.wait(timeout=30)
@@ -421,20 +424,23 @@ def installation_execution(native, architecture, expected_platform, x86_included
     raise ValueError("This requested application/Windows architecture pair is unsupported")
 
 
-def checked_windows_assembly(setup):
-    """Bind the three-platform setup to the assembly receipt supplied by the same build."""
+def checked_windows_assembly(setup, *, x86_included=False):
+    """Bind the exact declared Windows setup to the assembly receipt supplied by the same build."""
     path = setup.with_name("universal-build.json")
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_MANIFEST_BYTES:
         raise ValueError("Missing or invalid universal Windows assembly receipt")
     raw = path.read_bytes()
     receipt = json.loads(raw)
     if (type(receipt.get("schema")) is not int or receipt["schema"] != 1
-            or receipt.get("assembly_status") != "compiled" or receipt.get("x86_included") is not True
+            or receipt.get("assembly_status") != "compiled" or receipt.get("x86_included") is not x86_included
             or receipt.get("setup_sha256") != sha256_file(setup)):
         raise ValueError("Universal Windows installer differs from the assembly receipt")
+    if x86_included and windows64_only(receipt.get("version")):
+        raise ValueError("New Windows releases cannot include x86 payloads")
     payloads = receipt.get("payloads")
-    if (not isinstance(payloads, list) or len(payloads) != len(PLATFORMS)
-            or {p.get("platform") for p in payloads} != set(PLATFORMS)):
+    expected = set(PLATFORMS) if x86_included else {"win-x64", "win-arm64"}
+    if (not isinstance(payloads, list) or len(payloads) != len(expected)
+            or {p.get("platform") for p in payloads} != expected):
         raise ValueError("Missing or repeated Windows portable payload")
     for payload in payloads:
         if (payload.get("version") != receipt.get("version") or not payload.get("version")
@@ -464,7 +470,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     native = windows_runtime.native_process()["native_arch"]
     expected_arch = expected_platform.removeprefix("win-")
     execution_mode = installation_execution(native, architecture, expected_platform, x86_included)
-    assembly = checked_windows_assembly(setup) if x86_included else {}
+    assembly = checked_windows_assembly(setup, x86_included=x86_included)
     emulated = execution_mode != "native"
     no_link_ancestors(destination)
     if destination.exists():
@@ -537,27 +543,25 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
             if not {"settings.json", "credentials.dpapi", "audit.db", "memory/memory.sqlite3"} <= preserved_data.keys():
                 raise AssertionError("Native migration fixture did not create real settings, DPAPI, history and memory files")
             checks.append("Native engine created verified task history, DPAPI credential, settings and approved company memory")
+            # Ensure setup never overwrites an application while the desktop is running.
+            with active_desktop(destination, data_directory) as desktop_process:
+                active_application = retained_data_files(destination)
+                active_private = retained_data_files(migration_data)
+                active_log = install(architecture, destination, "reject-active-desktop", succeeds=False)
+                if "Close Get It Taxed before installing" not in active_log.read_text(encoding="utf-8-sig"):
+                    raise AssertionError("The active desktop was not refused by the shared instance coordination gate")
+                if desktop_process.poll() is not None:
+                    raise AssertionError("The installer stopped an active desktop before checking historical compatibility")
+                if (retained_data_files(destination) != active_application
+                        or retained_data_files(migration_data) != active_private):
+                    raise AssertionError("An active-desktop refusal changed application or retained fixture data")
+                desktop_migration_guard = {"actual_installed_gui_opened": True, "visible_owned_window": True,
+                    "cross_process_default_directory_identity": True, "migration_rejected": True,
+                    "active_gui_preserved": True, "application_files_unchanged": True,
+                    "retained_fixture_data_unchanged": True}
+            desktop_migration_guard["normal_shutdown_released_coordination"] = True
+            checks.append("Migration refused the actual active desktop without closing it or changing retained fixture bytes")
             if expected_platform == "win-x86":
-                # The actual cooperating desktop must be quiescent before the
-                # scan. Otherwise it could create its first old row store after
-                # a successful scan but before Restart Manager closes it.
-                with active_desktop(destination, data_directory) as desktop_process:
-                    active_application = retained_data_files(destination)
-                    active_private = retained_data_files(migration_data)
-                    active_log = install(architecture, destination, "reject-x86-active-desktop", succeeds=False)
-                    if "Close Get It Taxed before installing the 32-bit application" not in active_log.read_text(encoding="utf-8-sig"):
-                        raise AssertionError("The active desktop was not refused by the shared instance coordination gate")
-                    if desktop_process.poll() is not None:
-                        raise AssertionError("The installer stopped an active desktop before checking historical compatibility")
-                    if (retained_data_files(destination) != active_application
-                            or retained_data_files(migration_data) != active_private):
-                        raise AssertionError("An active-desktop refusal changed application or retained fixture data")
-                    desktop_migration_guard = {"actual_installed_gui_opened": True, "visible_owned_window": True,
-                        "cross_process_default_directory_identity": True, "migration_rejected": True,
-                        "active_gui_preserved": True, "application_files_unchanged": True,
-                        "retained_fixture_data_unchanged": True}
-                desktop_migration_guard["normal_shutdown_released_coordination"] = True
-                checks.append("x86 migration refused the actual active desktop without closing it or changing retained fixture bytes")
                 # The current SQLite migration does not prove that a 32-bit
                 # process can load an old 64-bit-only DuckDB row store.
                 legacy = migration_engine_script(destination, LEGACY_MIGRATION_SEED, migration_data)
@@ -663,7 +667,7 @@ def verify_installer(setup, destination, evidence, architecture, expected_platfo
     result = {"schema": 1, "passed": True, "version": manifest["version"], "platform": expected_platform,
               "requested_architecture": architecture, "native_os_architecture": native,
               "execution_mode": execution_mode, "native_execution": execution_mode == "native",
-              "x86_included": x86_included,
+              "x86_included": x86_included, "rejected_architectures": rejected,
               "architecture_migration_tested": emulated, "setup_sha256": sha256_file(setup),
               "architecture_migration_user_data": migration_proof,
               "legacy_source_migration_guard": legacy_migration_guard,

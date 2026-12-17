@@ -4,7 +4,7 @@ on:
     branches: [main]
     # A test-code merge must not run a same-version "upgrade" against the old
     # active feed. Publisher completion also covers its GITHUB_TOKEN feed push.
-    paths: ['updates/stable.json', 'updates/stable-v2.json']
+    paths: ['updates/stable-v3.json']
   workflow_dispatch:
     inputs:
       release_version:
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   delivery:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: windows-2022
+    runs-on: windows-2025
     outputs:
       version: ${{ steps.target.outputs.version }}
       previous_matrix: ${{ steps.target.outputs.previous_matrix }}
@@ -47,7 +47,7 @@ jobs:
           $remaining = @((ConvertFrom-Json $matrix).include | Where-Object { $_.platform -ne 'win-x64' })
           $platformMatrix = @{ include = $remaining } | ConvertTo-Json -Depth 10 -Compress
           "previous_matrix=$platformMatrix" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - name: Fetch every recorded previous Windows x64 application
+      - name: Fetch each eligible Windows x64 application
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +60,7 @@ jobs:
             gh release download "v$previous" --pattern $item.asset --dir tested
             if ($LASTEXITCODE -ne 0) { throw "Could not fetch previous release $previous" }
           }
-      - name: Check and download through every previous Windows x64 client
+      - name: Check and download through each eligible Windows x64 client
         shell: pwsh
         env:
           VERSION: ${{ steps.target.outputs.version }}
@@ -106,7 +106,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          python-version: '3.12'
           architecture: ${{ matrix.architecture }}
       - name: Download through the actual previously published native client
         shell: bash
@@ -123,17 +123,8 @@ jobs:
         run: |
           gh release download "v$PREVIOUS" --pattern "$PORTABLE" --dir tested
           feed="https://raw.githubusercontent.com/${{ github.repository }}/main/$FEED_PATH"
-          options=()
-          case "$EXECUTION_MODE" in
-            native) [[ "$PLATFORM" != linux-* ]] ;;
-            matching_linux_abi) [[ "$PLATFORM" == linux-* ]] ;;
-            wow64_compatibility)
-              if [[ "$PLATFORM" != win-x86 ]]; then exit 1; fi
-              options+=(--allow-wow64)
-              ;;
-            *) exit 1 ;;
-          esac
-          python scripts/verify_online_update.py "tested/$PORTABLE" "online-previous-$CASE" "$feed" "$VERSION" "tested/previous-online-$CASE.json" --from-version "$PREVIOUS" --platform "$PLATFORM" "${options[@]}"
+          [[ "$EXECUTION_MODE" == native && "$PLATFORM" == win-arm64 ]]
+          python scripts/verify_online_update.py "tested/$PORTABLE" "online-previous-$CASE" "$feed" "$VERSION" "tested/previous-online-$CASE.json" --from-version "$PREVIOUS" --platform "$PLATFORM"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -159,14 +150,11 @@ jobs:
       matrix:
         include:
           - architecture: x64
-            runner: windows-2022
+            runner: windows-2025
             execution: native
           - architecture: arm64
             runner: windows-11-arm
             execution: native
-          - architecture: x86
-            runner: windows-2022
-            execution: WOW64 on x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -187,9 +175,7 @@ jobs:
           $feedPath = python scripts/release_trust.py feed-path --version $env:VERSION
           if ($LASTEXITCODE -ne 0) { throw 'Current trust-generation feed could not be selected.' }
           $feed = 'https://raw.githubusercontent.com/${{ github.repository }}/main/' + $feedPath
-          $options = @()
-          if ($architecture -eq 'x86') { $options += '--allow-wow64' }
-          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-$architecture" "tested/native-online-$architecture.json" --platform "win-$architecture" --version $env:VERSION --feed $feed @options
+          python scripts/verify_native_distribution.py "tested/$portable" "native-delivery-$architecture" "tested/native-online-$architecture.json" --platform "win-$architecture" --version $env:VERSION --feed $feed
           if ($LASTEXITCODE -ne 0) { throw 'Native public distribution verification failed.' }
       - uses: actions/upload-artifact@v4
         if: always()

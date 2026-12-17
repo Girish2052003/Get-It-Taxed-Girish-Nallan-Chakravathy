@@ -38,6 +38,7 @@ from .scheduler import run_tasks
 from .sources import SourceCompatibilityError, index_sources, verify_inventory_integrity
 from .source_population_compatibility import SourcePopulationIncompatible, require_compatible_source_population
 from .updates import UpdateManager, sha256_file
+from .automatic_updates import Maintenance, maintenance_guard
 from .workbooks import inspect_template, number_format_issues, precision_issues, validation_issues, write_report
 from .execution import build_cell_input_policy, date_value, final_formula_issues
 from .requirements import requirement_gate_issues, validate_requirement_mapping
@@ -855,8 +856,11 @@ class Application:
     def __init__(self, data_dir, emit=None, *, recover=True):
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.desktop_state = {"pages": [], "current_page": "", "navigation_locked": True}
+        self.control_pipe = None
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
         self.store = SettingsStore(self.data_dir)
+        self.maintenance = Maintenance(self.data_dir)
         self.emit = emit or (lambda value: None)
         # Only this application session can authenticate its planning fragments.
         self._revision_key = os.urandom(32)
@@ -2207,6 +2211,7 @@ class Application:
         with _atomic_output_text(output / "Unresolved issues.csv", "utf-8-sig") as handle:
             write_issues(handle, manifest)
 
+    @maintenance_guard
     def dispatch(self, method, params):
         if not isinstance(params, dict):
             raise ValueError("Application parameters must be an object.")
@@ -2242,10 +2247,22 @@ class Application:
             finally:
                 with self.lock:
                     self.intelligence_busy = False
+        if method == "assistant.desktop":
+            pages = params.get("pages")
+            if (not isinstance(pages, list) or not all(isinstance(item, str) for item in pages)
+                    or not isinstance(params.get("current_page"), str)
+                    or type(params.get("navigation_locked", False)) is not bool):
+                raise ValueError("Invalid desktop navigation state.")
+            self.desktop_state = {"pages": pages, "current_page": params["current_page"],
+                                  "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
+            return {"registered": True}
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status"}:
             from .assistant_connection import dispatch
             with self.lock:
-                return dispatch(self.data_dir, method, params)
+                result = dispatch(self.data_dir, method, params)
+                if self.control_pipe is not None and method != "assistant.status":
+                    self.control_pipe.refresh()
+                return result
         if method == "workspace.discover":
             from .workspace_discovery import discover
             return discover(params)
@@ -2462,6 +2479,12 @@ class Application:
             from .diagnostics import export_bundle
             return export_bundle(params["output_path"], self.data_dir, self.ledger.path,
                                  self.state_lock, _read_run_record, now())
+        if method in {"updates.automatic.fetch", "updates.automatic.install"}:
+            if params:
+                raise ValueError("The automatic update service does not accept parameters.")
+            if method == "updates.automatic.fetch":
+                return self.maintenance.publisher.fetch()
+            return self.maintenance.stage(self, method, params, self.maintenance.publisher)
         if method.startswith("updates."):
             if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")
@@ -2472,30 +2495,8 @@ class Application:
                 return updater.download()
             if method == "updates.inspect":
                 return updater.inspect(params["package_path"])
-            if method == "updates.install":
-                if self.active or self.reconfiguring:
-                    raise ValueError("Finish or cancel the current audit before replacing the application.")
-                controller = self._update_controller()
-                try:
-                    if controller is not None:
-                        controller.quiesce_for_update()
-                    return updater.install(params["package_path"])
-                except Exception:
-                    if controller is not None:
-                        controller.resume_after_update_failure()
-                    raise
-            if method == "updates.rollback":
-                if self.active or self.reconfiguring:
-                    raise ValueError("Finish or cancel the current audit before replacing the application.")
-                controller = self._update_controller()
-                try:
-                    if controller is not None:
-                        controller.quiesce_for_update()
-                    return updater.rollback()
-                except Exception:
-                    if controller is not None:
-                        controller.resume_after_update_failure()
-                    raise
+            if method in {"updates.install", "updates.rollback"}:
+                return self.maintenance.stage(self, method, params, updater)
         raise ValueError("Unknown application operation.")
 
     def shutdown(self):
@@ -2533,6 +2534,12 @@ def _serve_transport(data_dir, protocol_input):
         with output_lock:
             print(json.dumps(message, default=str, ensure_ascii=False, allow_nan=False), flush=True)
     application = Application(data_dir, emit)
+    from .control_pipe import DesktopPipe
+    application.control_pipe = DesktopPipe(application)
+    try:
+        application.control_pipe.refresh()
+    except Exception:
+        emit({"event": "assistant.unavailable", "data": {"message": "Recreate the local assistant connection."}})
     if application.intelligence is not None:
         try:
             application._alia_controller().start()
@@ -2556,7 +2563,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("assistant.", "corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("assistant.", "corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.automatic.fetch", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)
@@ -2564,5 +2571,6 @@ def _serve_transport(data_dir, protocol_input):
                 emit({"id": request.get("id") if isinstance(request, dict) else None, "ok": False,
                       "error": {"code": type(exc).__name__, "message": str(exc)}})
     finally:
+        application.control_pipe.close()
         application.shutdown()
         slow_requests.shutdown(wait=False, cancel_futures=True)

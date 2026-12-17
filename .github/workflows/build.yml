@@ -1,5 +1,6 @@
-# Current release gates cover Windows and Linux; Apple diagnostics are optional.
-name: Test and build native deployments
+# Historical workflow retained for v0.6 traceability and archived fixture tests.
+# No current deployment runs through this retired platform matrix.
+name: Archived pre-0.9 platform tests
 permissions:
   contents: read
 env:
@@ -9,7 +10,13 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  retired:
+    if: "!startsWith(github.ref, 'refs/tags/v0.8.')"
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 'Use windows.yml for current releases. The old platform matrix is retired.'
   targets:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     name: Select current native evidence targets
     runs-on: ubuntu-latest
     outputs:
@@ -29,6 +36,7 @@ jobs:
         BUILD_SCOPE: ${{ inputs.platform_scope || 'windows-linux' }}
       run: python scripts/select_build_targets.py --event "$BUILD_EVENT" --scope "$BUILD_SCOPE" --github-output "$GITHUB_OUTPUT"
   engine:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
     # an independent native implementation and require every original case.
     runs-on: ubuntu-26.04
@@ -117,6 +125,7 @@ jobs:
         path: artifacts/v06-requirements/
         if-no-files-found: error
   optional-ml-models:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     name: Build pinned portable pretrained model assets
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -225,6 +234,7 @@ jobs:
         path: artifacts/optional-ml/*.json
         if-no-files-found: error
   financial-scale:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     name: Verify saved financial results across 10000 unique workbooks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -281,6 +291,7 @@ jobs:
         path: artifacts/
         if-no-files-found: error
   source-scale:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     name: Reconcile complete 100000 and 1000000-file source populations
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -302,6 +313,7 @@ jobs:
         path: artifacts/source-scale-*.json
         if-no-files-found: error
   windows:
+    if: startsWith(github.ref, 'refs/tags/v0.8.')
     runs-on: ${{ matrix.runner }}
     steps:
     - uses: actions/checkout@v4
@@ -811,7 +823,7 @@ jobs:
         PY
   universal-build:
     name: Assemble universal installer
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
     needs:
     - windows
     runs-on: windows-2022
@@ -910,7 +922,7 @@ jobs:
         if-no-files-found: warn
   universal-posix-build:
     name: Assemble universal ${{ matrix.label }} installers
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.posix.result == 'success' && needs.targets.result == 'success' }}
     needs:
     - posix
     - targets
@@ -1009,7 +1021,7 @@ jobs:
   workflow_dispatch:
     inputs:
       platform_scope:
-        description: Current Windows/Linux acceptance; all also runs historical Apple diagnostics
+        description: Archived targets only. Use windows.yml for current testing and packaging.
         type: choice
         required: true
         default: windows-linux

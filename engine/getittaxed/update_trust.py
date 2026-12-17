@@ -7,7 +7,9 @@ the previous built-in feed can then follow that installed publisher generation.
 from __future__ import annotations
 
 LEGACY_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable.json"
-STABLE_UPDATE_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable-v2.json"
+TRANSITION_FEED = "https://raw.githubusercontent.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/main/updates/stable-v2.json"
+
+STABLE_UPDATE_FEED = TRANSITION_FEED.removesuffix("v2.json") + "v3.json"
 
 
 def migrate_builtin_update_settings(updates: dict) -> dict:
@@ -18,6 +20,6 @@ def migrate_builtin_update_settings(updates: dict) -> dict:
     Reading settings does not rewrite user files, which also preserves rollback.
     """
     result = dict(updates)
-    if result.get("manifest_url") == LEGACY_UPDATE_FEED and result.get("trusted_public_key", "") == "":
+    if result.get("manifest_url") in (LEGACY_UPDATE_FEED, TRANSITION_FEED) and result.get("trusted_public_key", "") == "":
         result["manifest_url"] = STABLE_UPDATE_FEED
     return result

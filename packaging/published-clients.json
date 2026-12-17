@@ -1055,6 +1055,107 @@
           "sha256": "92b543c7523b2f8d6c317c04442f9a7f58ad288ca4660007156812318482bb21"
         }
       }
+    },
+    {
+      "version": "0.8.3",
+      "publication": {
+        "id": 485900915,
+        "tag_name": "v0.8.3",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-17T06:16:40Z",
+        "target_commitish": "f3f1d521f099370a4d11cf391fc60aa12c7d67fc",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.8.3",
+        "assets": [
+          {
+            "id": 894259494,
+            "name": "GetItTaxed-0.8.3-Windows-arm64.zip",
+            "size": 99260281,
+            "state": "uploaded",
+            "digest": "sha256:a92bbeabbe9294906c0967e93a0309fb48739f8e92c388c35b25cb5f9a92eff0",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-arm64.zip"
+          },
+          {
+            "id": 894259541,
+            "name": "GetItTaxed-0.8.3-Windows-x64.zip",
+            "size": 104735757,
+            "state": "uploaded",
+            "digest": "sha256:d53d6e1f5d3e059cd0ef8756b597d4a5fbdfb878e8094476dc4755d5722bb7ff",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-x64.zip"
+          },
+          {
+            "id": 894259811,
+            "name": "GetItTaxed-0.8.3-Windows-x86.zip",
+            "size": 84655451,
+            "state": "uploaded",
+            "digest": "sha256:5b7bcfd7009ffa67f4cba727a2b72d8bdb29fd110f51667bc3c088fed980c094",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-x86.zip"
+          }
+        ]
+      },
+      "portables": {
+        "win-arm64": {
+          "asset": "GetItTaxed-0.8.3-Windows-arm64.zip",
+          "sha256": "a92bbeabbe9294906c0967e93a0309fb48739f8e92c388c35b25cb5f9a92eff0"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.8.3-Windows-x64.zip",
+          "sha256": "d53d6e1f5d3e059cd0ef8756b597d4a5fbdfb878e8094476dc4755d5722bb7ff"
+        },
+        "win-x86": {
+          "asset": "GetItTaxed-0.8.3-Windows-x86.zip",
+          "sha256": "5b7bcfd7009ffa67f4cba727a2b72d8bdb29fd110f51667bc3c088fed980c094"
+        }
+      },
+      "installer_publication": {
+        "id": 485900915,
+        "tag_name": "v0.8.3",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-17T06:16:40Z",
+        "target_commitish": "f3f1d521f099370a4d11cf391fc60aa12c7d67fc",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.8.3",
+        "assets": [
+          {
+            "id": 894259491,
+            "name": "GetItTaxed-0.8.3-Windows-arm64-Setup.exe",
+            "size": 67685261,
+            "state": "uploaded",
+            "digest": "sha256:227acd22d3c5af1822a115776a8704d25f45fea5419985687acfc7cf32118748",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-arm64-Setup.exe"
+          },
+          {
+            "id": 894259537,
+            "name": "GetItTaxed-0.8.3-Windows-x64-Setup.exe",
+            "size": 73605906,
+            "state": "uploaded",
+            "digest": "sha256:ede680b732c63f79f29e87a1c4bed1a0a80ea3147358e382b67c43154d7650ee",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-x64-Setup.exe"
+          },
+          {
+            "id": 894259745,
+            "name": "GetItTaxed-0.8.3-Windows-x86-Setup.exe",
+            "size": 60274674,
+            "state": "uploaded",
+            "digest": "sha256:c67ca16bb354c74de51d7a9c654eb6f0816135286b4fae84f86aa747c70cbc29",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Windows-x86-Setup.exe"
+          }
+        ]
+      },
+      "installers": {
+        "win-arm64": {
+          "asset": "GetItTaxed-0.8.3-Windows-arm64-Setup.exe",
+          "sha256": "227acd22d3c5af1822a115776a8704d25f45fea5419985687acfc7cf32118748"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.8.3-Windows-x64-Setup.exe",
+          "sha256": "ede680b732c63f79f29e87a1c4bed1a0a80ea3147358e382b67c43154d7650ee"
+        },
+        "win-x86": {
+          "asset": "GetItTaxed-0.8.3-Windows-x86-Setup.exe",
+          "sha256": "c67ca16bb354c74de51d7a9c654eb6f0816135286b4fae84f86aa747c70cbc29"
+        }
+      }
     }
   ]
 }

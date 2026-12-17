@@ -1,6 +1,23 @@
 # Use Get It Taxed from ChatGPT Desktop
 
-The local assistant is included in Get It Taxed for Windows starting with 0.8.3.
+## Connect for app control in 0.9.0
+
+1. Start Get It Taxed from its installed shortcut. In **Template audit**, choose a template, source folder and separate output folder if you want to use them regularly. For appearance changes you can leave the file selection empty.
+2. Open **Connect a local assistant**. Turn on **Allow ChatGPT to control Get It Taxed on this PC**. Leave it off to keep the smaller selected-audit tools.
+3. For audits, forecasts, saved profiles or history, also allow private data sharing. This lets ChatGPT request sensitive information beyond the selected audit. Only use it with permission. You can change basic appearance without sharing workbooks.
+4. Choose **Approve and create plugin ZIP**. Keep the ZIP private. Upload it on [ChatGPT web](https://chatgpt.com) under **Plugins → Add ZIP file** if your account permits it. Use the same workspace and account for a local chat in ChatGPT Desktop on that PC. Select the plugin.
+5. Ask “Check my Get It Taxed version and permissions. Do not start work.” Then try “Increase my text size by two points and switch to dark mode.” Check the result in the app.
+6. Ask “Show the supported audit modes and my current selection.” For an approved audit ask “Run local rules on the selected files, monitor progress, then show verified values and unresolved items separately.” For analysis try “Count the rows in my selected CSV, then forecast daily row counts for the next seven days.”
+7. For help ask “Read the assistant activity and explain why my last run stopped. Keep all private data off GitHub.” To approve a sensitive change, read the local Get It Taxed prompt carefully. A refusal leaves that action unapplied.
+
+The paired plugin contacts your desktop locally. It can start the installed app when closed. Closing a chat does not cancel saved desktop work. ChatGPT may receive requested tool results online. Choose **Revoke access** in Get It Taxed and remove the plugin in ChatGPT to disconnect. Already delivered results remain delivered. The plugin cannot approve itself, reveal stored keys, or change the publisher key. Use the desktop for native security prompts and custom executable imports.
+
+New app features can appear in the searchable list after an update when their developers register and test them. Use the existing GitHub connection separately for authorized code changes. Keep client records out of issues, commits and logs. A personal ZIP does not publish an app in the public directory.
+
+## Selected audit only, available since 0.8.3
+
+The steps below apply to the smaller permission. They remain available in 0.9.0.
+
 
 ## Connect once on this computer
 

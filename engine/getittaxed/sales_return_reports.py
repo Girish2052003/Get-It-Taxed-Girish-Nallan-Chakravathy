@@ -28,7 +28,9 @@ _CONTROLS = re.compile(
     r"(?:compare by (amount|value|quantity|qty|units)\. ?)?"
     r"(?:use (?:closing )?(?:stock|quantity) (?:from|on|at) (?:the )?"
     r"(sales (?:export|snapshot) date|period end|\d{4}-\d{2}-\d{2})\. ?)?"
-    r"(?:round percentage points half (up|even) to (\d{1,2}) decimal places?\.?)?"
+    r"(?:(?P<magnitude>use absolute returns)\. ?)?"
+    r"(?:(?P<exact_text>preserve long amounts as text)\. ?)?"
+    r"(?:round percentage points half (?P<rounding>up|even) to (?P<places>\d{1,2}) decimal places?\.?)?"
 )
 _CUSTOMER = {
     "code": {"code", "customercode", "clientcode"},
@@ -97,8 +99,12 @@ def _item_rule(labels, roles, title, controls):
     if controls:
         bases.add(_basis(controls[1] or ""))
         dates.add(_date_rule(controls[2] or ""))
-        if controls[3]:
-            rule["rounding"] = {"places": int(controls[4]), "mode": "half_" + controls[3]}
+        if controls["magnitude"]:
+            rule["absolute"] = True
+        if controls["exact_text"]:
+            rule["exact_amount_text"] = True
+        if controls["rounding"]:
+            rule["rounding"] = {"places": int(controls["places"]), "mode": "half_" + controls["rounding"]}
     return {**rule, "bases": sorted(bases - {None}), "dates": [] if unknown_day else sorted(dates - {None})}
 
 
@@ -237,6 +243,8 @@ def compile_report(req, intent, inventory, scope):
         if len(rule["dates"]) != 1:
             gaps.append("one stock date (sales export date, period end or exact ISO date)")
         demand(not gaps, "ambiguous", "Specify " + " and ".join(gaps) + " in the current item report.")
+        demand(not rule.get("exact_amount_text") or rule["bases"] == ["amount"],
+               "ambiguous", "Text preservation of monetary amounts requires an amount comparison.")
         basis = rule["dates"][0]
         if basis not in {"period_end", "sales_snapshot"}:
             iso_day(basis)

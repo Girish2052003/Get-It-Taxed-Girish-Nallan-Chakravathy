@@ -288,6 +288,11 @@ public partial class MainWindow
             RenderWorkspaceHistory(response["history"] as JsonArray ?? new());
             ApplyWorkspaceAppearance();
             wsProfileDirty = false;
+#if WINDOWS
+            if (!installationProbe && ready && !closing && !connecting &&
+                before.Flag("lock_navigation") != WsEffective.Flag("lock_navigation"))
+                _ = ExecuteUiAsync(RegisterAssistantDesktopAsync);
+#endif
         }
         finally { wsLoading = false; RefreshWorkspaceAvailability(); }
     }

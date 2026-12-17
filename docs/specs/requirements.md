@@ -77,3 +77,21 @@ R48 Keep the POSIX startup/recovery runtime and publisher key outside replaceabl
 R49 Audit memory remains model- and platform-independent application data. Versioned export/import validates records, artifact bytes, paths and lineage, resets imported trust for approval and excludes credentials/runtime/model executables. Native protected credentials require the destination OS account/store. Code signing/notarization and complete same-period financial acceptance remain separate external/evidence gates.
 
 Implementation and observed acceptance are tracked in [RELEASE-VALIDATION.md](../RELEASE-VALIDATION.md). The release's exact source-bound native, installation and distribution receipts establish deployment acceptance. Nine retained live financial-model evaluations remain partial or waiting, and no matching accepted actual-audit baseline was supplied. Separate server-startup failures are not counted as financial audits; deployment success cannot close that financial-acceptance milestone.
+
+## 0.9.0 policy effective 17 December 2026
+
+R50 supersedes the earlier platform lists in R03, R41–R43 and R47 for new
+deliveries. Ship Windows x64 and ARM64 only, Windows 11 build 22621 or later.
+Retain existing downloads, rollback evidence and old signing pins for recovery.
+The supported transition starts at 0.8.3. Earlier binaries cannot be made
+to poll or install a new version by changing the feed. A retired system gets
+no new application builds. See [the release contract](control-090.md).
+
+R51 replaces the manual activation default in R32 and R47. The active 0.9
+desktop obtains, verifies and installs publisher updates automatically when
+safe. This maintenance channel uses the bundled key and official feed only.
+AI network permission is independent. No unsigned fallback, interruption of
+an active audit or forced loss of local results is permitted.
+
+R52–R66 cover the shared engine, personal plugin, security, testing,
+financial assurance and acceptance evidence in [control-090.md](control-090.md).

@@ -45,9 +45,16 @@ def require(condition, reason):
 
 
 def review(directory, matrix, commit, run):
+    return review_installed(directory, matrix, commit, run, version="0.8.3",
+                            platforms={"win-x64", "win-x86", "win-arm64"},
+                            installer_cases={"x64-native", "arm64-native", "arm64-compatible-x64", "x64-compatible-x86"},
+                            engine=ENGINE)
+
+
+def review_installed(directory, matrix, commit, run, *, version, platforms, installer_cases, engine, native_checks=NATIVE):
     require(re.fullmatch(r"[a-f0-9]{40}", commit) and run.isdecimal() and int(run) > 0, "Invalid source")
-    require((matrix["commit"], matrix["run"], matrix["version"]) == (commit, int(run), "0.8.3"), "Stale installation checks")
-    require(set(matrix["native"]) == {"win-x64", "win-x86", "win-arm64"} and len(matrix["installers"]) == 4,
+    require((matrix["commit"], matrix["run"], matrix["version"]) == (commit, int(run), version), "Stale installation checks")
+    require(set(matrix["native"]) == platforms and set(matrix["installers"]) == installer_cases,
             "Incomplete Windows coverage")
 
     def read(name):
@@ -61,7 +68,7 @@ def review(directory, matrix, commit, run):
     require(suite["status"] == "passed" and suite["source_unchanged"] is True and suite["records_complete"] is True
             and suite["source"]["git_head"] == commit, "Engine receipt does not match the candidate")
     tests = {}
-    for module, minimum in ENGINE.items():
+    for module, minimum in engine.items():
         selected = [row for row in suite["tests"] if row["id"].startswith("test_" + module + ".")]
         require(len({row["id"] for row in selected}) >= minimum and all(row["status"] == "passed" for row in selected),
                 "Missing, skipped or failed tests for " + module)
@@ -69,33 +76,33 @@ def review(directory, matrix, commit, run):
 
     for target in matrix["native"]:
         app = read("Windows-validation-evidence-" + target[4:] + "/installed-demo/desktop-integration.json")
-        require(app["desktop_architecture"]["payload_platform"] == target and app["desktop_version"] == "0.8.3"
+        require(app["desktop_architecture"]["payload_platform"] == target and app["desktop_version"] == version
                 and app["audit"]["status"] == "verified", "Incorrect installed program " + target)
         form = app["windows_form_bindings"]
         for flag in ("synthetic_only", "displayed_native_wpf_window", "real_private_engine"):
             require(form[flag] is True, "Missing installed check " + flag)
-        for group, flags in NATIVE.items():
+        for group, flags in native_checks.items():
             for flag in flags.split():
                 value = form
                 for field in flag.split("."):
                     value = value[field]
                 require(value is True, f"Failed {target} {group} {flag}")
         require(form["workspace"]["windows_personalization"]["themes_selected"] >= 5, "Missing theme selection")
-    return {"version": "0.8.3", "commit": commit, "run": int(run), "status": "passed",
-            "installed": sorted(matrix["native"]), "checks_on_every_target": NATIVE, "engine_tests": tests,
+    return {"version": version, "commit": commit, "run": int(run), "status": "passed",
+            "installed": sorted(matrix["native"]), "checks_on_every_target": native_checks, "engine_tests": tests,
             "limits": ["Synthetic workbooks and controlled model replies. No live client acceptance.",
                        "The installed AI-led negative path checks pausing. The engine suite tests completion with a substitute provider.",
                        "Time estimates, proposal counts and usage depend on available measurements."]}
 
 
-def main():
+def main(reviewer=review):
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("directory", "matrix", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run", required=True)
     args = parser.parse_args()
-    report = review(args.directory, json.loads(args.matrix.read_bytes()), args.commit, args.run)
+    report = reviewer(args.directory, json.loads(args.matrix.read_bytes()), args.commit, args.run)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("All requested Windows regression groups passed on", *report["installed"])
 

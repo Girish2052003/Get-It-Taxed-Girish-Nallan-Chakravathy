@@ -2,13 +2,11 @@
 
 Use an Excel template to run an audit, or ask a question about a file. You can do both without an AI account.
 
-**[Get It Taxed 0.8.3 for Windows](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.8.3)**
+**[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.0 changes](docs/RELEASE-090.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
 
-[Latest Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest/download/GetItTaxed-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest/download/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
+Check the release number before installing. The source branch can be ahead of the published version.
 
-**Already using Windows 0.8.2?** Finish your audit and choose **Updates → Check online**. For a first installation, leave automatic selection on. Linux stays on 0.7.2.
-
-[Set up the app](docs/FIRST-START.md) · [What's new](docs/RELEASE-083.md) · [Build receipt](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/BUILD-RECEIPT.txt) · [Test scope](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/installed-assessment.json)
+**Using 0.8.3?** On a supported PC, finish the audit and use **Updates → Check online** once after 0.9.0 is published, or run the 0.9.0 installer. From then on the installed app automatically downloads verified updates while running, waits for safe restart and retains rollback.
 
 **Review reports before using them.** User acceptance and live financial validation remain open. Check missing or partial results against the source files.
 
@@ -52,16 +50,9 @@ Open **Connect AI** and choose a company before entering its key. **Find models*
 
 ## Current delivery targets
 
-| Operating system | Package types | Installer forms | Installation location |
-|---|---|---|---|
-| Windows | `win-x86`, `win-x64`, `win-arm64` | Universal `.exe` and dedicated architecture installers | `%LOCALAPPDATA%\Programs\Get It Taxed` by default |
-| Linux (deferred at 0.7.2) | `linux-x64`, `linux-arm64` | Universal `.deb` and `.tar.gz`, plus architecture packages | `~/.local/opt/get-it-taxed` |
+Version 0.9.0 requires Windows 11 22H2 or later on x64 or ARM64. Use the universal .exe or a dedicated 64-bit installer. The default installation is in your local Windows Programs folder. The 64-bit ARM installer supports a tested x64 compatibility option. Native selection is the default.
 
-Only the three Windows builds receive 0.8.3. Linux continues to receive its last signed 0.7.2 entry. Windows x86 execution on the hosted x64 runner is explicitly WOW64 compatibility evidence; it does not prove execution on a native 32-bit Windows operating system. Native ARM64 requires Windows 11 22H2 or newer with .NET Framework 4.8.1. Optional x64-on-ARM64 installation remains an explicit compatibility choice with its own checks.
-
-Linux selection checks the process userland as well as the kernel, libc family and measured GLIBC requirement. Native CI uses Ubuntu 24.04 on x64 and ARM64. Other distributions need compatible desktop/system libraries. Unknown, contradictory or incompatible observations stop selection with an explanation. Recognition of x86, ARM32 or RISC-V does not imply a downloadable desktop package. Linux ARM32 has a separately identified build-preparation path; native installation, credentials, inference and updates still need their own execution evidence.
-
-The six payloads actually published in 0.3.0, including both Apple architectures, remain in historical verification. Apple source and optional diagnostic builds are retained; they are outside the current Windows delivery requirement. Ordinary application updates preserve the installed platform identity. See [first start](docs/FIRST-START.md) and [deployment evidence](docs/RELEASE-VALIDATION.md#native-deployment-and-update-gates) for actual release and acceptance boundaries.
+Older Windows, 32-bit, Linux and Apple releases remain historical. They receive no new packages. See [the application control and release contract](docs/specs/control-090.md) for user permissions, update behavior and the difference between a passing test and real audit acceptance.
 
 ## What the code implements
 

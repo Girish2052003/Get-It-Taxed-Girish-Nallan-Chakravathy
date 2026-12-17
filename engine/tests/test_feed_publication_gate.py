@@ -46,7 +46,7 @@ class FeedPublicationGate(unittest.TestCase):
             capture_output=True, text=True, check=True,
         ).stdout.strip()
 
-    def activate(self):
+    def activate(self, version="0.6.0"):
         workflow = (ROOT / ".github/workflows/publish-update.yml").read_text()
         step = workflow.split("      - name: Activate feed after published asset verification\n", 1)[1]
         block = step.split("        run: |\n", 1)[1]
@@ -58,7 +58,7 @@ class FeedPublicationGate(unittest.TestCase):
         return subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent("\n".join(lines))],
             cwd=self.repo, capture_output=True, text=True,
-            env={**os.environ, "VERSION": "0.6.0", "TESTED_MAIN": self.tested, "ORIGINAL_MAIN": self.base},
+            env={**os.environ, "VERSION": version, "TESTED_MAIN": self.tested, "ORIGINAL_MAIN": self.base},
         )
 
     def test_exact_tested_parent_can_publish_feed(self):
@@ -68,6 +68,20 @@ class FeedPublicationGate(unittest.TestCase):
         self.assertEqual('{"test": true}', self.git(self.remote, "show", "refs/heads/main:updates/stable-v2.json"))
         self.assertEqual('{"synthetic_original_key_feed":"preserve exact bytes"}',
                          self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
+
+    def test_transition_and_next_patch_use_different_publication_channels(self):
+        for version in ("0.9.0", "0.9.1"):
+            feed = self.repo / "publisher" / ("v" + version) / "feed.json"
+            feed.parent.mkdir(parents=True)
+            feed.write_text('{"test": "' + version + '"}\n')
+            self.git(self.repo, "add", ".")
+            self.git(self.repo, "commit", "-m", "Checked fixture " + version)
+            self.tested = self.git(self.repo, "rev-parse", "HEAD")
+            self.git(self.repo, "push", "origin", "main")
+            result = self.activate(version)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual('{"test": "0.9.0"}', self.git(self.remote, "show", "refs/heads/main:updates/stable-v2.json"))
+            self.assertEqual(feed.read_text().strip(), self.git(self.remote, "show", "refs/heads/main:updates/stable-v3.json"))
 
     def test_rewind_after_check_keeps_remote_at_rewound_commit(self):
         hook = self.repo / ".git/hooks/post-commit"

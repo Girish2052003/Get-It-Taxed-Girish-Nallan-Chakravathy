@@ -953,6 +953,11 @@ def select_relation(op, context, *, verify=False, requirement_refs=()):
     selector = ev.reconstruct_selection if verify else ev.choose
     clauses = ev.predicates(op, {}, independent=verify, bound_scope=context.get("scope", {}))
     selected, excluded = selector(population.rows, clauses, op)
+    if op.get("observed_scheme_listing"):
+        from .scheme_reports import reconcile_quantities
+        proof = reconcile_quantities(population.rows, selected, op["filters"][0], verify)
+        if op.get("quantity_reconciliation") == 1:
+            trace["quantity_reconciliation"] = proof
     return selected, {
         **trace,
         "inventory_sha256": context["inventory"]["sha256"],

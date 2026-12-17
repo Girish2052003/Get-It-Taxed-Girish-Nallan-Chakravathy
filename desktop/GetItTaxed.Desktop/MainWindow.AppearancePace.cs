@@ -40,6 +40,8 @@ public partial class MainWindow
             {
                 paceNote.Text += " Windows could not save this choice. It applies until you close the app.";
             }
+            if (!installationProbe && ready && !closing && !connecting)
+                _ = ExecuteUiAsync(RegisterAssistantDesktopAsync);
         };
         UpdatePaceNote();
         ContentScroller.PreviewMouseWheel += PaceWheel;

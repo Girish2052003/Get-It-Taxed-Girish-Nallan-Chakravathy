@@ -21,6 +21,18 @@ internal static class Launcher
     private const string PlatformMarker = "engine/getittaxed/release-platform.txt";
     private static readonly string[] NativeFiles = { "GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll" };
 
+    // Framework version APIs can report compatibility-mode OS versions.
+    // Ask Windows directly, including when started from an extracted ZIP.
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NativeWindowsVersion
+    {
+        public int Size, Major, Minor, Build, Platform;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string ServicePack;
+    }
+
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern int RtlGetVersion(ref NativeWindowsVersion version);
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -29,6 +41,14 @@ internal static class Launcher
         bool activation = args.Contains("--activate");
         try
         {
+            var os = new NativeWindowsVersion { Size = Marshal.SizeOf(typeof(NativeWindowsVersion)) };
+            if (!Environment.Is64BitProcess || RtlGetVersion(ref os) != 0 ||
+                os.Major < 10 || (os.Major == 10 && os.Build < 22621))
+            {
+                if (!silentErrors) MessageBox.Show("Get It Taxed requires 64-bit Windows 11 version 22H2 or later.",
+                    "Get It Taxed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 2;
+            }
             int architectureArgument = Array.IndexOf(args, "--architecture");
             if (architectureArgument >= 0)
             {
@@ -227,10 +247,9 @@ internal static class Launcher
         if (Convert.ToString(host["launcher_pe_arch"]) != target)
             throw new InvalidDataException("The stable launcher PE and application payload have different architectures. Run the matching installer.");
         string native = Convert.ToString(host["native_arch"]), process = Convert.ToString(host["process_arch"]);
-        if (native != "x64" && native != "arm64" && native != "x86") throw new InvalidDataException("The native operating system architecture is not supported.");
+        if (native != "x64" && native != "arm64") throw new InvalidDataException("The native operating system architecture is not supported.");
         bool? emulated = host["emulated"] as bool?;
         if (native == target && process == target && emulated == false) return "native";
-        if (target == "x86" && native == "x64" && process == "x86" && emulated == true) return "wow64_compatibility";
         if (target == "x64" && native == "arm64" && process == "x64" && emulated == true) return "emulated_compatibility";
         // A native ARM64 managed bootstrap is accepted only when the explicit
         // process-machine API measures ARM64. A zero WOW64 machine alone does
@@ -267,7 +286,7 @@ internal static class Launcher
     private static string SupportedPlatform(object value)
     {
         string platform = Convert.ToString(value);
-        if (platform != "win-x64" && platform != "win-arm64" && platform != "win-x86") throw new InvalidDataException("Unsupported application platform.");
+        if (platform != "win-x64" && platform != "win-arm64") throw new InvalidDataException("Unsupported application platform.");
         return platform;
     }
 

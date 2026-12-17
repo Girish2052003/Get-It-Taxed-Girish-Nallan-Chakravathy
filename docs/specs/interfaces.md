@@ -432,3 +432,12 @@ The local desktop service accepts assistant.status, assistant.connect and assist
 The stdio MCP transport offers get_it_taxed_info, get_it_taxed_start, get_it_taxed_status, get_it_taxed_results, get_it_taxed_diagnostics and get_it_taxed_cancel. Explicit sharing adds get_it_taxed_read for bounded chunks from a named session result. Tool arguments cannot select paths, change credentials, modify source files or make GitHub writes. See [the setup guide](../LOCAL-ASSISTANT.md).
 
 When workspace.clarify requests choices, optional reference_path selects a previous workbook for local formula matching. A consistent same-row difference and product in an unambiguous layout can annotate one existing invoice choice with reference_sheet, reference_rows and reference_sha256. This does not select or approve a rule. The original workbook is unchanged and the review-and-save flow still requires the exact text of the new instruction.
+
+## 0.9.0 application control
+
+The versioned [application control contract](control-090.md) extends the
+local assistant without expanding earlier grants. Only explicit full_control
+connections have access to the shared desktop dispatcher. Each request must
+pass operation discovery, argument validation and user-grant checks at execution.
+The new desktop registers its navigation targets through assistant.desktop.
+The private assistant.changed event refreshes the desktop after a change.

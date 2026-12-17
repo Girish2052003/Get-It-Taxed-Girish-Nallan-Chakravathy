@@ -34,10 +34,10 @@ begin
   DesktopInstallationGate := DesktopCreateMutex(0, False, DesktopInstanceName(DataDirectory));
   Error := DLLGetLastError;
   if DesktopInstallationGate = 0 then
-    Result := 'The installer could not coordinate access to your audit history. Close Get It Taxed and retry before choosing the 32-bit application.'
+    Result := 'The installer could not coordinate access to your audit history. Close Get It Taxed and retry before installing.'
   else if Error = 183 then
   begin
     ReleaseDesktopInstallationGate;
-    Result := 'Close Get It Taxed before installing the 32-bit application so its retained audit history can be checked. Your application and audit data have not been changed.';
+    Result := 'Close Get It Taxed before installing the update. Your application and audit data have not been changed.';
   end;
 end;

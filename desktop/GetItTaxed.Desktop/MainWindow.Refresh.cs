@@ -132,8 +132,7 @@ public partial class MainWindow
         }
         if (UpdatePackagePath.Text.Length == 0 && UpdateDetails.Text.Length == 0 && lastUpdateCheckUtc == DateTime.MinValue &&
             inspectedPackage is null && !pendingUpdateAvailable)
-            UpdateStatus.Text = saved["updates"].Flag("auto_check")
-                ? "Automatic update checks are on." : "Automatic update checks are off.";
+            UpdateStatus.Text = "Automatic signed updates are required.";
 
         if (!JsonNode.DeepEquals(previous["profiles"], saved["profiles"]) ||
             !JsonNode.DeepEquals(previous["roles"], saved["roles"]) ||

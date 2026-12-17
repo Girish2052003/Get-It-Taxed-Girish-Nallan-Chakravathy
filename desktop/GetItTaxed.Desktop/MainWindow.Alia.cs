@@ -152,7 +152,16 @@ public partial class MainWindow
         }
     }
     private string AliaProbeNotice => NoticeText.Text ?? "";
-    private void SetAliaProbeRun(System.Text.Json.Nodes.JsonObject run) { activeRun = run; activeRunId = run.Text("run_id"); RenderActiveRun(); }
+    private void SetAliaProbeRun(System.Text.Json.Nodes.JsonObject run)
+    {
+        // The probe just read audit.status itself. An older asynchronous
+        // refresh from a terminal event cannot replace that newer snapshot.
+        activeRequestRevision++;
+        activeEventRevision++;
+        activeRun = run;
+        activeRunId = run.Text("run_id");
+        RenderActiveRun();
+    }
     private void SetAliaProbeInputs(string template, string source, string output, string mode)
     {
         TemplatePath.Text = template; SourcePath.Text = source; OutputPath.Text = output; PlanPath.Text = "";

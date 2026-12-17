@@ -148,13 +148,13 @@ class InstalledMLMatrix(unittest.TestCase):
             self.review()
 
     def test_exact_registry_and_explicit_unavailable_targets(self):
-        self.assertEqual(ml.PLATFORMS, {"win-x64", "win-arm64", "win-x86"})
+        self.assertEqual(ml.PLATFORMS, {"win-x64", "win-arm64"})
         out = self.review()
         self.assertEqual((out["bundled_retained"], out["optional_retained"]), (51, 18))
         self.assertEqual(out["fit_predict_platforms"], ["win-x64"])
         self.assertEqual(out["encoder_platforms"], ["win-x64"])
-        self.assertEqual(out["platforms"]["win-x86"]["executed"], {})
-        self.assertEqual(len(out["platforms"]["win-x86"]["unavailable"]), 18)
+        self.assertEqual(out["platforms"]["win-arm64"]["executed"], {})
+        self.assertEqual(len(out["platforms"]["win-arm64"]["unavailable"]), 18)
         self.assertEqual(out["platforms"]["win-x64"]["executed"]["lightgbm"]["scores"], 80)
         adapters = ml.builder.get_algorithms()
         with patch.object(ml.builder, "get_algorithms", return_value=adapters[1:]), self.assertRaises(ValueError):
@@ -168,7 +168,7 @@ class InstalledMLMatrix(unittest.TestCase):
         self.reject(self.target, "unavailable", self.target["unavailable"] * 2)
         self.reject(self.target["unavailable"][0], "status", "failed")
         self.reject(self.target, "packs", self.target["packs"] * 2)
-        self.reject(self.data["ML-receipts-win-x86", "pretrained-provisioning-win-x86.json"], "passed", True)
+        self.reject(self.data["ML-receipts-win-arm64", "pretrained-provisioning-win-arm64.json"], "passed", True)
         for rid in sorted(ml.PLATFORMS):
             with self.subTest(rid=rid), patch.dict(self.data):
                 del self.data["ML-receipts-"+rid, "optional-ml-catalogue-"+rid+"-cp312.json"]
@@ -176,7 +176,7 @@ class InstalledMLMatrix(unittest.TestCase):
                     self.review()
 
     def test_historical_five_platform_ml_receipts(self):
-        with patch.object(ml, "PLATFORMS", ml.PLATFORMS | {"linux-x64", "linux-arm64"}):
+        with patch.object(ml, "PLATFORMS", ml.PLATFORMS | {"win-x86", "linux-x64", "linux-arm64"}):
             self.data = fixtures()
             self.assertEqual(len(self.review()["platforms"]), 5)
             del self.data["ML-receipts-linux-x64", "optional-ml-catalogue-linux-x64-cp312.json"]

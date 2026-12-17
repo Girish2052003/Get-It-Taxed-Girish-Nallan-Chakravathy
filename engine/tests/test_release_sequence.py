@@ -158,7 +158,7 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2", "0.8.3"})
         self.assertEqual(set(history["0.6.0"]), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
         self.assertEqual(len(HISTORY.previous_client_matrix("0.7.0", published_version="0.6.0")["include"]), 21)
         current = HISTORY.previous_client_matrix("0.7.1", published_version="0.7.0")["include"]
@@ -244,6 +244,8 @@ class ReleaseSequenceTests(unittest.TestCase):
         # the readiness gate must account for every actual release directory.
         platforms = {"win-x64": "x64", "win-arm64": "arm64", "win-x86": "x86",
                      "linux-x64": "linux-x64", "linux-arm64": "linux-arm64"}
+        if HISTORY.version_components(version) >= (0, 9, 0):
+            platforms = {"win-x64": "x64", "win-arm64": "arm64"}
         for platform, directory in platforms.items():
             if HISTORY.version_components(version) >= (0, 8, 0) and platform.startswith("linux-"):
                 folder = self.root / "publisher/v0.7.2" / directory
@@ -264,6 +266,13 @@ class ReleaseSequenceTests(unittest.TestCase):
         (metadata / "feed.json").write_text(json.dumps(combined))
         active = "stable-v2.json" if HISTORY.version_components(version) >= (0, 6, 0) else "stable.json"
         (self.root / "updates" / active).write_text(json.dumps(combined))
+        if HISTORY.version_components(version) >= (0, 9, 0):
+            (self.root / "updates/stable-v3.json").write_text(json.dumps(combined))
+            if version != '0.9.0':
+                transition = self.root / "publisher/v0.9.0/feed.json"
+                transition.parent.mkdir(parents=True)
+                transition.write_text('{"release":{"version":"0.9.0"}}')
+                (self.root / "updates/stable-v2.json").write_bytes(transition.read_bytes())
         return metadata, combined
 
     def test_080_requires_all_windows_upgrades_and_unchanged_deferred_feeds(self):
@@ -275,7 +284,7 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertEqual({i["platform"] for i in upgrade_matrix("0.8.1")["include"] if i["from_version"] == "0.8.0"}, windows)
         with self.assertRaisesRegex(ValueError, "impersonate"):
             migration_matrix("0.8.0")  # Its successor is now a real, published client.
-        self.assertEqual({i["platform"] for i in migration_matrix("0.8.2")["include"]}, windows)
+        self.assertEqual({i["platform"] for i in migration_matrix("0.8.3")["include"]}, windows)
         expected = {(v, p) for v, platforms in HISTORY.PUBLISHED_CLIENTS.items() for p in platforms
                     if p in windows and v != "0.5.0" and HISTORY.version_components(v) < (0, 8, 0)}
         self.assertEqual({(i["from_version"], i["platform"]) for i in upgrade_matrix("0.8.0")["include"]}, expected)
@@ -285,6 +294,46 @@ class ReleaseSequenceTests(unittest.TestCase):
         (self.root / "updates/stable-v2.json").write_text(json.dumps(feed))
         with self.assertRaisesRegex(ValueError, "every exact signed"):
             HISTORY.delivery_target(self.root)
+
+    def test_090_windows_64_only_transition(self):
+        from release_trust import activation_paths, migration_matrix, upgrade_matrix
+        windows = {"win-x64", "win-arm64"}
+        self.assertEqual(set(HISTORY.release_platform_directories("0.9.0")), windows)
+        self.assertEqual(set(HISTORY.release_platform_directories("1.0.0")), windows)
+        self.assertEqual(HISTORY.deferred_feeds(self.root, "0.9.0"), {})
+        self.assertEqual(HISTORY.minimum_client("0.9.0", "win-x64"), "0.8.3")
+        self.assertEqual(HISTORY.minimum_client("0.9.1", "win-arm64"), "0.9.0")
+        for retired in ("win-x86", "osx-x64", "linux-arm64"):
+            with self.assertRaises(ValueError):
+                HISTORY.minimum_client("0.9.0", retired)
+        cases = upgrade_matrix("0.9.0")["include"]
+        self.assertEqual({(i["from_version"], i["platform"]) for i in cases}, {("0.8.3", p) for p in windows})
+        self.assertEqual({i["runner"] for i in cases}, {"windows-2025","windows-11-arm"})
+        self.assertTrue(all(i["execution_mode"] == "native" for i in cases))
+        self.assertEqual({i["platform"] for i in migration_matrix("0.9.0")["include"]}, windows)
+        self.assertEqual([p.name for p in activation_paths("0.9.0")], ["stable-v3.json", "stable-v2.json"])
+        self.assertEqual([p.name for p in activation_paths("0.9.1")], ["stable-v3.json"])
+        metadata, combined = self.multi_arch_fixture("0.9.0")
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.9.0")
+        v2 = self.root / "updates/stable-v2.json"
+        v2.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "must stop"):
+            HISTORY.delivery_target(self.root)
+        v2.write_bytes((metadata / "feed.json").read_bytes())
+        (metadata / "x86").mkdir()
+        with self.assertRaisesRegex(ValueError, "outside"):
+            HISTORY.delivery_target(self.root)
+
+    def test_future_feeds_keep_the_windows_transition_fixed(self):
+        metadata, combined = self.multi_arch_fixture("0.9.1")
+        self.assertEqual(HISTORY.delivery_target(self.root), "0.9.1")
+        (self.root / "updates/stable-v2.json").write_bytes((metadata / "feed.json").read_bytes())
+        with self.assertRaisesRegex(ValueError, "must stop"):
+            HISTORY.delivery_target(self.root)
+        with patch.dict(HISTORY.PUBLISHED_CLIENTS, {"0.9.0": {
+                p: {"asset": p + ".zip", "sha256": "1"*64} for p in ("win-x64","win-arm64")}}):
+            later = HISTORY.previous_client_matrix("0.9.1",published_version="0.9.0")["include"]
+            self.assertEqual({item["from_version"] for item in later}, {"0.9.0"})
 
     def test_windows_linux_layout_requires_all_exact_platform_metadata_entries(self):
         metadata, combined = self.multi_arch_fixture(__version__)

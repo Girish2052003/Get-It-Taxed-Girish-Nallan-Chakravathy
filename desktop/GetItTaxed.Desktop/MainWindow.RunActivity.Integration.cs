@@ -120,6 +120,16 @@ public partial class MainWindow
                 IsAssistantPackage(System.IO.Path.Combine(EngineClient.DataDirectory, "assistant", "Plugins", "Example.zip")) &&
                 !IsAssistantPackage(@"C:\Outside\Example.zip"),
                 "The local assistant must be limited to the approved files and the private plugin folder.");
+            var appGrant = AssistantGrant(null, true, false, fullControl: true);
+            var privateGrant = AssistantGrant(selection, true, true, fullControl: true);
+            bool missingDenied = false;
+            try { AssistantGrant(null, false, false); } catch (UserInputException) { missingDenied = true; }
+            BindingRequire(missingDenied && !grant.ContainsKey("full_control") &&
+                appGrant.Flag("full_control") && !appGrant.Flag("share_results") && !appGrant.Flag("first_row_headings") &&
+                appGrant.Text("template_path").Length == 0 && appGrant.Text("source_path").Length == 0 &&
+                appGrant.Text("output_dir").Length == 0 && privateGrant.Flag("full_control") &&
+                privateGrant.Flag("share_results") && privateGrant.Text("source_path") == source,
+                "The full-control and private data choices must be independent of the legacy audit grant.");
             foreach (var (plan, extra) in new[] { ("existing.json", ""), ("", @"C:\Example\Extra") })
             {
                 bool refused = false;
@@ -142,7 +152,7 @@ public partial class MainWindow
             return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
-                ["assistant_selection_boundaries"] = true };
+                ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true };
         }
         finally
         {

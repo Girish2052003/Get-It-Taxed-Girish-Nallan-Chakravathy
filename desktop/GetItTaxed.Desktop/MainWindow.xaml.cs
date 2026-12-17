@@ -154,6 +154,7 @@ public partial class MainWindow : Window
             ApplyMlProvisioningStatus(await RequestAsync("intelligence.provisioning.status"));
             aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
             await ExecuteUiAsync(LoadWorkspaceAsync);
+            await ExecuteUiAsync(RegisterAssistantDesktopAsync);
             _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
@@ -176,7 +177,7 @@ public partial class MainWindow : Window
 
     private async Task PollWorkspaceAsync()
     {
-        if (!ready || closing || pollingWorkspace || refreshingApp) return;
+        if (!ready || closing || pollingWorkspace || refreshingApp || maintenanceBusy) return;
         pollingWorkspace = true;
         bool checkingAudit = TrackedAuditActive;
         try
@@ -283,6 +284,8 @@ public partial class MainWindow : Window
             view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
         }
         currentPage = page;
+        if (ready && !connecting && !closing && !installationProbe)
+            _ = ExecuteUiAsync(RegisterAssistantDesktopAsync);
         ResetGuide();
         if (ready && !applicationNotice) NoticeBar.Visibility = Visibility.Collapsed;
         BehaviorNavigated(page);

@@ -155,6 +155,7 @@ def compile_report(req, intent, inventory, scope):
         "include_headers": False,
         "filters": [intent["predicate"]],
         "observed_scheme_listing": True,
+        "quantity_reconciliation": 1,
         "relation": inputs[0] if len(inputs) == 1 else {"type": "union", "inputs": inputs},
     }
 
@@ -186,11 +187,61 @@ def check_grounding(task, cells, context):
         "Changed promotion issue threshold or placement",
     )
     if context is not None and "inventory" in context:
+        expected = compile_report(req, intent, context["inventory"], context["scope"])
+        # Older retained plans still require an exact match to the same selection.
+        if "quantity_reconciliation" not in op:
+            expected.pop("quantity_reconciliation")
+        else:
+            demand(type(op["quantity_reconciliation"]) is int,
+                   "ungrounded_requirement", "Invalid quantity reconciliation version")
         demand(
-            compile_report(req, intent, context["inventory"], context["scope"]) == op,
+            expected == op,
             "ungrounded_requirement",
             "Changed source population or promotion field mapping",
         )
+
+
+def reconcile_quantities(population, selected, predicate, verify):
+    """Recheck the sold units against the cited boundary after exact-row handling.
+
+    An observed quantity range cannot account for an absent category. In particular
+    no monetary total is inferred from this diagnostic.
+    """
+    from . import execution as ev
+
+    demand(predicate.get("field") == "sold" and predicate.get("op") in {"gt", "ge"}
+           and predicate.get("value_type") == "decimal", "input_integrity", "Missing sales quantity rule")
+    threshold = ev.number(predicate["value"])
+    boundary = Fraction(threshold) if verify else threshold
+    inclusive = predicate["op"] == "ge"
+    below = equal = above = count = 0
+    low = high = None
+    for row in population:
+        value = ev.number(ev.require_value(row, "sold"))
+        units = Fraction(value) if verify else value
+        if units < boundary:
+            below += 1
+            continue
+        if units == boundary:
+            equal += 1
+            if not inclusive:
+                continue
+        else:
+            above += 1
+        demand(count < len(selected) and selected[count]["refs"] == row["refs"],
+               "verification_failed", "The quantity listing missed or substituted an eligible source row")
+        count += 1
+        low = value if low is None or value < low else low
+        high = value if high is None or value > high else high
+    demand(count == len(selected) and below + equal + above == len(population),
+           "verification_failed", "The quantity listing includes an unexpected or repeated source row")
+    return {
+        "operator": predicate["op"], "threshold": ev.decimal_string(threshold),
+        "observed_rows": len(population), "below": below, "equal": equal, "above": above,
+        "listed": count, "lowest_listed": None if low is None else ev.decimal_string(low),
+        "highest_listed": None if high is None else ev.decimal_string(high),
+        "coverage": "Observed issue rows after the current repeat policy. Missing categories remain unverified.",
+    }
 
 
 def records(body, period, verify):

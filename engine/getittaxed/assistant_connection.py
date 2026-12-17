@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import multiprocessing
+import secrets
 from pathlib import Path
 import re
 import sys
@@ -58,15 +59,17 @@ def _read_selection(path):
 
 def connect(data_dir, options):
     allowed = {"template_path", "source_path", "output_dir", "first_row_headings", "share_results", "confirmed"}
-    if (set(options) != allowed or options["confirmed"] is not True
+    full = options.get("full_control", False)
+    if (type(full) is not bool or set(options) - {"full_control"} != allowed or options["confirmed"] is not True
             or any(type(options[k]) is not bool for k in ("first_row_headings", "share_results"))
             or any(not isinstance(options[k], str) for k in ("template_path", "source_path", "output_dir"))):
         raise ValueError("Confirm the exact inputs and sharing choice in the app.")
     data = Path(data_dir)
     selection = _selection(data)
-    local = Workspace(options["template_path"], options["source_path"], options["output_dir"],
-                      data, options["share_results"], options["first_row_headings"])
-    local._preflight()
+    if not full or any(options[k] for k in ("template_path", "source_path", "output_dir")):
+        local = Workspace(options["template_path"], options["source_path"], options["output_dir"],
+                          data, options["share_results"], options["first_row_headings"])
+        local._preflight()
     selection.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _check(selection.parent)
     uid = uuid.uuid4().hex
@@ -76,6 +79,12 @@ def connect(data_dir, options):
                "extensions": {"com.openai": {"requires_local_executor": True, "interface": {
                    "displayName": "Get It Taxed", "shortDescription": "Check Excel files on this computer",
                    "developerName": "Girish Nallan Chakravathy", "category": "Productivity"}}}}
+    skill = SKILL
+    if full:
+        from .control_tools import SKILL as control_skill
+        skill = control_skill
+        release["description"] = "Operate this PC’s paired Get It Taxed app, including audits, personalization and forecasting."
+        release["extensions"]["com.openai"]["interface"]["shortDescription"] = "Control your Get It Taxed desktop"
     # No selected template, source, output, or credential is put into the ZIP.
     # An installed interpreter can find the engine without importing user scripts.
     engine = Path(__file__).resolve().parents[1]
@@ -90,14 +99,15 @@ def connect(data_dir, options):
     with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("plugin.json", json.dumps(release, indent=2))
         archive.writestr("mcp.json", json.dumps(mcp, indent=2))
-        archive.writestr("skills/get-it-taxed/SKILL.md", SKILL)
+        archive.writestr("skills/get-it-taxed/SKILL.md", skill)
     try:
-        atomic_json(selection, {**options, "id": uid,
+        auth = {"pipe_secret": secrets.token_hex(32)} if full else {}
+        atomic_json(selection, {**options, **auth, "id": uid,
                                 "package_sha256": hashlib.sha256(target.read_bytes()).hexdigest()})
     except Exception:
         target.unlink(missing_ok=True)
         raise
-    return {"package": str(target), "connected": True, "share_results": options["share_results"]}
+    return {"package": str(target), "connected": True, "full_control": full, "share_results": options["share_results"]}
 
 
 def dispatch(data_dir, method, params):
@@ -123,7 +133,7 @@ def dispatch(data_dir, method, params):
                     package = str(target)
         except (ValueError, KeyError, OSError, ToolError):
             pass
-        return {"connected": True, "package": package, **{k: approved[k] for k in (
+        return {"connected": True, "full_control": approved.get("full_control", False), "package": package, **{k: approved[k] for k in (
             "template_path", "source_path", "output_dir", "first_row_headings", "share_results")}}
     raise ValueError("Choose an assistant action in Get It Taxed.")
 
@@ -146,7 +156,46 @@ def serve_connection(data_dir, uid, reader, writer):
         except Exception:
             return False
 
+    full = config.get("full_control", False)
+    if type(full) is not bool:
+        raise ValueError("Invalid desktop permission.")
+
     class ApprovedAudit(AuditMCP):
+        def __init__(self):
+            if full:
+                from . import control_tools
+                self.tools = control_tools.tools()
+                self.instructions = control_tools.INSTRUCTIONS
+                self._legacy = None
+                self._ready = self._closed = False
+                self._lock = threading.Lock()
+            else:
+                super().__init__(config["template_path"], config["source_path"], config["output_dir"],
+                                 data_dir, config["share_results"], config["first_row_headings"])
+
+        def close(self):
+            if full:
+                self._closed = True
+            else:
+                super().close()
+
+        def _call(self, name, args):
+            if not full:
+                return super()._call(name, args)
+            from . import control_pipe, control_tools
+            from .mcp import _tool_error
+            try:
+                tool = name.removeprefix(control_tools.PREFIX)
+                control_tools.validate(tool, args)
+                result = control_pipe.request(config, tool, args)
+                return {"isError": False, "structuredContent": result,
+                        "content": [{"type": "text", "text": json.dumps(result, allow_nan=False)}]}
+            except ToolError as exc:
+                return _tool_error(str(exc))
+            except Exception:
+                return _tool_error("Could not reach this desktop. Check its connection and activity before retrying.")
+
+
         def handle(self, message):
             if not approved():
                 self.close()
@@ -157,8 +206,7 @@ def serve_connection(data_dir, uid, reader, writer):
                 raise ValueError("This connection has expired.")
             return reply
 
-    server = ApprovedAudit(config["template_path"], config["source_path"], config["output_dir"],
-                           data_dir, config["share_results"], config["first_row_headings"])
+    server = ApprovedAudit()
     done = threading.Event()
 
     def watch():
@@ -181,8 +229,9 @@ def main():
     from .__main__ import default_data_dir
     from .stdio_transport import isolated_protocol_input
     try:
-        with isolated_protocol_input(sys.stdin) as wire:
-            serve_connection(default_data_dir(), sys.argv[1], wire.buffer, sys.stdout.buffer)
+        from .plugin_maintenance import plugin_input
+        with isolated_protocol_input(sys.stdin) as wire, plugin_input(wire.buffer) as reader:
+            serve_connection(default_data_dir(), sys.argv[1], reader, sys.stdout.buffer)
     except BrokenPipeError:
         return 0
     except Exception:

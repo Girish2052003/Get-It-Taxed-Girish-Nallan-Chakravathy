@@ -69,13 +69,13 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 installer.installation_execution(*case)
 
-    def fixture(self):
+    def fixture(self, version="1.2.3"):
         # These deliberately are NOT executable PE binaries. Manifest tests
         # may inspect them; full preparation must reject them before packaging.
         files = {name: b"synthetic non-executable component" for name in installer.REQUIRED_FILES}
-        files["app/engine/getittaxed/__init__.py"] = b'__version__ = "1.2.3"\n'
+        files["app/engine/getittaxed/__init__.py"] = f'__version__ = "{version}"\n'.encode("ascii")
         files["app/engine/getittaxed/release-platform.txt"] = b"win-x64\n"
-        manifest = {"version": "1.2.3", "platform": "win-x64", "files": {
+        manifest = {"version": version, "platform": "win-x64", "files": {
             name: hashlib.sha256(value).hexdigest() for name, value in files.items()}}
         files["manifest.json"] = json.dumps(manifest).encode()
         files["GetItTaxed.Launcher.exe"] = b"not an executable launcher"
@@ -194,7 +194,8 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
                 installer.installed_population(root, "win-x64")
 
     def test_setup_and_installed_payload_bind_to_same_universal_assembly(self):
-        files, manifest = self.fixture()
+        # Historical universal installers contained all three architectures.
+        files, manifest = self.fixture(version="0.8.3")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name, value in files.items():
@@ -212,7 +213,7 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             receipt = dict(schema=1, assembly_status="compiled", x86_included=True, version=manifest["version"],
                            setup_sha256=installer.sha256_file(setup), payloads=payloads)
             path.write_text(json.dumps(receipt), encoding="utf-8-sig")
-            assembly = installer.checked_windows_assembly(setup)
+            assembly = installer.checked_windows_assembly(setup, x86_included=True)
             self.assertEqual(assembly["assembly_receipt_sha256"], installer.sha256_file(path))
             inputs = assembly["input_portable_commitments"]
             self.assertEqual(set(inputs), set(installer.PLATFORMS))
@@ -228,7 +229,7 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
                            dict(setup_sha256="b"*64), dict(version="0.0.0"), dict(x86_included=1)):
                 path.write_text(json.dumps({**receipt, **change}), encoding="utf-8")
                 with self.subTest(change=change), self.assertRaises(ValueError):
-                    installer.checked_windows_assembly(setup)
+                    installer.checked_windows_assembly(setup, x86_included=True)
 
 
 if __name__ == "__main__":

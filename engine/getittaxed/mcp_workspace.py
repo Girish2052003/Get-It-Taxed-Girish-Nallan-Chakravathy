@@ -14,6 +14,7 @@ import tempfile
 from . import __version__
 from .diagnostics import _GUIDANCE, _STATUSES, _run_id, _version
 from .paths import normalize_system_path, within_protected_path
+from .plugin_maintenance import protect_isolated_audit
 
 CHUNK = 48 * 1024
 PAGE = 50
@@ -182,6 +183,7 @@ class Workspace:
                 "share_results": self.share_results, "first_row_headings": self.headings,
                 "recent_matching_desktop_audit": self._recent_desktop()}
 
+    @protect_isolated_audit
     def start(self):
         self._preflight()
         if self.app is None:

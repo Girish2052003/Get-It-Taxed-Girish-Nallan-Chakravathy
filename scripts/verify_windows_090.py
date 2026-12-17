@@ -1,0 +1,37 @@
+"""Require prior Windows checks and the expanded application-control and update tests."""
+from verify_windows_083 import ENGINE, NATIVE, main, require, review_installed
+
+
+TARGETS = {"win-x64", "win-arm64"}
+CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
+CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 2,
+           "automatic_updates": 9, "windows_64_delivery": 2}
+CHECKS = {**ENGINE, **CONTROL}
+
+INSTALLED = {
+    **NATIVE,
+    "assistant_control": (
+        "live_activity.assistant_independent_app_grant workspace.windows_personalization.assistant_live_theme "
+        "workspace.windows_personalization.assistant_navigation workspace.windows_personalization.assistant_pace"
+    ),
+    "update_controls": "mandatory_update_controls_and_probe_isolation automatic_restart_waits_for_audit_release",
+    "status_recovery": "terminal_event_ownership_reconciled",
+}
+
+
+def review(directory, matrix, commit, run):
+    report = review_installed(directory, matrix, commit, run, version="0.9.0",
+                              platforms=TARGETS, installer_cases=CASES, engine=CHECKS, native_checks=INSTALLED)
+    # verify_v07_matrix already reconciled every test identity and outcome.
+    # Require each supported architecture to execute these new tests itself.
+    required = {test for group in CONTROL for test in report["engine_tests"][group]}
+    for target in TARGETS:
+        skipped = matrix["platform_test_inventory"]["per_platform"][target]["skipped"]
+        require(required.isdisjoint(skipped), f"Required control test skipped on {target}")
+    report["control_tests_per_windows_target"] = len(required)
+    report["limits"].append("Local protocol and installer checks do not prove availability in a ChatGPT account.")
+    return report
+
+
+if __name__ == "__main__":
+    main(review)

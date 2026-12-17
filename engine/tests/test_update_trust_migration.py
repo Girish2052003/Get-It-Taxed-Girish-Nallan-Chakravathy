@@ -12,12 +12,18 @@ import unittest
 from unittest.mock import patch
 
 from getittaxed.config import SettingsStore
-from getittaxed.update_trust import LEGACY_UPDATE_FEED, STABLE_UPDATE_FEED, migrate_builtin_update_settings
+from getittaxed.update_trust import LEGACY_UPDATE_FEED, TRANSITION_FEED, STABLE_UPDATE_FEED, migrate_builtin_update_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class UpdateSettingsMigrationTests(unittest.TestCase):
+    def test_transition_feed_migrates_to_64_bit_channel(self):
+        for url in (LEGACY_UPDATE_FEED, TRANSITION_FEED):
+            self.assertTrue(migrate_builtin_update_settings({"manifest_url":url})["manifest_url"].endswith("/stable-v3.json"))
+            settings = {"manifest_url":url, "trusted_public_key":"custom"}
+            self.assertEqual(migrate_builtin_update_settings(settings), settings)
+
     def test_only_exact_builtin_feed_with_bundled_key_moves(self):
         original = {"manifest_url": LEGACY_UPDATE_FEED, "trusted_public_key": "", "auto_check": False,
                     "auto_download": True, "feed_configured": True, "future_preference": {"retain": 7}}

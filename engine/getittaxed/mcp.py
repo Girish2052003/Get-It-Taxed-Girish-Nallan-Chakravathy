@@ -71,6 +71,7 @@ class AuditMCP:
     def __init__(self, template, source, output, data_dir, share_results=False, first_row_headings=False):
         self.workspace = Workspace(template, source, output, data_dir, share_results, first_row_headings)
         self.tools = _tools(self.workspace.share_results)
+        self.instructions = INSTRUCTIONS
         self._legacy = None
         self._ready = False
         self._lock = threading.Lock()
@@ -131,14 +132,14 @@ class AuditMCP:
             self._ready = False
             return {"jsonrpc": "2.0", "id": identity,
                     "result": {"protocolVersion": self._legacy, "serverInfo": SERVER,
-                               "capabilities": CAPABILITIES, "instructions": INSTRUCTIONS}}
+                               "capabilities": CAPABILITIES, "instructions": self.instructions}}
         elif not self._ready and method != "ping":
             return _error(identity, -32602, "Initialize this connection or include MCP request metadata.")
         if method == "ping":
             result = {}
         elif modern and method == "server/discover":
             result = {"supportedVersions": [MODERN, *LEGACY], "capabilities": CAPABILITIES,
-                      "instructions": INSTRUCTIONS}
+                      "instructions": self.instructions}
         elif method == "tools/list":
             if set(params) - {"_meta", "cursor"} or params.get("cursor") is not None:
                 return invalid
@@ -201,7 +202,9 @@ def serve(template, source, output, data_dir, share_results=False, first_row_hea
             print("Check the selected local folders and template.", file=sys.stderr)
             return 2
         try:
-            _stdio(server, wire.buffer, sys.stdout.buffer)
+            from .plugin_maintenance import plugin_input
+            with plugin_input(wire.buffer) as reader:
+                _stdio(server, reader, sys.stdout.buffer)
         except BrokenPipeError:
             pass
         finally:

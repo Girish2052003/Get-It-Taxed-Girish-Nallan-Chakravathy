@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
@@ -139,6 +140,62 @@ class SalesReturnReports(unittest.TestCase):
         self.assertEqual([["Another", "001", "10", "4", "40", "0"]], result["value"])
         self.assertFalse(choices(workbooks.inspect_template(self.template))["choices"])
 
+    def test_signed_returns_need_a_reviewed_choice_and_style_is_only_a_suggestion(self):
+        from getittaxed.workspace_clarify import choices
+
+        title = "Show items whose sales returns are above 23% of sales"
+        self.assertEqual(self.item(basis=None, title=title)["kind"], "unresolved")
+        # The output starts in C7, with the percentage in G7.
+        self.assertEqual(self.format_ratio({"G7": "0.000%"})["kind"], "unresolved")
+        original = self.template.read_bytes()
+        options = choices(workbooks.inspect_template(self.template))["choices"]
+        self.assertEqual(self.template.read_bytes(), original)
+        captions = [item["instruction"] for item in options
+                    if "Compare by amount. Use stock from the sales export date." in item["instruction"]]
+        self.assertEqual(len(captions), 2)
+        plain, absolute = captions
+        self.assertIn("Round percentage points half up to 3 decimal places.", absolute)
+        self.assertIn("absolute return", self.execute(self.item(basis=None, title=plain), "unresolved")["reason"])
+        self.item(basis=None, title=absolute)
+        result = self.execute(self.format_ratio({"G7": "0.000%"}))
+        self.assertEqual(result["value"][0][4], "0.33333")
+        self.assertEqual(result["evidence"]["return_comparison"]["selected_count"], 2)
+        self.assertFalse(choices(workbooks.inspect_template(self.template))["choices"])
+        mixed = self.item(basis=None, title=absolute, returns=[
+            ["01", -30, "One", -3, 7], ["01", 20, "One", 2, 7]])
+        self.assertIn("Mixed signs", self.execute(mixed, "unresolved")["reason"])
+
+    def test_literal_percent_and_general_never_suggest_a_precision(self):
+        from getittaxed.workspace_clarify import choices
+        self.item(basis=None, title="Show items where sales return above 20%")
+        for pattern in ("General", '0.00"%"', '0.00%;0.0%', '0.0%%'):
+            self.format_ratio({"G7": pattern})
+            options = choices(workbooks.inspect_template(self.template))["choices"]
+            self.assertTrue(options)
+            self.assertFalse(any("Round percentage" in item["instruction"] for item in options))
+
+    def test_exact_amount_presentation_preserves_aggregate_and_checks_authority(self):
+        long_amount = "100.000000000000019"
+        sales = [["01", long_amount, "One", 5, 0]]
+        returns = [["01", -30, "One", -3, 0]]
+        ordinary = self.item(sales=sales, returns=returns)
+        self.assertEqual(["E8"], [c["cell"] for c in self.execute(ordinary, "partial")["unresolved_cells"]])
+        caption = ("Show items where sales return above 25% of sales Compare by amount. "
+                   "Use stock from the sales export date. Use absolute returns. "
+                   "Preserve long amounts as text. Round percentage points half up to 2 decimal places.")
+        task = self.item(basis=None, title=caption, sales=sales, returns=returns)
+        result = self.execute(task)
+        amount, = [w for w in result["writes"] if w["cell"] == "E7"]
+        self.assertEqual((amount["value_type"], amount["value"]), ("text", long_amount))
+        self.assertEqual(result["value"][0][4], "30.00")
+        self.assertEqual(result["evidence"]["exact_decimal_text"]["cells"][0]["cell"], "E7")
+        amount["value"] = "100.00"
+        self.assertFalse(execution.verify_task(task, result, self.context)["passed"])
+        self.execute(self.format_ratio({"E7": "0.00"}), "partial")
+        self.execute(self.format_ratio({"E7": "General"}, dependent=True), "partial")
+        invalid = self.item(basis=None, title=caption.replace("by amount", "by quantity"))
+        self.assertIn("requires an amount", invalid["operation"]["reason"])
+
     def test_explicit_basis_changes_membership_and_single_stock_is_never_summed(self):
         for basis, expected in (("amount", ["One", "01", "150", "50", "33.33", "7"]),
                                 ("quantity", ["Another", "001", "10", "4", "40.00", "0"])):
@@ -174,6 +231,21 @@ class SalesReturnReports(unittest.TestCase):
             else:
                 del op["sales_return_report"]
             self.assertEqual("ungrounded_requirement", self.execute(mutation, "unresolved")["category"])
+
+    def test_one_citation_scan_per_grounding_without_stale_reuse(self):
+        task = self.item()
+        result = self.execute(task)
+        with patch.object(execution, "inspect_template", wraps=execution.inspect_template) as inspect:
+            execution.validate_task_grounding(task, self.context)
+            self.assertEqual(inspect.call_count, 1)
+            wb = load_workbook(self.template)
+            wb.active["A5"] = wb.active["A5"].value.replace("25%", "35%")
+            wb.save(self.template)
+            wb.close()
+            check = execution.verify_task(task, result, self.context)
+            self.assertFalse(check["passed"])
+            self.assertIn("Changed sales return instruction or heading", check["reason"])
+            self.assertGreater(inspect.call_count, 1)
 
     def test_conflicting_stock_names_and_unknown_return_sign(self):
         mismatch = self.item(returns=[["01", -93, "One", -3, 6]])

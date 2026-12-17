@@ -30,9 +30,27 @@ PLATFORM_DIRECTORIES = {
 CURRENT_PLATFORM_DIRECTORIES = {platform: directory for platform, directory in PLATFORM_DIRECTORIES.items()
                                 if platform.startswith(("win-", "linux-"))}
 
+FIRST_WINDOWS64 = "0.9.0"
+TRANSITION_BASE = "0.8.3"
+
+
+def windows64_only(version):
+    return version_components(version) >= version_components(FIRST_WINDOWS64)
+
+
+def minimum_client(version, platform):
+    """Only the transition release accepts the last pre-policy client."""
+    if windows64_only(version):
+        if platform not in release_platform_directories(version):
+            raise ValueError("This release supports Windows x64 and ARM64 only.")
+        return TRANSITION_BASE if version == FIRST_WINDOWS64 else FIRST_WINDOWS64
+    return {"win-x64": "0.1.0", "win-x86": "0.4.0"}.get(platform, "0.3.0")
+
 
 def release_platform_directories(version):
     """The complete required payload population for a release generation."""
+    if windows64_only(version):
+        return {p: PLATFORM_DIRECTORIES[p] for p in ("win-x64", "win-arm64")}
     if version_components(version) >= (0, 8, 0):
         return {p: d for p, d in PLATFORM_DIRECTORIES.items() if p.startswith("win-")}
     if version_components(version) >= (0, 4, 0):
@@ -179,7 +197,8 @@ def previous_client_matrix(target_version, *, include_retired=False, published_v
                     else set(release_platform_directories(published_version)))
         if baseline is None or not expected.issubset(baseline):
             raise ValueError("The active published release is missing exact historical portable identities; record it before publishing the next update.")
-    runners = {"win-x64": "windows-2022", "win-arm64": "windows-11-arm", "win-x86": "windows-2022",
+    runners = {"win-x64": "windows-2025" if windows64_only(target_version) else "windows-2022",
+               "win-arm64": "windows-11-arm", "win-x86": "windows-2022",
                "linux-x64": "ubuntu-24.04", "linux-arm64": "ubuntu-24.04-arm",
                "osx-x64": "macos-15-intel", "osx-arm64": "macos-15"}
     cases = []
@@ -188,6 +207,9 @@ def previous_client_matrix(target_version, *, include_retired=False, published_v
             continue
         for platform, portable in sorted(PUBLISHED_CLIENTS[version].items()):
             if platform not in receiving:
+                continue
+            if (not include_retired and windows64_only(target_version)
+                    and version_components(version) < version_components(minimum_client(target_version, platform))):
                 continue
             if platform not in runners:
                 raise ValueError("A historical client has no declared native acceptance runner: " + platform)
@@ -217,8 +239,8 @@ def require_newer_release(version, previous_versions=PUBLISHED_PORTABLES):
 
 
 def deferred_feeds(root, version):
-    """Keep the original authenticated Linux updates available to existing clients."""
-    if version_components(version) < (0, 8, 0):
+    """Only the historical 0.8 series carried frozen Linux envelopes."""
+    if version_components(version) < (0, 8, 0) or windows64_only(version):
         return {}
     previous = Path(root) / "publisher/v0.7.2"
     return {p: json.loads((previous / p / "feed.json").read_text(encoding="utf-8"))
@@ -279,6 +301,10 @@ def delivery_target(repository_root, expected_version=None):
             "The intended signed update feed has not been activated; "
             "wait for Publish authenticated update feed to succeed."
         )
+    if windows64_only(version):
+        transition = root / "publisher" / ("v" + FIRST_WINDOWS64) / "feed.json"
+        if (root / "updates/stable-v2.json").read_bytes() != transition.read_bytes():
+            raise ValueError("The previous Windows feed must stop at the signed transition release.")
     return version
 
 

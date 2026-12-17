@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from published_release_history import deferred_feeds, CURRENT_PLATFORM_DIRECTORIES, PLATFORM_DIRECTORIES, release_platform_directories
+from published_release_history import minimum_client, windows64_only
 from getittaxed.architecture import PLATFORM_MARKER
 from getittaxed.config import atomic_json
 from getittaxed.updates import _safe_member, canonical, executable_files, required_release_files, verify_signature, version_tuple
@@ -97,6 +98,8 @@ def authenticated_platforms(metadata, public_key, platforms=None):
                 raise ValueError("The signed platform manifest contains an invalid application hash.")
         if version_tuple(manifest.get("min_engine_version", "0.1.0")) > version_tuple(version):
             raise ValueError("A platform manifest requires an engine newer than its own release.")
+        if windows64_only(version) and manifest.get("min_engine_version") != minimum_client(version, platform):
+            raise ValueError("The package does not enforce the required Windows transition version.")
         if platform != "win-x64" and version_tuple(manifest.get("min_engine_version", "0.1.0")) < (0, 3, 0):
             raise ValueError("Native platform metadata must require an architecture-aware engine release.")
         envelopes[platform] = envelope

@@ -29,10 +29,16 @@ public partial class MainWindow
         };
     }
 
-    private static JsonObject AssistantGrant(JsonObject selection, bool headings, bool share)
+    private static JsonObject AssistantGrant(JsonObject? selection, bool headings, bool share, bool fullControl = false)
     {
-        var request = selection.DeepClone().AsObject();
-        request["first_row_headings"] = headings;
+        if (selection is null && !fullControl)
+            throw new UserInputException("Choose a template, source folder and output folder for a single audit.");
+        var request = selection?.DeepClone().AsObject() ?? new JsonObject
+        {
+            ["template_path"] = "", ["source_path"] = "", ["output_dir"] = ""
+        };
+        if (fullControl) request["full_control"] = true;
+        request["first_row_headings"] = selection is not null && headings;
         request["share_results"] = share;
         request["confirmed"] = true;
         return request;
@@ -118,10 +124,13 @@ public partial class MainWindow
             if (busy) return;
             bool revoke = grant is null;
             bool replace = status.Flag("connected");
-            string question = revoke ? "Revoke local access and stop any audit running through this plugin?"
-                : replace ? "Replace the saved access? The old plugin will stop working and you’ll need to install the new ZIP."
+            string question = revoke ? "Disconnect this plugin? Saved results and data already shared will remain."
+                : grant.Flag("full_control") ? "Allow ChatGPT to control Get It Taxed on this PC? This includes local file operations, changing settings, learning and use of online services allowed by the app. A provider may charge for requests."
                 : "Allow the assistant to run local audits with these files until you revoke access?";
-            if (grant.Flag("share_results")) question += "\n\nThis also allows complete result workbooks to be shared with the assistant.";
+            if (!revoke && replace) question += "\n\nThe old plugin will stop working. Install the replacement ZIP.";
+            if (grant.Flag("share_results")) question += grant.Flag("full_control")
+                ? "\n\nThis allows private financial data, workspace and audit history to be shared with ChatGPT."
+                : "\n\nThis also allows complete result workbooks to be shared with the assistant.";
             if (MessageBox.Show(dialog, question, dialog.Title, MessageBoxButton.YesNo, MessageBoxImage.Question,
                     MessageBoxResult.No) != MessageBoxResult.Yes) return;
             busy = true;
@@ -153,21 +162,23 @@ public partial class MainWindow
             body.Children.Clear();
             bool linked = status.Flag("connected");
             WsLabel(body, "Get It Taxed for ChatGPT", 23);
-            WsLabel(body, "The plugin uses MCP to run local checks on this PC. No hosted server is needed. It can start or stop its audits and report progress, file counts and issue summaries.");
+            WsLabel(body, "Choose one audit or connect the app. The plugin runs on this PC. Messages and tool replies can reach ChatGPT.");
             if (linked)
             {
                 var active = WsCard(body);
                 WsLabel(active, "Approved on this PC", 17);
+                WsLabel(active, status.Flag("full_control") ? "App control" : "One selected local audit");
                 ShowPaths(active, status);
-                WsLabel(active, (status.Flag("first_row_headings") ? "Row 1 is headings" : "Automatic heading detection") +
-                    (status.Flag("share_results") ? "  ·  Workbook sharing on" : "  ·  Workbook sharing off"));
+                if (status.Text("template_path").Length > 0)
+                    WsLabel(active, status.Flag("first_row_headings") ? "Row 1 is headings" : "Automatic heading detection");
+                WsLabel(active, status.Flag("share_results") ? "Private data sharing on" : "Private data sharing off");
                 string zip = status.Text("package");
                 bool offered = IsAssistantPackage(zip);
                 if (offered)
                 {
                     WsLabel(active, "1. On ChatGPT web, open Plugins and choose Add ZIP file. Select the file below.");
                     WsLabel(active, Path.GetFileName(zip)).FontWeight = FontWeights.SemiBold;
-                    WsLabel(active, "2. Open a local chat in ChatGPT Desktop on this PC. Enable Get It Taxed and ask “Run my audit and show me any gaps.”");
+                    WsLabel(active, "2. Open a local chat in ChatGPT Desktop on this PC. Enable Get It Taxed and ask “What can I do with Get It Taxed?”");
                 }
                 else WsLabel(active, "The plugin ZIP is unavailable. Replace access below to create another.");
                 var row = WsRow(active);
@@ -186,17 +197,39 @@ public partial class MainWindow
                 ActionButton(row, "Revoke access").Click += async (_, _) => await ChangeAsync(null);
             }
             var setup = WsCard(body);
-            WsLabel(setup, linked ? "Replace with the current selection" : "Review the files for this plugin", 17);
-            if (selection is null) WsLabel(setup, missing);
-            else
+            WsLabel(setup, linked ? "Choose replacement access" : "Choose what the plugin can do", 17);
+            var full = Option(setup, "Allow ChatGPT to control Get It Taxed on this PC");
+            WsLabel(setup, "App control can change preferences, learning and models, use local files and contact providers under your network settings. Review destructive changes and file operations outside the selected paths on this PC. You can revoke access here.");
+            var limited = WsLabel(setup, "Leave app control off for local checks on one selected audit. The assistant can start or stop its own runs, check progress and list results.");
+            if (selection is null) limited.Text += " " + missing;
+            var files = new StackPanel();
+            setup.Children.Add(files);
+            if (selection is not null) ShowPaths(files, selection);
+            var headings = Option(files, "Row 1 has column names in every plain source sheet", FirstRowHeadings.IsChecked == true);
+            var share = Option(setup, "Allow the assistant to read generated Excel workbooks");
+            var disclosure = WsLabel(setup, "");
+            var approve = ActionButton(WsRow(setup), linked ? "Replace access and create ZIP" : "Approve and create plugin ZIP", !linked);
+            void ShowScope()
             {
-                ShowPaths(setup, selection);
-                var headings = Option(setup, "Row 1 has column names in every plain source sheet", FirstRowHeadings.IsChecked == true);
-                var share = Option(setup, "Allow the assistant to read generated Excel workbooks");
-                WsLabel(setup, "Leave sharing off to keep workbook contents on this PC. Results can contain confidential financial data.");
-                ActionButton(WsRow(setup), linked ? "Replace access and create ZIP" : "Approve and create plugin ZIP", !linked)
-                    .Click += async (_, _) => await ChangeAsync(AssistantGrant(selection, headings.IsChecked == true, share.IsChecked == true));
+                bool control = full.IsChecked == true;
+                WsVisible(limited, !control);
+                WsVisible(files, selection is not null && (!control || share.IsChecked == true));
+                approve.IsEnabled = control || selection is not null;
+                share.Content = control ? "Allow private data, workspace, financial reports and audit history in ChatGPT"
+                    : "Allow the assistant to read generated Excel workbooks";
+                disclosure.Text = control
+                    ? "App control can start without choosing files. Sharing is required for financial work. If enabled, access extends beyond the selected audit."
+                    : "Leave sharing off to keep workbook contents on this PC. Results can contain confidential financial data.";
             }
+            full.Click += (_, _) => { share.IsChecked = false; ShowScope(); };
+            share.Click += (_, _) => ShowScope();
+            ShowScope();
+            approve.Click += async (_, _) =>
+            {
+                bool control = full.IsChecked == true;
+                bool sharing = share.IsChecked == true;
+                await ChangeAsync(AssistantGrant(control && !sharing ? null : selection, headings.IsChecked == true, sharing, control));
+            };
             WsLabel(body, "The ZIP contains local launch instructions. Keep it private. Installation and local chats depend on your ChatGPT plan and workspace. GitHub changes need a separate GitHub connection.");
             ApplyVisualTree(shell);
         }

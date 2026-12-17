@@ -66,9 +66,9 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.path = self.root / "native-package-x86.json"
+        self.path = self.root / "native-package-x64.json"
         self.receipt = {"passed": True, "release_version": CANDIDATE, "client_version": CANDIDATE,
-                        "version_after": CANDIDATE, "platform": "win-x86", "fixture": "receipt publication only"}
+                        "version_after": CANDIDATE, "platform": "win-x64", "fixture": "receipt publication only"}
         self.path.write_text(json.dumps(self.receipt), encoding="utf-8")
 
     def publish(self, remote):
@@ -116,6 +116,14 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
                 self.publish(remote)
         self.assertEqual(remote.calls, [])
 
+    def test_rejects_retired_target_even_if_attached_to_the_correct_release(self):
+        self.path = self.root / "native-package-x86.json"
+        self.path.write_text(json.dumps({**self.receipt, "platform": "win-x86"}))
+        remote = ReleaseFixture()
+        with self.assertRaisesRegex(ValueError, "generated release-evidence"):
+            self.publish(remote)
+        self.assertEqual(remote.calls, [])
+
     def test_failed_release_lookup_never_becomes_permission_to_replace_an_asset(self):
         remote = ReleaseFixture({self.path.name: b"previous evidence"})
         remote.fail_listing = True
@@ -158,13 +166,13 @@ class PublishReleaseEvidenceTests(unittest.TestCase):
             "missing platform": lambda r: r["installed_alia"]["platforms"].pop("win-arm64"),
             "extra platform": lambda r: r["installed_alia"]["platforms"].update({"osx-arm64": {}}),
             "invalid digest": lambda r: r["installed_alia"]["platforms"]["win-x64"].update(receipt_sha256="unbound"),
-            "missing interpreter": lambda r: r["installed_alia"]["platforms"]["win-x86"].pop("private_runtime_sha256"),
+            "missing interpreter": lambda r: r["installed_alia"]["platforms"]["win-arm64"].pop("private_runtime_sha256"),
             "numeric command digest": lambda r: r["installed_alia"]["platforms"]["win-x64"].update(startup_command_sha256=int("1" * 64)),
             "wrong OS backend": lambda r: r["installed_alia"]["platforms"]["win-arm64"].update(registration_backend="linux_user_systemd"),
             "unobserved login": lambda r: r["installed_alia"].update(os_login_event_observed=True),
             "omitted reboot limit": lambda r: r["installed_alia"].pop("os_reboot_observed"),
             "unobserved GUI exit": lambda r: r["installed_alia"].update(gui_close_observed=True),
-            "relabeled WOW64": lambda r: r["installed_alia"]["platforms"]["win-x86"].update(native_execution=True),
+            "relabeled WOW64": lambda r: r["installed_alia"]["platforms"]["win-x64"].update(execution_mode="wow64_compatibility"),
             "unproved Windows host": lambda r: r["installed_alia"]["platforms"]["win-x64"].update(native_execution=None),
         }
         for label, mutate in mutations.items():

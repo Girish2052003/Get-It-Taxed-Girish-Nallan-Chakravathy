@@ -488,10 +488,11 @@
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="Privacy and internet" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="Audit privacy and internet" Style="{StaticResource CardTitle}" />
                                 <ComboBox x:Name="NetworkMode" DisplayMemberPath="Label" SelectedValuePath="Value"
                                           SelectionChanged="NetworkMode_Changed" AutomationProperties.Name="Network mode" />
                                 <TextBlock x:Name="NetworkHint" Style="{StaticResource Hint}" Margin="0,5,0,0" />
+                                <TextBlock Text="Signed app updates use a separate internet connection. They never upload audit files." Style="{StaticResource Hint}" TextWrapping="Wrap" />
                                 <CheckBox x:Name="AllowRemoteAi" ContentTemplate="{StaticResource WrappedOption}" Content="Allow the selected online AI services to receive audit data" />
                             </StackPanel>
                         </Border>
@@ -578,8 +579,8 @@
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="1    Check for updates" Style="{StaticResource CardTitle}" />
-                                <Expander Header="Advanced update source" HorizontalContentAlignment="Stretch">
+                                <TextBlock Text="1    Automatic app updates" Style="{StaticResource CardTitle}" />
+                                <Expander Header="Advanced source for manual updates" HorizontalContentAlignment="Stretch">
                                     <StackPanel Margin="0,8,0,0">
                                         <TextBlock Text="Update address" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
                                 <TextBox x:Name="ManifestUrl" AutomationProperties.Name="Update manifest URL" />
@@ -591,9 +592,9 @@
                                            Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                     </StackPanel>
                                 </Expander>
-                                <CheckBox x:Name="AutomaticUpdateCheck" ContentTemplate="{StaticResource WrappedOption}" Content="Check for updates automatically" Margin="0,10,0,0" />
-                                <CheckBox x:Name="AutomaticUpdateDownload" ContentTemplate="{StaticResource WrappedOption}" Content="Download and check updates when the app is idle" />
-                                <TextBlock Text="The app checks at most once every six hours while online and idle. You choose when to install and restart."
+                                <CheckBox x:Name="AutomaticUpdateCheck" ContentTemplate="{StaticResource WrappedOption}" Content="Check for signed updates automatically" Margin="0,10,0,0" />
+                                <CheckBox x:Name="AutomaticUpdateDownload" ContentTemplate="{StaticResource WrappedOption}" Content="Download automatically and restart when idle" />
+                                <TextBlock Text="This PC checks the built-in publisher at startup and every 15 minutes while the app runs. Signed updates install and restart automatically after active work finishes. A disconnected PC retries when online."
                                            Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 <WrapPanel Margin="0,15,0,0">
                                 <Button x:Name="SaveUpdateSettingsButton" Content="Save choices" Click="SaveUpdateSource_Click" Margin="0,0,8,6" />

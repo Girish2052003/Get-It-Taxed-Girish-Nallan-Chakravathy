@@ -49,20 +49,20 @@ class AcceptanceInstalledAlia(unittest.TestCase):
                     body = body.replace(b'True', b'False')
                 archive.writestr("app/" + name, body.replace(b'\n', b'\r\n'))
 
-    def native_receipts(self, directory, source):
-        alia = receipt_fixture("win-x64", source=source)
-        alia["application_version"] = "0.6.1"
+    def native_receipts(self, directory, source, platform="win-x64", version="0.6.1"):
+        alia = receipt_fixture(platform, source=source)
+        alia["application_version"] = version
         for observation in alia["observations"]:
             if "runtime" in observation:
-                observation["runtime"]["version"] = "0.6.1"
+                observation["runtime"]["version"] = version
         values = {
-            "native-architecture.json": {"passed": True, "platform": "win-x64"},
-            "installed-native-architecture.json": {"passed": True, "platform": "win-x64"},
+            "native-architecture.json": {"passed": True, "platform": platform},
+            "installed-native-architecture.json": {"passed": True, "platform": platform},
             "portable-integrity.json": {"synthetic_validation_fixture": True},
             "update-validation.json": {"passed": True},
             "installed-demo/desktop-integration.json": {
-                "desktop_version": "0.6.1", "private_engine_handshake": True,
-                "engine_hello": {"version": "0.6.1"},
+                "desktop_version": version, "private_engine_handshake": True,
+                "engine_hello": {"version": version},
                 "audit": {"status": "verified", "summary": {"branches": 2, "repairs": 0}},
             },
             "alia-installed.json": alia,

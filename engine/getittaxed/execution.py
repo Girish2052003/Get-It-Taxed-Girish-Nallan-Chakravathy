@@ -592,6 +592,14 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     policy = load_cell_input_policy(context, cell_policy)
     if kind == "unresolved":
         return
+    # Several checks on a single task need the same original citations. Keep
+    # their view local to this invocation. Verification and retries load anew.
+    def current_cells():
+        nonlocal template_cells
+        if template_cells is None:
+            template_cells = _template_cells(context)
+        return template_cells
+
     from .bound_parameters import cites_reference, verify_bound_parameters
     verified_bound_days = set()
     if kind in {"aggregate", "table", "lookup"} and cites_reference(task):
@@ -611,30 +619,30 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             snapshot = current.get("template_snapshot")
             if snapshot is None and current.get("template_path"):
                 snapshot = inspect_template(current["template_path"])
-            verify_source_summaries(task, _template_cells(context, template_cells), current.get("inventory"),
+            verify_source_summaries(task, current_cells(), current.get("inventory"),
                                     template=snapshot, scope=current.get("scope"))
         except PlanError as exc:
             raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     from .sales_return_reports import check_grounding as check_returns, cites_report
     if "sales_return_report" in op or kind == "table" and cites_report(task):
-        check_returns(task, _template_cells(context, template_cells), context)
+        check_returns(task, current_cells(), context)
     from .comparison_reports import check_grounding as check_comparison, cites_report as cites_comparison
     if "observed_comparison" in op or kind == "table" and cites_comparison(task):
-        check_comparison(task, _template_cells(context, template_cells), context)
+        check_comparison(task, current_cells(), context)
     if "observed_scheme_listing" in op or kind == "table" and any(
         re.match(r"\s*sales? (?:quantity|qty\.?)\s+(?:having )?(?:more than|above|at least|>=|>)",
                  ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
     ):
         from .scheme_reports import check_grounding
-        check_grounding(task, _template_cells(context, template_cells), context)
+        check_grounding(task, current_cells(), context)
     if "invoice_margin" in op or kind == "table" and any(
         re.match(r"\s*[*•]?\s*(?:gross loss|loss percentage)\s+(?:more than|above|at least|>=|>)",
                  ref.get("text", ""), re.I) for ref in task.get("requirement_refs", [])
     ):
         from .invoice_reports import check_grounding
-        check_grounding(task, _template_cells(context, template_cells), context)
+        check_grounding(task, current_cells(), context)
     if kind == "expression" and "excel_formula" in op:
-        cells = _template_cells(context, template_cells)
+        cells = current_cells()
         stored = cells.get((task["sheet"], task["target"].upper()), {})
         need(stored.get("formula") == op["excel_formula"], "contradictory", "Requested formula differs from template")
         return
@@ -653,7 +661,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     if (any(cites_conversion(text) for text in posting_expressions)
             or any(cites_conversion(ref.get("text", "")) for ref in task.get("requirement_refs", []))):
         try:
-            verify_conversion(task, _template_cells(context, template_cells))
+            verify_conversion(task, current_cells())
         except ValueError as exc:
             raise EvidenceError("ungrounded_requirement", str(exc)) from exc
     if (any("POSTING_AMOUNT" in text.upper() for text in posting_expressions)
@@ -661,7 +669,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         from .audit_posting import cited_bindings
         actual = set().union(*(expressions.posting_bindings(text) for text in posting_expressions
                                if "POSTING_AMOUNT" in text.upper()))
-        expected, originals = set(), _template_cells(context, template_cells)
+        expected, originals = set(), current_cells()
         for ref in task.get("requirement_refs", []):
             if "POSTING_AMOUNT" not in ref.get("text", "").upper():
                 continue
@@ -686,7 +694,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     has_ranking = "ranking" in op or any(re.search(r"\b(?:top|bottom)\s+\d+\s+by\b", ref.get("text", ""), re.I)
                                           for ref in task.get("requirement_refs", []))
     if unavailable_columns or intentional_unknowns or normalized_consensus or has_ranking:
-        cells = _template_cells(context, template_cells)
+        cells = current_cells()
         cited = []
         for ref in task.get("requirement_refs", []):
             location = ref.get("instruction_id") or str(ref.get("cell", "")).upper()
@@ -784,7 +792,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             percentage_values.extend(percentages.percentage_literal(value) for value in values)
     if not literal_values and not offsets and not day_offsets and not fixed_dates and not traced_strings and not percentage_values and not percentage_function and not field_comparisons and not op.get("constants") and not op.get("constant_refs"):
         return
-    cells = _template_cells(context, template_cells)
+    cells = current_cells()
     constants = _validated_constants(op, cells, policy)
     permitted = {number(value) for value in constants.values()}
     cited_text = []
@@ -1626,6 +1634,20 @@ def _return_percentages(task, context, matrix, writes, evidence, *, verify):
     formats = SnapshotNumberFormats(page, template["metadata"]["number_formats"])
     top, left = coordinates(task["target"])
     offsets = query_output_offsets(op)
+    if (op["sales_return_report"].get("exact_amount_text") is True
+            and not any(c.get("formula") for s in template["sheets"] for c in s["cells"])):
+        from .workbooks import precision_issues
+        amount_columns = {left + offset for column, offset in zip(op["columns"], offsets)
+                          if column.get("field") in {"sales", "returns"}}
+        amounts = [w for w in writes if coordinates(w["cell"])[1] in amount_columns
+                   and w.get("value_type") == "decimal" and not w.get("unit")]
+        issues = precision_issues(amounts)
+        if issues:
+            _observed_decimal_text(task, amounts, evidence, issues, page, formats)
+            if "exact_decimal_text" in evidence:
+                evidence["exact_decimal_text"]["notice"] = (
+                    "Sales and return totals exceeding Excel's 15 significant digits are exact display text. "
+                    "Selection and percentages use the full decimal values. Do not sum the displayed columns.")
     proofs = []
     for w in writes:
         if w["kind"] != "value" or w.get("value_type") != "decimal" or w.get("unit") != "percent_points":

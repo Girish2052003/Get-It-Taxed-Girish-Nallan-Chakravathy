@@ -27,7 +27,24 @@ public partial class MainWindow
             systemPreview = new SystemAppearance(false, false, false, true, BrandAccent, 100, false);
             var baseline = await Snapshot();
             AdoptWorkspaceProfile(wsModeIndex, baseline, preserveSession: true);
-            OpenWorkspacePreferences();
+            var desktopState = AssistantDesktopState();
+            LearningRequire(pages.Keys.All(key => desktopState["pages"].Entries().Any(item => item.TextValue() == key)),
+                "The assistant did not discover every page in this desktop build.");
+            bool rejected = false;
+            try { await NavigateFromAssistantAsync("Unknown destination"); }
+            catch (UserInputException) { rejected = true; }
+            LearningRequire(rejected, "An unknown assistant page was accepted.");
+            await ApplyAssistantChangeAsync(engine, new() { ["method"] = "desktop.navigate", ["page"] = "Diagnostics" }, null);
+            LearningRequire(currentPage == "Diagnostics", "The assistant could not select an attached page.");
+            await ApplyAssistantChangeAsync(engine, new() { ["method"] = "desktop.navigate", ["page"] = AppearanceDestination }, null);
+            LearningRequire(currentPage == "Workspace" && wsPreferences.IsExpanded && wsAppearance.IsExpanded,
+                "The assistant could not open the appearance controls.");
+            string requested = Palette.Dark ? "light" : "dark";
+            await RequestAsync("workspace.save", ScopedProfile(new() { ["mode"] = WorkspaceMode,
+                ["values"] = new JsonObject { ["theme"] = requested } }));
+            await ApplyAssistantChangeAsync(engine, new() { ["method"] = "appearance" }, null);
+            LearningRequire(WsEffective.Text("theme") == requested && Palette.Dark == (requested == "dark"),
+                "The assistant's saved theme did not reach the live workspace.");
             await AwaitProbeLayoutAsync();
             LearningRequire(fontPicker.IsVisible && fontPicker.Items.Count > 1 && !fineAppearance.IsExpanded &&
                 wsSaveButton.Visibility == Visibility.Collapsed, "Quick appearance did not start with the compact controls.");
@@ -35,9 +52,10 @@ public partial class MainWindow
                 "The default pace is not medium.");
             paceFile = path;
             var slider = wsLookSliders["font_size"];
-            pacePicker.SelectedItem = "Slow";
+            await ApplyAssistantChangeAsync(engine, new() { ["method"] = "desktop.pace", ["pace"] = "Slow" }, null);
             int slow = slider.Interval;
-            LearningRequire(ReadInteractionPace(path) == InteractionPace.Slow && settingsSearchTimer.Interval.TotalMilliseconds == 400,
+            LearningRequire(AssistantDesktopState().Text("pace") == "Slow" &&
+                ReadInteractionPace(path) == InteractionPace.Slow && settingsSearchTimer.Interval.TotalMilliseconds == 400,
                 "Slower input did not persist or update the settings search.");
             pacePicker.SelectedItem = "Fast";
             int fast = slider.Interval;
@@ -98,6 +116,7 @@ public partial class MainWindow
                 "An unfinished calculation setting blocked or leaked into the appearance preview.");
             await click(wsRevertPreview);
             var afterEdit = await Snapshot();
+            await ApplyAssistantChangeAsync(engine, new() { ["method"] = "workspace.save" }, null);
             LearningRequire(afterEdit.Number("revision") == restored.Number("revision") && wsProfileDirty &&
                 wsSaveButton.Visibility == Visibility.Visible && wsReaders["theme"]()?.ToString() == "light" &&
                 ReferenceEquals(unfinished, wsEditors["horizon"]) && unfinished.Text.Length == 0 &&
@@ -105,6 +124,7 @@ public partial class MainWindow
                 "A theme choice saved, discarded or replaced work in progress.");
             return new JsonObject
             {
+                ["assistant_navigation"] = true, ["assistant_live_theme"] = true, ["assistant_pace"] = true,
                 ["themes_selected"] = QuickThemes.Length, ["installed_font_and_restore"] = true,
                 ["medium_default"] = true, ["pace_round_trip"] = true, ["closed_selector_wheel"] = true,
                 ["search_grouping"] = true, ["appearance_only_autosave"] = true, ["unfinished_draft_retained"] = true

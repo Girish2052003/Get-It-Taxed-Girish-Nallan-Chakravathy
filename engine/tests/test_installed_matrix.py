@@ -20,9 +20,15 @@ class InstalledMatrix(unittest.TestCase):
                     "approved_memory_entry_equal", "source_populations_equal", "approved_memory_hint_retrieved",
                     "company_isolation_retained"):
             state[key] = True
+        active = dict(actual_installed_gui_opened=True, visible_owned_window=True, migration_rejected=True,
+                      cross_process_default_directory_identity=True, active_gui_preserved=True,
+                      application_files_unchanged=True, retained_fixture_data_unchanged=True,
+                      normal_shutdown_released_coordination=True)
         data = dict(architecture_migration_tested=True, architecture_migration_user_data=state,
-                    legacy_source_migration_guard=None, active_desktop_migration_guard=None)
+                    legacy_source_migration_guard=None, active_desktop_migration_guard=active)
         matrix.check_migration(data, "arm64", "x64")
+        with self.assertRaises(ValueError):
+            matrix.check_migration(dict(data, active_desktop_migration_guard=None), "arm64", "x64")
         for key in state:
             bad = dict(data, architecture_migration_user_data=dict(state, **{key: 0}))
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -36,10 +42,6 @@ class InstalledMatrix(unittest.TestCase):
             matrix.check_migration(data, "x64", "x86")
         legacy = dict(legacy_index_sha256="b"*64, legacy_records_checked=1, migration_rejected=True,
                       application_files_unchanged=True, private_files_unchanged=True, legacy_source_commitments_rewritten=False)
-        active = dict(actual_installed_gui_opened=True, visible_owned_window=True, migration_rejected=True,
-                      cross_process_default_directory_identity=True, active_gui_preserved=True,
-                      application_files_unchanged=True, retained_fixture_data_unchanged=True,
-                      normal_shutdown_released_coordination=True)
         data.update(legacy_source_migration_guard=legacy, active_desktop_migration_guard=active)
         matrix.check_migration(data, "x64", "x86")
         for group in (legacy, active):
@@ -50,13 +52,14 @@ class InstalledMatrix(unittest.TestCase):
                 group[key] = value
 
     def test_universal_assembly_matches_every_native_archive_and_component(self):
-        self.assertEqual(matrix.PLATFORMS, {"win-x64", "win-x86", "win-arm64"})
+        self.assertEqual(matrix.PLATFORMS, {"win-x64", "win-arm64"})
         self.check_assembly("win")
         with self.assertRaises(ValueError):
             matrix.check_payloads("linux", {}, {})
         # Keep coverage of archived Linux installer receipts.
-        with patch.object(matrix, "PLATFORMS", matrix.PLATFORMS | {"linux-x64", "linux-arm64"}):
+        with patch.object(matrix, "PLATFORMS", matrix.PLATFORMS | {"win-x86", "linux-x64", "linux-arm64"}):
             self.check_assembly("linux")
+            self.check_assembly("win")
 
     def check_assembly(self, system):
         native = {}

@@ -1,11 +1,11 @@
 # Get It Taxed for Windows
 
-## Install or update 0.8.3
+## Install or update 0.9.0
 
-[Windows setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/GetItTaxed-0.8.3-Setup.exe) · [Checksums](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/SHA256SUMS.txt) · [Last Linux release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.7.2)
+Get It Taxed 0.9.0 requires Windows 11 22H2 or later on x64 or ARM64. This release ends updates for macOS, Linux, older Windows versions and 32-bit installations.
 
-1. Open the Windows setup file and leave automatic selection on. For an existing Windows 0.8.2 installation use **Updates → Check online → Download update**.
-2. Working offline? Import the signed .gitu file for your installed Windows version and processor. Inspect the package before installing. Stop if a check fails.
+1. Find **0.9.0** on the [publisher’s releases page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases). If it is still in testing, wait for the public release. Check the download against `SHA256SUMS.txt`, open `GetItTaxed-0.9.0-Setup.exe` and leave processor selection on automatic.
+2. Run that installer once even if you have an older version. Finish any current audit and back up your data first. From 0.9.0 onward the app [updates automatically](#maintain-the-application) while it runs.
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
 5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
@@ -31,7 +31,7 @@ If the AI stops replying, **Connect AI** has two, five and ten minute wait choic
 ## Connect AI
 
 1. Choose **Connect AI**. Pick the company that gave you the key. For OpenAI, check that you see **api.openai.com**. Do not enter a key under a different service. Choose **Other service** for your own server or regional address.
-2. If asked, enable internet access. This allows model lists and updates. You decide separately whether online services may receive audit data.
+2. If asked, enable internet access. This allows online model lists. Signed app updates connect separately. You decide separately whether online services may receive audit data.
 3. Paste your API key. Choose **Find models** with the model box empty. Choose a model from the list. If the list is empty, check the service and key. A chat subscription may not include API access.
 4. Leave **Thinking and reply length** at its defaults to start. For models with confirmed choices you can adjust thinking. Shorter replies can reduce usage. Choose **Settings → Time and usage limits** to limit a whole audit.
 5. Choose **Use this model to plan, check and correct the work**. Only allow online audit sharing if you have permission to send those records. Save settings, then test the connection. A test may use paid credits.
@@ -53,11 +53,11 @@ Open **Workspace → Customize workspace** for the theme, font, pace, text size,
 
 ## Earlier installers and detailed reference
 
-The Linux and 0.7.x instructions below describe previous releases. Linux development is deferred at 0.7.2.
+The earlier installers below describe historical versions. The current installer supports 64-bit Windows 11 22H2 and newer.
 
 ## Earlier 0.7.1 Combined package
 
-The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.8.3](#install-or-update-083).
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.9.0](#install-or-update-090).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -94,9 +94,9 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 ## Install once
 
-Choose the installation section for your operating system. Each package includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
+The Windows 0.9.0 setup includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-[Install or update 0.8.3](#install-or-update-083) for current downloads.
+[Install or update 0.9.0](#install-or-update-090) for current downloads.
 
 <details>
 <summary>Earlier 0.7.1 Combined downloads and checks</summary>
@@ -146,7 +146,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five 0.7.2 package identities are `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. Linux x86, ARM32, RISC-V and ChromeOS are outside the current packaged release. Ordinary application updates retain installed OS and architecture.
+The five historical 0.7.2 package identities were `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. The 0.9.0 package identities are `win-x64` and `win-arm64`. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 
@@ -279,13 +279,15 @@ A different-period historical report cannot establish current-period correctness
 
 ## Maintain the application
 
-Open **Updates**. Choose **Check online** on Windows or **Check for updates** on Linux. Download the available package or import an offline `.gitu` file. The signed feed selects the installed OS and architecture. Finish or cancel an audit before installing. The app verifies the publisher signature, package hash, exact application file population, native components and applicable executable permissions before staging it. The app can resume a matching download after an interruption and repeats the final checks.
+**Save any open edits when you see an update notice.** On supported installations the app checks at startup and about every 15 minutes while running. It downloads the signed update and gives at least a minute’s notice before restarting. Active audits and other operations finish first. ChatGPT may need to reconnect to the local plugin after the restart.
 
-Automatic checking and automatic download are separate saved preferences and start disabled. When enabled, the desktop checks while idle in online mode at most every six hours and may download/inspect the available release. To install, choose **Install package** on Windows or **Install verified release and restart** on Linux. An offline policy, a missing configured source or an active audit does not silently enable internet access or activate new code.
+The automatic check uses the built-in publisher even with model access set to **Offline**. It sends no audit files, prompts, model credentials or application settings. A disconnected computer can keep working locally. The app retries after about a minute and can resume a matching download. A closed application checks on its next start.
 
-Activation closes the desktop and uses the independent installed startup component to swap the staged application, perform health checks and restore the previous verified application after failure or an interrupted transaction. Linux/macOS keep a separate private bootstrap runtime for recovery; it does not depend on importing the broken replacement engine. Settings, credentials, audit memory and audit history remain outside replaceable program files.
+For a separate manual update, open **Updates**. Import a signed `.gitu` package for the installed processor, or use **Check online** and **Download update** if permitted by your network settings. Inspect the package before installation. Stop if a signature or file check fails. Manual source and trust settings apply only to manual updates.
 
-Use rollback if an update needs to be reversed. Back up your reports and the application's data directory. On a replacement account, computer or operating system, enter API keys into the destination secure store again as needed. Changing the startup/recovery protocol or installed architecture requires a tested installer, rather than an ordinary `.gitu` update.
+The launcher verifies the staged application, tests startup and restores the previous version if startup fails. **Undo last update** can restore the retained version. After recovery, the app waits for a newer signed release before another automatic installation. You can retry the same release manually. Settings, credentials, history and learning stay in the separate private data directory.
+
+Back up your reports and the application's data directory. On a replacement account, computer or operating system, enter API keys into the destination secure store again as needed. Changing the startup/recovery protocol or installed architecture requires a tested installer, rather than an ordinary `.gitu` update.
 
 Use the opt-in diagnostics export when reporting a software problem. It excludes client source contents, template text, prompts and credentials. If Girish needs a client-specific example, agree separately on exactly what to share; a synthetic reproduction is usually preferable.
 

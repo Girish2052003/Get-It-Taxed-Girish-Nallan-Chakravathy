@@ -1,8 +1,7 @@
 param(
     [string]$Version = '',
-    [ValidateSet('x64','arm64','x86')][string]$Architecture = 'x64',
+    [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
     [string]$VCRuntimeDirectory = '',
-    [switch]$AllowCompatibilityHost,
     [switch]$SkipInstaller
 )
 $ErrorActionPreference = 'Stop'
@@ -13,13 +12,8 @@ if ($runtimeMetadata.schema -ne 1) { throw 'Unknown pinned Windows runtime metad
 $runtime = $runtimeMetadata.architectures.PSObject.Properties[$Architecture].Value
 $targetPlatform = $runtime.platform
 $architectureVerifier = Join-Path $root 'scripts/windows_runtime.py'
-$architectureOptions = @()
-if ($AllowCompatibilityHost) {
-    if ($Architecture -ne 'x86') { throw 'Compatibility-host builds are declared only for the x86 payload on x64 Windows.' }
-    $architectureOptions += '--allow-emulation'
-}
-python $architectureVerifier host --architecture $Architecture @architectureOptions
-if ($LASTEXITCODE -ne 0) { throw 'Packaging requires the matching measured Windows/Python process or its explicitly declared compatibility host.' }
+python $architectureVerifier host --architecture $Architecture
+if ($LASTEXITCODE -ne 0) { throw 'Packaging requires a matching native Windows and Python process.' }
 
 $crtChecker = Join-Path $PSScriptRoot 'check-crt.ps1'
 $crtPreflight = & $crtChecker -Architecture $Architecture -VCRuntimeDirectory $VCRuntimeDirectory -EvidencePath (Join-Path $root 'artifacts/crt-preflight.json')
@@ -36,9 +30,8 @@ if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 New-Item -ItemType Directory -Force $out,$app,$engine | Out-Null
 $launcher = Join-Path $out 'package/GetItTaxed.Launcher.exe'
 $launcherIdentity = Join-Path $out 'Launcher.Version.cs'
-if ($Architecture -in @('x64','x86')) {
-    $frameworkDirectory = if ($Architecture -eq 'x86') { 'Framework' } else { 'Framework64' }
-    $compiler = Join-Path $env:WINDIR "Microsoft.NET/$frameworkDirectory/v4.0.30319/csc.exe"
+if ($Architecture -eq 'x64') {
+    $compiler = Join-Path $env:WINDIR "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     if (-not (Test-Path $compiler)) { throw 'The Windows startup compiler is unavailable on the build machine.' }
 @"
 [assembly:System.Reflection.AssemblyTitle("Get It Taxed Launcher")]
@@ -83,9 +76,7 @@ python -m pip install --disable-pip-version-check --only-binary=:all: --no-compi
 if ($LASTEXITCODE -ne 0) { throw 'Bundled dependency build failed' }
 Copy-Item -Recurse -Force (Join-Path $root 'engine/getittaxed') $engine
 [IO.File]::WriteAllText((Join-Path $engine 'getittaxed/release-platform.txt'), $targetPlatform + "`n", [Text.Encoding]::ASCII)
-$decoderOptions = @()
-if ($AllowCompatibilityHost) { $decoderOptions += '--allow-compatibility-host' }
-python (Join-Path $root 'scripts/build_archive_decoder.py') --platform $targetPlatform --engine-dir $engine --cache (Join-Path $out 'archive-decoder-cache') --evidence (Join-Path $out 'archive-decoder-build.json') @decoderOptions
+python (Join-Path $root 'scripts/build_archive_decoder.py') --platform $targetPlatform --engine-dir $engine --cache (Join-Path $out 'archive-decoder-cache') --evidence (Join-Path $out 'archive-decoder-build.json')
 if ($LASTEXITCODE -ne 0) { throw 'The bundled native RAR decoder did not pass its pinned-source and decompression checks.' }
 Get-ChildItem $engine -Directory -Filter '__pycache__' -Recurse | Remove-Item -Recurse -Force
 @($runtimeMetadata.python_archive, '.', 'Lib/site-packages', 'import site') | Set-Content -Encoding ASCII (Join-Path $engine $runtimeMetadata.python_path_file)
@@ -111,7 +102,7 @@ if ($env:DOTNET_ROOT) {
         if (Test-Path $noticePath) { Copy-Item $noticePath (Join-Path $licenses "dotnet-$notice") }
     }
 }
-python $architectureVerifier verify --architecture $Architecture --root (Join-Path $out 'package') --evidence (Join-Path $out 'native-architecture.json') @architectureOptions | Out-Null
+python $architectureVerifier verify --architecture $Architecture --root (Join-Path $out 'package') --evidence (Join-Path $out 'native-architecture.json') | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'The packaged launcher, desktop, engine or dependencies did not pass native architecture verification.' }
 & (Join-Path $engine 'python.exe') -B (Join-Path $root 'engine/tests/test_extracted_copies.py')
 if ($LASTEXITCODE -ne 0) { throw 'Nested RAR extraction and saved Excel amount/count validation failed.' }
@@ -149,7 +140,7 @@ if (-not $SkipInstaller) {
     $installDir = Join-Path $out 'install-smoke'
     $installed = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=`"$installDir`"") -PassThru -Wait
     if ($installed.ExitCode -ne 0) { throw 'Clean-user installer failed' }
-    python $architectureVerifier verify --architecture $Architecture --root $installDir --evidence (Join-Path $out 'installed-native-architecture.json') @architectureOptions | Out-Null
+    python $architectureVerifier verify --architecture $Architecture --root $installDir --evidence (Join-Path $out 'installed-native-architecture.json') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'The installed payload did not retain its verified native architecture.' }
     & (Join-Path $installDir 'app/engine/python.exe') -B -m getittaxed self-test
     if ($LASTEXITCODE -ne 0) { throw 'Installed engine smoke check failed' }
@@ -172,11 +163,9 @@ if (-not $SkipInstaller) {
     }
     python (Join-Path $root 'scripts/verify_demo.py') $desktopData
     if ($LASTEXITCODE -ne 0) { throw 'Installed desktop output verification failed' }
-    $aliaOptions = @()
-    if ($AllowCompatibilityHost) { $aliaOptions += '--allow-wow64' }
-    python (Join-Path $root 'scripts/verify_alia_installation.py') --installed $installDir --workspace (Join-Path $out 'alia-installed-workspace') --evidence (Join-Path $out 'alia-installed.json') --platform $targetPlatform --version $Version @aliaOptions
+    python (Join-Path $root 'scripts/verify_alia_installation.py') --installed $installDir --workspace (Join-Path $out 'alia-installed-workspace') --evidence (Join-Path $out 'alia-installed.json') --platform $targetPlatform --version $Version
     if ($LASTEXITCODE -ne 0) { throw 'Installed ALIA registration and process recovery verification failed.' }
-    python (Join-Path $root 'scripts/verify_windows_update.py') $installDir (Join-Path $out 'update-validation.json') @architectureOptions
+    python (Join-Path $root 'scripts/verify_windows_update.py') $installDir (Join-Path $out 'update-validation.json')
     if ($LASTEXITCODE -ne 0) { throw 'Native update recovery verification failed' }
 }
 Get-ChildItem $out -File | Where-Object { $_.Extension -in '.zip','.exe' } | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize

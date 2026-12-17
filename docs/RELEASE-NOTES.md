@@ -1,3 +1,9 @@
+# Windows 0.9.0
+
+[Setup](FIRST-START.md) · [Changes](RELEASE-090.md) · [Application control](LOCAL-ASSISTANT.md) · [Acceptance criteria](specs/control-090.md)
+
+The new delivery targets are Windows 11 22H2 or later on x64 and ARM64. Check the version and matching evidence on the releases page. The build, installed tests, signed delivery and full real-world acceptance are separate checks. The remaining sections record earlier versions.
+
 # Windows 0.8.3
 
 [Windows guide](FIRST-START.md) · [What's new](RELEASE-083.md) · [Connect a local assistant](LOCAL-ASSISTANT.md) · [Installed checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.8.3/installed-assessment.json)

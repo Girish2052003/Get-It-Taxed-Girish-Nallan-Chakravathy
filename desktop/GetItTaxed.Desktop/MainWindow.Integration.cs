@@ -171,7 +171,9 @@ public partial class MainWindow
             UpdatesNavigation.IsChecked = true;
             BindingRequire(!NoticeBar.IsVisible, "A dismissed warning reappeared on navigation.");
             evidence["page_notices_and_application_alerts"] = true;
-            AutomaticUpdateCheck.IsChecked = true; AutomaticUpdateDownload.IsChecked = true;
+            BindingRequire(AutomaticUpdateCheck.IsChecked == true && AutomaticUpdateDownload.IsChecked == true &&
+                !AutomaticUpdateCheck.IsEnabled && !AutomaticUpdateDownload.IsEnabled,
+                "The installed app must display mandatory signed update checks and automatic installation.");
             string draftName = "Unsaved provider draft retained"; ProfileName.Text = draftName;
             await SaveUpdateSourceAsync();
             persisted = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")))!;
@@ -179,8 +181,9 @@ public partial class MainWindow
                 "Update preference saving lost its values or overwrote the provider draft.");
             DateTime previousCheck = lastUpdateCheckUtc;
             await MaybeCheckUpdatesAsync();
-            BindingRequire(lastUpdateCheckUtc == previousCheck, "An automatic update check ran while offline.");
-            evidence["update_preferences_round_trip_and_offline_gate"] = true;
+            BindingRequire(!updateTimer.IsEnabled && lastUpdateCheckUtc == previousCheck,
+                "An installation probe started the live publisher updater.");
+            evidence["mandatory_update_controls_and_probe_isolation"] = true;
 
             // A terminal report still owned by its invocation must keep idle
             // mutations unavailable. This is an explicit control-state fixture,
@@ -193,8 +196,8 @@ public partial class MainWindow
                 && !MaxWorkers.IsEnabled && SaveProfilesButton.IsEnabled,
                 "The terminal-but-owned audit snapshot enabled an idle-only mutation or disabled safe model reconfiguration.");
             settings["network_mode"] = "online";
-            await MaybeCheckUpdatesAsync();
-            BindingRequire(lastUpdateCheckUtc == previousCheck, "Automatic update checking ignored active invocation ownership.");
+            BindingRequire(!CanRestartForAutomaticUpdate, "Automatic restart ignored active invocation ownership.");
+            evidence["automatic_restart_waits_for_audit_release"] = true;
             bool startBlocked = false;
             try { await StartRunAsync("demo.start"); } catch (UserInputException) { startBlocked = true; }
             BindingRequire(startBlocked, "A second audit start bypassed the ownership guard.");
@@ -330,6 +333,7 @@ public partial class MainWindow
             evidence["stale_failed_model_test_discarded"] = true;
             await VerifyRejectedCompletedRecheckAsync(demonstration, dataDirectory);
             evidence["rejected_completed_recheck_refreshes_current_reports"] = true;
+            evidence["terminal_event_ownership_reconciled"] = true;
             evidence["learning"] = await ExerciseIntelligenceBindingsAsync(client, demonstration);
             evidence["learning_controls"] = await ExerciseLearningControlsAsync(client, demonstration);
             evidence["adaptive_workspace"] = await ExerciseAdaptiveWorkspaceBindingsAsync(client, demonstration);
@@ -365,6 +369,12 @@ public partial class MainWindow
         try
         {
             await File.WriteAllBytesAsync(inventoryPath, inventory.Concat(new byte[] { 10 }).ToArray());
+            // Reproduce a completion callback queued behind a newer status read.
+            // The real engine is idle, so recheck must reach its integrity check.
+            BindingRequire(activeRunId == id && activeRun is not null && !RunIsBusy(activeRun),
+                "The installed probe lost its completed demonstration before recheck.");
+            activeRun!["invocation_active"] = true;
+            BindingRequire(!CanRunIdleOperation, "A pending completion bypassed the idle guard.");
             bool rejected = false;
             try { await ChangeRunAsync("audit.resume", id); }
             catch (Exception exception) when (exception.Message.Contains("integrity commitment", StringComparison.Ordinal)) { rejected = true; }

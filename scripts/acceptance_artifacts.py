@@ -39,7 +39,7 @@ def verify_stamp(stamp, repository, source_commit, production):
     return expected
 
 
-def verify_engine_population(portable, repository, source_commit, production):
+def verify_engine_population(portable, repository, source_commit, production, *, stamped=True):
     target = acceptance_version(production)
     tracked = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", source_commit, "engine/getittaxed"],
                                       cwd=repository, text=True).splitlines()
@@ -53,7 +53,7 @@ def verify_engine_population(portable, repository, source_commit, production):
             raise ValueError("Acceptance native application has a different engine source population.")
         for name in selected:
             expected = source_bytes(repository, source_commit, name)
-            if name in VERSION_FILES:
+            if stamped and name in VERSION_FILES:
                 expected = transform(name, expected, production, target)
             if archive.read("app/" + name).replace(b"\r\n", b"\n") != expected.replace(b"\r\n", b"\n"):
                 raise ValueError("Acceptance native application includes non-version source changes: " + name)

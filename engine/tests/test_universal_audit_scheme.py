@@ -1,5 +1,6 @@
 """Synthetic source rows test exact repeats and quantity threshold accounting."""
 
+import copy
 import json
 import subprocess
 import sys
@@ -13,6 +14,21 @@ from openpyxl import Workbook, load_workbook
 
 
 class SchemeReports(unittest.TestCase):
+    def test_quantity_boundary_duplicate_and_source_row_identity(self):
+        from getittaxed.scheme_reports import reconcile_quantities
+        from getittaxed.relation_schema import RelationError
+        rows = [{"values": {"sold": value}, "refs": [["source", i]], "evidence": {}}
+                for i, value in enumerate(("9.99", "10.0", "10.01", "10.01"))]
+        predicate = {"field": "sold", "op": "ge", "value": "10", "value_type": "decimal"}
+        for verify in (True, False):
+            proof = reconcile_quantities(rows, rows[1:], predicate, verify)
+            self.assertEqual((proof["listed"], proof["equal"], proof["below"]), (3, 1, 1))
+            for bad in (rows[2:], rows, [rows[1], rows[2], rows[2]], rows[1:] + rows[2:]):
+                with self.assertRaises(RelationError):
+                    reconcile_quantities(rows, bad, predicate, verify)
+            empty = reconcile_quantities(rows, [], {**predicate, "value": "12"}, verify)
+            self.assertEqual((empty["lowest_listed"], empty["highest_listed"]), (None, None))
+
     def test_source_rows_and_exact_repeats_are_not_a_narrative_accounting_total(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -84,6 +100,17 @@ class SchemeReports(unittest.TestCase):
             self.assertEqual("computed", result["status"], result.get("reason"))
             self.assertEqual(13, len(result["writes"]))
             self.assertTrue(execution.verify_task(task, result, ctx)["passed"])
+            proof = result["evidence"]["quantity_reconciliation"]
+            self.assertEqual([proof[k] for k in ("observed_rows", "below", "equal", "above", "listed")],
+                             [3, 0, 2, 1, 1])
+            self.assertEqual(proof["lowest_listed"], "31")
+            proof["lowest_listed"] = "33"
+            self.assertFalse(execution.verify_task(task, result, ctx)["passed"])
+            old = copy.deepcopy(task)
+            old["operation"].pop("quantity_reconciliation")
+            prior = execution.execute_task(old, ctx)
+            self.assertNotIn("quantity_reconciliation", prior["evidence"])
+            self.assertTrue(execution.verify_task(old, prior, ctx)["passed"])
             task["operation"]["filters"][0]["op"] = "ge"
             self.assertEqual("ungrounded_requirement", execution.execute_task(task, ctx)["category"])
 

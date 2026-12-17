@@ -43,8 +43,8 @@ jobs:
           from getittaxed import __version__
           from getittaxed.updates import verify_signature, version_tuple
           from published_release_history import require_newer_release, previous_client_matrix
-          from release_trust import upgrade_matrix, migration_matrix, rotated, require_legacy_feed_preserved
-          from published_release_history import release_platform_directories
+          from release_trust import upgrade_matrix, migration_matrix, rotated, require_legacy_feed_preserved, active_feed_path
+          from published_release_history import release_platform_directories, FIRST_WINDOWS64, TRANSITION_BASE, windows64_only
           from combine_update_feeds import update_asset
           current = json.loads(Path('publisher/current.json').read_text())
           version = current['version']
@@ -53,7 +53,14 @@ jobs:
           assert version == __version__, 'Publisher target must match the tested source release identity'
           metadata = Path('publisher') / ('v' + version)
           feed = json.loads((metadata / 'feed.json').read_text())
-          active_version = json.loads(Path('updates/stable.json').read_text())['release']['version']
+          assert windows64_only(version), 'Historical distributions cannot be published again.'
+          previous_path = active_feed_path(TRANSITION_BASE if version == FIRST_WINDOWS64 else version)
+          active_version = json.loads(previous_path.read_text())['release']['version']
+          if version == FIRST_WINDOWS64:
+              assert active_version in {TRANSITION_BASE, FIRST_WINDOWS64}, 'Unexpected transition baseline'
+          else:
+              assert Path('updates/stable-v2.json').read_bytes() == Path('publisher/v' + FIRST_WINDOWS64 + '/feed.json').read_bytes()
+          assert set(release_platform_directories(version)) == {'win-x64', 'win-arm64'}
           previous_client_matrix(version, published_version=active_version)
           historical_cases = upgrade_matrix(version)
           migrations = migration_matrix(version)
@@ -88,7 +95,6 @@ jobs:
               gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-$system-$architecture.zip" --dir tested
             done
           done
-          gh release download "v$VERSION" --pattern "GetItTaxed-$VERSION-Windows-x86.zip" --dir tested
           python - <<'PY'
           import hashlib, os, re, subprocess
           from pathlib import Path
@@ -147,13 +153,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          python-version: '3.12'
           architecture: ${{ matrix.architecture }}
-      - name: Install native Linux desktop and isolated credential services
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
       - name: Install the declared platform dependencies
         shell: bash
         env:
@@ -196,21 +197,11 @@ jobs:
           previous, current, platform = os.environ['PREVIOUS'], os.environ['VERSION'], os.environ['PLATFORM']
           case = os.environ['CASE']
           mode = os.environ['EXECUTION_MODE']
-          assert mode in ('native', 'wow64_compatibility', 'matching_linux_abi'), 'Unknown historical-client execution mode.'
-          assert (mode == 'matching_linux_abi') == platform.startswith('linux-'), 'Linux execution requires its measured ABI mode.'
+          assert mode == 'native' and platform in ('win-x64','win-arm64')
           common = ['tested/' + os.environ['PORTABLE'], 'tested/' + update_asset(current, platform),
                     'previous-installation-' + case, 'tested/upgrade-from-' + case + '.json']
-          if previous in ('0.1.0', '0.2.0'):
-              assert platform == 'win-x64' and mode == 'native'
-              command = [sys.executable, 'scripts/verify_previous_upgrade.py', *common, '--from-version', previous, '--to-version', current]
-          else:
-              command = [sys.executable, 'scripts/verify_published_upgrade.py', *common, '--platform', platform,
-                         '--from-version', previous, '--to-version', current, '--public-key', os.environ['PUBLIC_KEY']]
-          if mode == 'wow64_compatibility':
-              assert platform == 'win-x86', 'WOW64 acceptance is limited to the declared x86 client.'
-              command.append('--allow-wow64')
-          if platform.startswith('linux-'):
-              command = ['xvfb-run', '-a', '-s', '-screen 0 1600x1000x24', *command]
+          command = [sys.executable, 'scripts/verify_published_upgrade.py', *common, '--platform', platform,
+                     '--from-version', previous, '--to-version', current, '--public-key', os.environ['PUBLIC_KEY']]
           subprocess.run(command, check=True)
           PY
       - uses: actions/upload-artifact@v4
@@ -232,13 +223,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          python-version: '3.12'
           architecture: ${{ matrix.architecture }}
-      - name: Install native Linux desktop and isolated credential services
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11
       - name: Install platform inspection dependencies
         shell: bash
         env:
@@ -296,8 +282,7 @@ jobs:
               old_hashes=dict(line.split('  ',1)[::-1] for line in Path('tested/legacy-hashes/SHA256SUMS.txt').read_text().splitlines())
               verify_file('tested/'+old_setup,old_hashes[old_setup]); verify_file('tested/'+setup,hashes[setup])
               command += ['--old-installer','tested/'+old_setup,'--installer','tested/'+setup]
-          if os.environ['EXECUTION_MODE']=='wow64_compatibility': command.append('--allow-wow64')
-          if platform.startswith('linux-'): command=['xvfb-run','-a','-s','-screen 0 1600x1000x24',*command]
+          assert os.environ['EXECUTION_MODE'] == 'native' and platform in ('win-x64', 'win-arm64')
           subprocess.run(command,check=True)
           PY
       - uses: actions/upload-artifact@v4
@@ -315,14 +300,11 @@ jobs:
       matrix:
         include:
           - architecture: x64
-            runner: windows-2022
+            runner: windows-2025
             execution: native
           - architecture: arm64
             runner: windows-11-arm
             execution: native
-          - architecture: x86
-            runner: windows-2022
-            execution: WOW64 on x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -345,9 +327,7 @@ jobs:
           gh release download "v$env:VERSION" --pattern $portable --dir tested
           if ($LASTEXITCODE -ne 0) { throw 'Could not fetch the source-bound application.' }
           $package = if ($architecture -eq 'x64') { "tested/GetItTaxed-$env:VERSION.gitu" } else { "tested/GetItTaxed-$env:VERSION-Windows-$architecture.gitu" }
-          $options = @()
-          if ($architecture -eq 'x86') { $options += '--allow-wow64' }
-          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-$architecture" "tested/native-package-$architecture.json" --platform "win-$architecture" --version $env:VERSION --offline-package $package @options
+          python scripts/verify_native_distribution.py "tested/$portable" "native-inspection-$architecture" "tested/native-package-$architecture.json" --platform "win-$architecture" --version $env:VERSION --offline-package $package
           if ($LASTEXITCODE -ne 0) { throw 'Native signed package inspection failed.' }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -416,7 +396,7 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json native-package-x86.json; do
+          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json; do
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft
@@ -444,11 +424,14 @@ jobs:
           python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
           test "$(git rev-parse HEAD)" = "$TESTED_MAIN"
           mkdir -p updates
-          feed=$(python -c 'import sys; sys.path.insert(0,"scripts"); from release_trust import active_feed_path; print(active_feed_path(sys.argv[1]))' "$VERSION")
-          cp "publisher/v$VERSION/feed.json" "$feed"
+          feeds=$(python scripts/release_trust.py activation-paths --version "$VERSION")
+          test -n "$feeds"
+          while IFS= read -r feed; do
+            cp "publisher/v$VERSION/feed.json" "$feed"
+            git add -- "$feed"
+          done <<< "$feeds"
           git config user.name 'Get It Taxed release publisher'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add "$feed"
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "Publish signed stable update $VERSION"
           test "$(git rev-parse HEAD^)" = "$TESTED_MAIN"

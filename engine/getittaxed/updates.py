@@ -9,10 +9,11 @@ import re
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import time
 import zipfile
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, nullcontext
 from pathlib import Path, PurePosixPath
 from urllib.parse import urljoin, urlsplit
 
@@ -63,10 +64,11 @@ def executable_files(manifest, *, allow_preparation=False):
 def _ordinary_path(path, boundary):
     """Reject links in the mutable installation, including every existing ancestor."""
     path, boundary = Path(path).absolute(), Path(boundary).absolute()
-    if not path.is_relative_to(boundary):
+    if ".." in path.parts or not path.is_relative_to(boundary):
         raise UpdateError("An application file escaped its installation directory.")
     for part in (path, *path.parents):
-        if part.is_symlink():
+        if part.is_symlink() or (os.name == "nt" and part.exists() and
+                                 part.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise UpdateError("Application update paths cannot pass through filesystem links.")
         if part == boundary:
             break
@@ -83,6 +85,11 @@ def sha256_file(path):
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def require_supported_host(target, build):
+    if target not in ("win-x64", "win-arm64") or build < 22621:
+        raise UpdateError("Get It Taxed 0.9 requires 64-bit Windows 11 22H2 or later.")
 
 
 def version_tuple(version):
@@ -114,6 +121,8 @@ def _safe_member(name):
 
 
 class UpdateManager:
+    allow_legacy_feed = True
+
     def __init__(self, data_dir, settings, *, active=lambda: False, install_root=None, inspection_platform=None):
         self.data_dir = Path(data_dir).resolve()
         self.settings = settings
@@ -128,7 +137,13 @@ class UpdateManager:
     def _installed_platform(self, root=None):
         try:
             app = (root or self.install_root) / "app" if (root or self.install_root) else None
-            return installed_platform(app)
+            target = installed_platform(app)
+            # Explicit installation roots are used by the independent offline
+            # verifier for historical platform fixtures. The live client always
+            # derives its own package and Windows build.
+            if self.install_root is None and Path(__file__).resolve().parents[2].name == "app":
+                require_supported_host(target, sys.getwindowsversion().build if os.name == "nt" else 0)
+            return target
         except (ArchitectureError, OSError) as exc:
             raise UpdateError(str(exc)) from exc
 
@@ -193,7 +208,7 @@ class UpdateManager:
             verify_signature(release, envelope.get("signature", ""), self.public_key)
             if release.get("platform") != target:
                 raise UpdateError("The signed update release does not match the installed platform.")
-        elif target == "win-x64":
+        elif target == "win-x64" and self.allow_legacy_feed:
             # Versions 0.1/0.2 consume this exact legacy envelope. The extension
             # does not change it; only x64 clients may use its markerless entry.
             release = data.get("release", {})
@@ -211,7 +226,9 @@ class UpdateManager:
                 "message": "A publisher-verified update is available." if newer else "No newer release is available."}
 
     def download(self):
-        release = self.check()
+        return self._download_verified(self.check())
+
+    def _download_verified(self, release):
         if not release.get("available"):
             raise UpdateError("No newer signed update is available.")
         address = release.get("download_url", "")
@@ -431,9 +448,21 @@ class UpdateManager:
             raise UpdateError("The configured publisher key differs from the stable startup publisher key. "
                               "Use the publisher's installer to migrate publisher keys; no update was staged.")
 
-    def install(self, package_path):
+    def install(self, package_path, *, expected_release=None):
         self._idle()
         info = self.inspect(package_path)
+        if expected_release is not None:
+            if (info["version"] != expected_release["version"] or info["platform"] != expected_release["platform"]
+                    or sha256_file(package_path) != expected_release["sha256"]):
+                raise UpdateError("The signed package changed during inspection.")
+            key_file = "app/engine/getittaxed/release-public-key.txt"
+            with zipfile.ZipFile(package_path) as package:
+                if key_file not in info["manifest"]["files"] or package.getinfo(key_file).file_size > 256:
+                    raise UpdateError("The publisher key is missing or invalid.")
+                key = package.read(key_file)
+                if (hashlib.sha256(key).hexdigest() != info["manifest"]["files"][key_file]
+                        or key.decode("ascii").strip() != self.public_key):
+                    raise UpdateError("Use the publisher installer to change update keys.")
         if version_tuple(info["version"]) <= version_tuple(__version__):
             raise UpdateError("Use Rollback for an earlier version; installation requires a newer release.")
         root = self._root()
@@ -587,13 +616,23 @@ class UpdateManager:
             raise UpdateError("The selected version cannot change the installed application architecture.")
         launcher = self._launcher(root)
         self._current_receipt(root)
-        atomic_json(root / "update-transaction.json", {
-            "protocol": 1, "operation": "rollback" if rollback else "install", "state": "prepared",
-            "incoming": "rollback" if rollback else ".update-staging/app",
-            "backup": "rollback-failed" if rollback else "rollback",
-            "manifest_sha256": sha256_file(receipt),
-            "previous_manifest_sha256": sha256_file(root / "app" / "installed-release.json"),
-            "platform": incoming_platform,
-            "wait_pids": [os.getpid(), os.getppid()] if wait_pids is None else list(wait_pids),
-        })
+        owners = [os.getpid(), os.getppid()] if wait_pids is None else list(wait_pids)
+        from .plugin_maintenance import drain_clients
+        windows = incoming_platform in {"win-x64", "win-arm64"}
+        session_gate = drain_clients(root, owners) if windows else nullcontext(owners)
+        with session_gate as owners:
+            # Keep the activation attempt beside the launcher so an automatic
+            # rollback does not immediately reinstall the same version.
+            if windows:
+                marker = _ordinary_path(root / "last-activation.json", root)
+                atomic_json(marker, {"platform": incoming_platform,
+                                     "version": __version__ if rollback else manifest["version"]})
+            atomic_json(root / "update-transaction.json", {
+                "protocol": 1, "operation": "rollback" if rollback else "install", "state": "prepared",
+                "incoming": "rollback" if rollback else ".update-staging/app",
+                "backup": "rollback-failed" if rollback else "rollback",
+                "manifest_sha256": sha256_file(receipt),
+                "previous_manifest_sha256": sha256_file(root / "app" / "installed-release.json"),
+                "platform": incoming_platform, "wait_pids": owners,
+            })
         return launcher

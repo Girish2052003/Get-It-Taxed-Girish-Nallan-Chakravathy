@@ -158,8 +158,8 @@ public partial class MainWindow
         var updateSettings = settings["updates"];
         ManifestUrl.Text = updateSettings.Text("manifest_url");
         PublisherKey.Text = updateSettings.Text("trusted_public_key");
-        AutomaticUpdateCheck.IsChecked = updateSettings.Flag("auto_check");
-        AutomaticUpdateDownload.IsChecked = updateSettings.Flag("auto_download");
+        AutomaticUpdateCheck.IsChecked = true;
+        AutomaticUpdateDownload.IsChecked = true;
         RebuildProfileChoices(selectedProfile, settings["roles"]);
         ProviderSaveStatus.Text = profileDrafts.Count > 0 ? "Connections loaded from this PC." : "";
         RefreshSettingsAvailability();
@@ -237,9 +237,9 @@ public partial class MainWindow
         }
         NetworkHint.Text = CurrentNetworkMode switch
         {
-            "local" => "Private network model endpoints can receive audit data when a run needs AI.",
-            "online" => "Remote AI requires your consent below. Online updates use the configured signed feed.",
-            _ => "Models on this computer can be used. External model requests and online updates are blocked.",
+            "local" => "Private network models can receive audit data. Signed app updates connect separately.",
+            "online" => "Remote AI requires your consent below. Signed app updates run separately.",
+            _ => "Only models on this PC can be used. Signed app updates still check online without sending audit data.",
         };
     }
 

@@ -15,19 +15,27 @@ concurrency:
   cancel-in-progress: true
 jobs:
   prepare-upgrade:
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push' && github.event.before == 'b12457870157dd2bd6f7426287f41de3882f0039'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       actions: write
     steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
     - name: Prepare disposable successor packages for rollback tests
       env:
         GH_TOKEN: ${{ github.token }}
-      run: >-
-        gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY"
-        --ref main -f source_commit="$GITHUB_SHA" -f production_version=0.8.3 -f acceptance_version=0.8.4
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        next=$(PYTHONPATH=scripts python -c 'from release_trust import acceptance_version; import sys; print(acceptance_version(sys.argv[1]))' "$version")
+        gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY" \
+          --ref main -f source_commit="$GITHUB_SHA" -f production_version="$version" -f acceptance_version="$next"
   engine:
     # Calc 24.2 cannot recalculate the XLOOKUP fixtures. Use a runner with
     # an independent native implementation and require every original case.
@@ -152,14 +160,11 @@ jobs:
       matrix:
         include:
         - platform: win-x64
-          runner: windows-2022
+          runner: windows-2025
           architecture: x64
         - platform: win-arm64
           runner: windows-11-arm
           architecture: arm64
-        - platform: win-x86
-          runner: windows-2022
-          architecture: x86
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -357,9 +362,7 @@ jobs:
         GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
-        $options = @()
-        if ('${{ matrix.architecture }}' -eq 'x86') { $options += '--allow-wow64-controller' }
-        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json @options
+        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Preserve native model evidence before packaging
       if: always()
@@ -390,9 +393,7 @@ jobs:
       if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && steps.installer-choices.outcome == 'success' }}
       shell: pwsh
       run: |
-        $options = @{}
-        if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
-        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }} @options
+        ./packaging/build.ps1 -Architecture ${{ matrix.architecture }}
     - name: Save tested deployment
       if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
       uses: actions/upload-artifact@v4
@@ -433,28 +434,23 @@ jobs:
           artifacts/*-update-recovery.log
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
-    # The observed x86 suite and native runtime checks already take 37 minutes
-    # before compilation, installer creation and installed-desktop acceptance.
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
         - architecture: x64
-          runner: windows-2022
+          runner: windows-2025
           execution: native
         - architecture: arm64
           runner: windows-11-arm
           execution: native
-        - architecture: x86
-          runner: windows-2022
-          execution: WOW64 on x64
   universal-build:
     name: Assemble universal installer
     if: ${{ !cancelled() }}
     needs:
     - windows
-    runs-on: windows-2022
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
     - uses: actions/checkout@v4
@@ -470,10 +466,6 @@ jobs:
       with:
         name: GetItTaxed-Windows-arm64
         path: tested/arm64
-    - uses: actions/download-artifact@v4
-      with:
-        name: GetItTaxed-Windows-x86
-        path: tested/x86
     - name: Ensure installer compiler
       shell: pwsh
       run: |
@@ -482,7 +474,7 @@ jobs:
       shell: pwsh
       run: |-
         $version = (Get-Content engine/getittaxed/__init__.py -Raw | Select-String '"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
-        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -X86Portable "tested/x86/GetItTaxed-$version-Windows-x86.zip" -OutputDirectory artifacts -EnableX64OnArm64
+        ./packaging/build-universal.ps1 -Version $version -X64Portable "tested/x64/GetItTaxed-$version-Windows-x64.zip" -Arm64Portable "tested/arm64/GetItTaxed-$version-Windows-arm64.zip" -OutputDirectory artifacts -EnableX64OnArm64
     - uses: actions/upload-artifact@v4
       with:
         name: GetItTaxed-Universal
@@ -501,7 +493,7 @@ jobs:
       matrix:
         include:
         - case: x64-native
-          runner: windows-2022
+          runner: windows-2025
           python: x64
           choice: auto
           platform: win-x64
@@ -515,11 +507,6 @@ jobs:
           python: arm64
           choice: x64
           platform: win-x64
-        - case: x64-compatible-x86
-          runner: windows-2022
-          python: x64
-          choice: x86
-          platform: win-x86
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-python@v5
@@ -535,7 +522,7 @@ jobs:
       shell: pwsh
       run: |-
         $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
-        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }} --x86-included
+        python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
         if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
     - uses: actions/upload-artifact@v4
       if: always()
@@ -598,8 +585,8 @@ jobs:
       env:
         PYTHONPATH: engine
       run: python -B scripts/verify_v07_matrix.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --output results/installed-assessment.json
-    - name: Require 0.8.3 fixes on every installed Windows target
-      run: python -B scripts/verify_windows_083.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --matrix results/installed-assessment.json --output results/windows-083-checks.json
+    - name: Require 0.9.0 fixes on every installed Windows target
+      run: python -B scripts/verify_windows_090.py --directory incoming --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --matrix results/installed-assessment.json --output results/windows-090-checks.json
     - uses: actions/upload-artifact@v4
       with:
         name: Installed-assessment
@@ -634,9 +621,9 @@ jobs:
         path: strict-assessment.json
         if-no-files-found: error
   stage:
-    name: Prepare Windows 0.8.3 draft for offline signing
+    name: Prepare Windows 0.9.0 draft for offline signing
     needs: [strict, installed-evidence, prepare-upgrade]
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push' && github.event.before == 'b12457870157dd2bd6f7426287f41de3882f0039'
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -696,12 +683,12 @@ jobs:
         assert i['source_sha256']==m['source']['bundle_sha256']
         assert len(m['prior_gates']) == 145 and m['tests_run'] >= 2595
         assert set(m['nonpassing_tests'].values()) <= {'skipped'}
-        assert set(i['native']) == {'win-x64','win-x86','win-arm64'} and len(i['installers']) == 4
+        assert set(i['native']) == {'win-x64','win-arm64'} and set(i['installers']) == {'x64-native','arm64-native','arm64-compatible-x64'}
         from collections import Counter
         totals = Counter(i['master_summary']) + Counter(i['amendment_summary'])
         assert sum(totals.values()) == 675 and totals['FAIL'] == 0
         assert totals['PARTIAL'] <= 250 and totals['WAITING FOR EXTERNAL EVIDENCE'] <= 49
-        notes = pathlib.Path('docs/RELEASE-083.md').read_text()
+        notes = pathlib.Path('docs/RELEASE-090.md').read_text()
         notes += f"\n## Test scope\n\nOf 675 requirements, {totals['PASS (declared scope)']} passed in the tested scenarios, {totals['PARTIAL']} have partial coverage and {totals['WAITING FOR EXTERNAL EVIDENCE']} await outside evidence. The two attached assessments list the limits.\n"
         (pathlib.Path(os.environ['RUNNER_TEMP']) / 'stable-notes.md').write_text(notes)
         PY
@@ -713,8 +700,8 @@ jobs:
         catalogue = json.loads(Path('release-files/ML-Catalogue.json').read_text())
         assert catalogue['source_commit'] == os.environ['RELEASE_COMMIT']
         assert catalogue['source_dirty'] is False
-        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x86', 'win-x64', 'win-arm64'}
-        assert len(catalogue['runtimes']) == 3
+        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x64', 'win-arm64'}
+        assert len(catalogue['runtimes']) == 2
         for pack in catalogue['packs']:
             shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
         for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
@@ -738,7 +725,7 @@ jobs:
         path: native-evidence
     - name: Retain native execution evidence
       run: |
-        for architecture in x64 arm64 x86; do
+        for architecture in x64 arm64; do
           for evidence in native-architecture installed-native-architecture update-validation managed-runtime-validation runtime-preparation crt-bundle-validation portable-integrity; do
             cp "native-evidence/Windows-validation-evidence-$architecture/$evidence.json" "release-files/$evidence-$architecture.json"
           done
@@ -746,6 +733,7 @@ jobs:
           cp "native-evidence/Windows-validation-evidence-$architecture/alia-installed.json" "release-files/alia-installed-win-$architecture.json"
         done
     - name: Stage the tested version as a source-bound draft
+      id: draft
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
@@ -771,22 +759,37 @@ jobs:
           fi
           exit 0
         fi
-        test "$version" = "0.8.3"
+        test "$version" = "0.9.0"
         cp docs/FIRST-START.md release-files/FIRST-START.md
         cp docs/LEARNING.md release-files/LEARNING.md
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md
         cd release-files
         cp "GetItTaxed-$version-Setup.exe" GetItTaxed-Setup.exe
         python - <<'PY'
-        import hashlib
+        import hashlib, json
         from pathlib import Path
-        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file() and (path.suffix in {'.exe', '.zip', '.deb', '.pkg', '.dmg', '.gitml', '.gitmodel'} or path.name.endswith('.tar.gz')))
+        matrix = json.loads(Path("installed-assessment.json").read_bytes())
+        version = matrix["version"]
+        setup = "GetItTaxed-" + version + "-Setup.exe"
+        expected = {setup, "GetItTaxed-Setup.exe"}
+        for platform in matrix["native"]:
+            prefix = "GetItTaxed-" + version + "-Windows-" + platform[4:]
+            expected.update({prefix + ".zip", prefix + "-Setup.exe"})
+        files = sorted(path for path in Path('.').glob('GetItTaxed-*') if path.is_file())
+        assert {f.name for f in files if f.suffix not in {'.gitml', '.gitmodel'}} == expected
+        assert {f.name for f in files if f.suffix in {'.gitml', '.gitmodel'}} == {p["filename"] for p in json.loads(Path("ML-Catalogue.json").read_bytes())["packs"]}
         with Path('SHA256SUMS.txt').open('w') as output:
             for path in files:
                 with path.open('rb') as source:
-                    output.write(hashlib.file_digest(source, 'sha256').hexdigest() + '  ' + path.name + '\n')
+                    digest = hashlib.file_digest(source, 'sha256').hexdigest()
+                    if path.name in {setup, "GetItTaxed-Setup.exe"}:
+                        assert set(matrix["installers"].values()) == {digest}, "Setup differs from tested installation"
+                    if path.suffix == '.zip':
+                        platform = 'win-' + path.stem.rsplit('-', 1)[1]
+                        assert matrix['native'][platform]['package_sha256'] == digest, "Portable differs from installed receipt"
+                    output.write(digest + '  ' + path.name + '\n')
         PY
-        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Build and acceptance workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Scope: Windows x64, ARM64 and x86 under WOW64. Four universal installer cases. Full acceptance is open. See installed-assessment.json and master-assessment.json." "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
+        printf '%s\n' "Product: Get It Taxed" "Version: $version" "Source commit: $RELEASE_COMMIT" "Build and acceptance workflow: https://github.com/$GH_REPO/actions/runs/$RELEASE_RUN_ID" "Scope: Windows x64 and ARM64. Three 64-bit universal installer cases. Full acceptance is open. See installed-assessment.json and master-assessment.json." "Binary hashes: SHA256SUMS.txt" > BUILD-RECEIPT.txt
         python - <<'PY'
         import os, subprocess, sys
         from pathlib import Path
@@ -794,3 +797,15 @@ jobs:
         version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
         subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', os.path.join(os.environ['RUNNER_TEMP'],'stable-notes.md'), *assets], check=True)
         PY
+
+        echo 'created=true' >> "$GITHUB_OUTPUT"
+    - name: Preserve the draft commitments alongside the native Windows build artifacts
+      if: steps.draft.outputs.created == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: Offline-signing-receipts
+        path: |
+          release-files/BUILD-RECEIPT.txt
+          release-files/SHA256SUMS.txt
+        if-no-files-found: error
+        retention-days: 30

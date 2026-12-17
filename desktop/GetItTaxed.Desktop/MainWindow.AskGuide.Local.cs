@@ -56,11 +56,11 @@ public partial class MainWindow
         "Set up local AI" => "Would you like to download a model or bring your own? For offline setup, import an Ollama ZIP and compatible GGUF files.",
         "Privacy and internet" when settings.Text("network_mode") == "online" =>
             settings.Flag("allow_remote_ai") ? "Online access and remote AI sharing are enabled. You can change both in Settings." :
-                "Online access is on for tasks like updates. Remote AI sharing is off.",
+                "Online access is on for tasks like model lists. Remote AI sharing is off.",
         "Privacy and internet" when settings.Text("network_mode") == "local" =>
             "Your saved choice allows private network models. Select Offline to limit model connections to this PC.",
         "Privacy and internet" when settings.Text("network_mode") == "offline" =>
-            "Offline mode is saved. You can use Local rules or a model on this PC. Online model lists and updates need internet permission.",
+            "Offline mode is saved. Use Local rules or a model on this PC. Signed app updates check online separately.",
         "Privacy and internet" => "How private should your setup be? Choose this PC, a private network or online access in Settings.",
         "Audit memory" when memoryEntries.SelectedItem is not null =>
             "You’ve selected a saved entry. Check its scope and evidence before approving it for future work.",
@@ -68,11 +68,10 @@ public partial class MainWindow
         "Learning controls" => intelligenceGeneralScope.IsChecked == true
             ? "General learning is selected. Choose a company if you want to review its preferences separately."
             : "Check the selected scope before changing learning preferences. You can review or pause learning here.",
-        "Update the app" when TrackedAuditActive => "Finish your current audit before installing an update.",
+        "Update the app" when TrackedAuditActive => "Automatic installation waits for your current audit to finish.",
         "Update the app" when inspectedPackage is not null => "A package has been inspected. Review the result and save your work before installing.",
         "Update the app" when pendingUpdateAvailable => "An update is available. Download it to check the publisher and package before installation.",
-        "Update the app" when settings.Text("network_mode") == "offline" => "You’re offline. Import a saved update package or allow online access in Settings to check for a new version.",
-        "Update the app" => "Want to check for a new version? Choose Check online, or import an update you’ve already saved.",
+        "Update the app" => "Signed app updates install automatically. If this PC cannot connect, you can import a signed package.",
         "Get support" when !ready => "The app engine isn’t ready. Try Reconnect if available. I can still walk you through the app offline.",
         "Get support" => "What went wrong? Tell me which action you tried, without pasting logs, keys or client details.",
         "Compare modes" => HasSavedAuditRoles() ? "Your AI roles are assigned. Try Test configured models with practice data before using them on a real audit." :
@@ -106,7 +105,7 @@ public partial class MainWindow
         ("Ask about a file", _) => "Workspace uses the selected records for your question. A template is only needed when you want to fill a report.",
         ("Reset or back up", _) or ("Manage audit history", _) =>
             "Some changes can’t be undone. Check the exact scope in the confirmation and cancel if you’re unsure.",
-        ("Privacy and internet", _) => "Checking online for updates and sharing audit data are separate choices. You can allow updates while keeping remote AI off.",
+        ("Privacy and internet", _) => "Signed app updates run automatically. They do not send your audit data or enable remote AI.",
         ("Audit memory", _) or ("Learning controls", _) =>
             "The app can reuse an approach or a preference. It still needs current evidence to verify a new figure.",
         ("Thinking and cost", _) => "Each request can use input, reasoning and reply tokens. A shorter reply alone can’t cap spending across many requests.",

@@ -1,9 +1,5 @@
 name: Build acceptance-only publisher trust transition
 on:
-  workflow_run:
-    workflows: [Test and build native deployments]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_commit:
@@ -21,12 +17,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: trust-acceptance-${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+  group: trust-acceptance-${{ inputs.source_commit }}
   cancel-in-progress: false
 jobs:
   candidate:
     name: Bind acceptance to the successful production candidate
-    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     outputs:
       source_commit: ${{ steps.identity.outputs.source_commit }}
@@ -35,14 +30,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.source_commit }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Resolve only the declared isolated acceptance version
         id: identity
         env:
-          EXPECTED_COMMIT: ${{ inputs.source_commit || github.event.workflow_run.head_sha }}
+          EXPECTED_COMMIT: ${{ inputs.source_commit }}
           REQUESTED_PRODUCTION: ${{ inputs.production_version }}
           REQUESTED_ACCEPTANCE: ${{ inputs.acceptance_version }}
         run: |
@@ -72,20 +67,17 @@ jobs:
         include:
           - platform: win-x64
             architecture: x64
-            runner: windows-2022
+            runner: windows-2025
           - platform: win-arm64
             architecture: arm64
             runner: windows-11-arm
-          - platform: win-x86
-            architecture: x86
-            runner: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.candidate.outputs.source_commit }}
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.architecture == 'x86' && '3.12.10' || '3.12' }}
+          python-version: '3.12.10'
           architecture: ${{ matrix.architecture }}
       - name: Stamp only the isolated acceptance identity
         shell: bash
@@ -97,51 +89,22 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Install native Linux desktop services
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth libx11-6 libice6 libsm6 libfontconfig1 libglib2.0-0 libgl1 libicu74 libssl3 zlib1g gnome-keyring dbus-x11 binutils
-      - name: Install architecture-specific build dependencies
+      - name: Install native build dependencies
         shell: bash
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
         run: |
-          requirements=engine/requirements.txt
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            requirements=artifacts/acceptance-build-requirements.txt
-            python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output "$requirements"
-          fi
-          python -m pip install -r "$requirements" -r engine/requirements-dev.txt
-      - name: Prepare the real Linux current-user service manager
-        if: runner.os == 'Linux'
-        id: alia-user-service
-        shell: bash
-        run: |
-          alia_uid=$(id -u)
-          alia_linger=$(loginctl show-user "$alia_uid" --property=Linger --value 2>/dev/null || true)
-          if [ "$alia_linger" != yes ]; then alia_linger=no; fi
-          echo "previous_linger=$alia_linger" >> "$GITHUB_OUTPUT"
-          sudo loginctl enable-linger "$alia_uid"
-          sudo systemctl start "user@$alia_uid.service"
-          echo "GETITTAXED_ALIA_USER_RUNTIME_DIR=/run/user/$alia_uid" >> "$GITHUB_ENV"
-          XDG_RUNTIME_DIR="/run/user/$alia_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$alia_uid/bus" systemctl --user show-environment > /dev/null
+          python scripts/windows_runtime.py requirements --architecture "$ARCHITECTURE" --requirements engine/requirements.txt --output artifacts/acceptance-build-requirements.txt
+          python -m pip install -r artifacts/acceptance-build-requirements.txt -r engine/requirements-dev.txt
       - name: Ensure Windows installer compiler
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           if (-not (Test-Path 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe')) { choco install innosetup -y --no-progress }
           ./packaging/test-installer-compile.ps1
       - name: Build and execute the actual Windows installer, desktop and recovery gates
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $options = @{}
-          if ('${{ matrix.architecture }}' -eq 'x86') { $options.AllowCompatibilityHost = $true }
-          ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}' @options
-      - name: Build and execute the actual Linux installer, desktop and recovery gates
-        if: runner.os == 'Linux'
-        run: xvfb-run -a -s '-screen 0 1600x1000x24' python packaging/build-posix.py --platform '${{ matrix.platform }}' --output artifacts
+          ./packaging/build.ps1 -Architecture '${{ matrix.architecture }}'
       - name: Bind exact native artifacts to the candidate source
         shell: bash
         run: python scripts/acceptance_artifacts.py finalize --directory artifacts --stamp artifacts/acceptance-version-stamp.json --platform '${{ matrix.platform }}'
@@ -160,9 +123,4 @@ jobs:
             artifacts/portable-integrity.json
             artifacts/update-validation.json
             artifacts/alia-installed.json
-            artifacts/posix-build.json
-            artifacts/installer-validation.json
             artifacts/installed-demo/desktop-integration.json
-      - name: Restore the runner's prior user-manager choice
-        if: ${{ always() && runner.os == 'Linux' && steps.alia-user-service.outputs.previous_linger == 'no' }}
-        run: sudo loginctl disable-linger "$(id -u)"
