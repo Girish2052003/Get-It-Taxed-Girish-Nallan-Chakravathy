@@ -1,0 +1,135 @@
+name: Distribute the verified Windows 0.9.0 build with open acceptance findings
+on:
+  push:
+    branches: [main]
+    paths: ['updates/reports/0.9.0-distribution.md']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-stable-update
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.actor == 'Girish2052003'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERIFIED: 51998fe04251007aaa4ccd0e84ffa3272b649868
+      DECISION: updates/reports/0.9.0-distribution.md
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+      - name: Require only the release job and the exact distribution decision on top of the verified main
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~2)" = "$VERIFIED"
+          test "$(git diff --name-only HEAD~2 HEAD~1)" = .github/workflows/distribute-verified-090.yml
+          test "$(git diff --name-only HEAD~1 HEAD)" = "$DECISION"
+          echo "211722aa37e0b4580feae639b7eee88bc72332a97f2bdb6294ff4db11ad96f4e  $DECISION" | sha256sum -c -
+          python3 scripts/delete_merged_branches.py --tested-main "$GITHUB_SHA" --require-only-main
+      - name: Recover signed updates and receipts from the same successful production verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for name in authenticated-update Verified-upgrade-readiness native-package-evidence-x64 native-package-evidence-arm64; do
+            gh run download 50070573966 --name "$name" --dir tested
+          done
+          gh release download v0.9.0 --pattern installed-assessment.json --dir tested
+      - name: Publish only the verified draft and its two production packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONPATH: scripts
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          from publish_release_evidence import validate_receipt
+          from release_readiness_090 import assess
+
+          source = '18e1e06833c92fc77c62ca88230eb873cd2d6e32'
+          repo = os.environ['GITHUB_REPOSITORY']
+          tested = Path('tested')
+          tag = 'v0.9.0'
+
+          def gh(*args):
+              return subprocess.check_output(['gh', *args], text=True)
+
+          def api(path):
+              return json.loads(gh('api', 'repos/' + repo + '/' + path))
+
+          def digest(path):
+              with path.open('rb') as f:
+                  return 'sha256:' + hashlib.file_digest(f, 'sha256').hexdigest()
+
+          for run_id, commit, count in [(50048322291, source, 22), (50048375103, source, 3),
+                                         (50070573966, os.environ['VERIFIED'], 8)]:
+              path = f'actions/runs/{run_id}'
+              run = api(path)
+              assert run['head_sha'] == commit and run['conclusion'] == 'success'
+              jobs = api(path + '/jobs?per_page=100')
+              assert jobs['total_count'] == len(jobs['jobs']) == count
+              assert all(j['conclusion'] == 'success' for j in jobs['jobs'])
+
+          expected = {'commit': source, 'run': 50048322291, 'ready': False, 'open': [
+              'Earlier product requirements remain open.',
+              'Independent same-period financial acceptance is missing.',
+              'win-arm64 needs a real ChatGPT Desktop trial.',
+              'win-x64 needs a real ChatGPT Desktop trial.']}
+          assert assess(tested, Path('publisher/v0.9.0/observations.json')) == expected
+          assert json.loads((tested / 'readiness-090.json').read_text()) == expected
+
+          receipts = ['previous-upgrade-validation.json', 'v06-requirements-release.json',
+                      'native-package-x64.json', 'native-package-arm64.json']
+          for name in receipts:
+              validate_receipt(tested / name, '0.9.0')
+          assert json.loads((tested / receipts[1]).read_bytes())['source']['git_head'] == source
+
+          feed = Path('publisher/v0.9.0/feed.json')
+          assert digest(feed) == 'sha256:90098f44edae42067992b1def8750303af0198d5239fea041287775a5ae93866'
+          packages = {'win-x64': 'GetItTaxed-0.9.0.gitu', 'win-arm64': 'GetItTaxed-0.9.0-Windows-arm64.gitu'}
+          for platform, name in packages.items():
+              record = json.loads(feed.read_bytes())['releases'][platform]['release']
+              assert record['download_url'] == f'https://github.com/{repo}/releases/download/{tag}/{name}'
+              receipt = json.loads((tested / ('native-package-' + platform[4:] + '.json')).read_bytes())
+              assert receipt['native_execution'] and receipt['sha256'] == record['sha256']
+              assert digest(tested / name) == 'sha256:' + record['sha256']
+          additions = {name: digest(tested / name) for name in [*packages.values(), *receipts, 'readiness-090.json']}
+
+          def check_release(draft, complete):
+              release = api('releases/486407299')
+              assert release['tag_name'] == tag and release['target_commitish'] == source
+              assert release['draft'] is draft and not release['prerelease']
+              assets = {x['name']: x['digest'] for x in release['assets'] if x['state'] == 'uploaded'}
+              assert len(assets) == len(release['assets'])
+              base = {n: h for n,h in assets.items() if n not in additions}
+              identity = json.dumps(base, sort_keys=True, separators=(',', ':')).encode()
+              assert len(base) == 63 and hashlib.sha256(identity).hexdigest() == '03a86cb0828f2dd5efa0e35b9dddec32fa157e0668d63e4677ba746c4651b4d4'
+              for name in ('installed-assessment.json', 'BUILD-RECEIPT.txt', 'SHA256SUMS.txt'):
+                  assert base[name] == digest(tested / name)
+              for name, value in additions.items():
+                  if complete or name in assets:
+                      assert assets[name] == value
+              return release['body'], assets
+
+          body, assets = check_release(True, False)
+          assert api('git/matching-refs/tags/v0.9.0') == []
+          for name in additions:
+              if name not in assets:
+                  gh('release', 'upload', tag, str(tested / name))
+          assert check_release(True, True)[0] == body
+          notice = ('**Open acceptance checks**  Verify reports against source records before relying on them. '
+                    'Independent financial reconciliation and signed-in ChatGPT Desktop trials on x64 and ARM64 remain open. '
+                    'Checks covered 172 of 177 operations on both platforms. Five stay on the desktop. '
+                    f'[Distribution decision and evidence](https://github.com/{repo}/blob/main/updates/reports/0.9.0-distribution.md)')
+          title, rest = body.split('\n', 1)
+          Path('release.md').write_text(title + '\n\n' + notice + '\n' + rest)
+          subprocess.run(['python3', 'scripts/delete_merged_branches.py', '--tested-main', os.environ['GITHUB_SHA'],
+                          '--require-only-main'], check=True)
+          gh('release', 'edit', tag, '--draft=false', '--prerelease=false', '--latest', '--notes-file', 'release.md')
+          assert notice in check_release(False, True)[0]
+          assert api('git/ref/tags/' + tag)['object']['sha'] == source
+          print('Verified all 70 public assets and the exact 0.9.0 tag. Feed activation is a separate step.')
+          PY
