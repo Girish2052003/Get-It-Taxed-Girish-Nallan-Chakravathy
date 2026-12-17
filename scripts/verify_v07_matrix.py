@@ -389,7 +389,7 @@ def check_update(platform, data):
 
 def native_control_evidence(read, sha, run, platform, ml, suite):
     """Add independent native postconditions without double-counting the platform suite."""
-    from paired_ollama import REQUIRED, TEST_MODEL
+    from paired_ollama import REQUIRED, RUNTIME_OPERATIONS, TEST_MODEL
     runtime = read("Native-model-evidence-" + platform, "managed-runtime-validation.json")
     fields(runtime, passed=True, platform=platform, controller_execution_mode="native",
            isolated_runtime_removed=True, owned_servers_exited=True, owned_runners_exited=True)
@@ -404,7 +404,21 @@ def native_control_evidence(read, sha, run, platform, ml, suite):
            loaded_model_digest=observed["models.local.import"]["model_digest"])
     fields(observed["models.local.stop"], port_closed=True)
     digest(observed["guide.ask"]["response_sha256"])
-    verified = set(observed)
+    installation = runtime["paired_installation"]
+    demand(set(installation) == RUNTIME_OPERATIONS, "Runtime repair evidence is incomplete")
+    for item in installation.values():
+        fields(item, archive_sha256=digest(runtime["runtime"]["archive_sha256"]),
+               verified_files=runtime["runtime"]["retained_files"])
+    verified = set(observed) | RUNTIME_OPERATIONS
+    checks = {"models.local.pull":paired["registry_download"], "models.acceptance.start":paired["sample"]}
+    if checks["models.local.pull"]["passed"]:
+        fields(checks["models.local.pull"], passed=True, state="completed")
+        digest(checks["models.local.pull"]["model_digest"])
+        verified.add("models.local.pull")
+    if checks["models.acceptance.start"]["passed"]:
+        fields(checks["models.acceptance.start"], passed=True, reports=2, verified_cells=20,
+               mode="agentic", status="verified")
+        verified.add("models.acceptance.start")
     if platform in ml["encoder_platforms"]:
         asset = read("ML-receipts-" + platform, "paired-asset-evaluation-" + platform + ".json")
         fields(asset, source_commit=sha, run=run, passed=True, offline=True, worker_isolated=True,
@@ -417,7 +431,7 @@ def native_control_evidence(read, sha, run, platform, ml, suite):
     eligible = {name for name, row in suite["operations"].items() if row["visibility"]["paired"]}
     checked = {name for name, row in suite["operations"].items() if row["checked"]}
     demand(verified <= eligible and checked <= eligible, "Native trial names an unavailable operation")
-    return {"native_checks":sorted(verified), "additional":sorted(verified - checked),
+    return {"external_trials":checks, "native_checks":sorted(verified), "additional":sorted(verified - checked),
             "combined_checked":len(verified | checked), "pending":sorted(eligible - verified - checked)}
 
 

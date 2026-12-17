@@ -489,8 +489,11 @@ public partial class MainWindow
 
             await ExerciseRecommendationDraftAsync();
             evidence["recommendation_preserved_drafts"] = true;
-            LearningRequire(behaviorVisibleActions.Length > 0 && behaviorSuggestion.Number("actions_performed", -1) == 0,
-                "Existing-page suggestions were absent or performed an action without a click.");
+            LearningRequire(behaviorVisibleActions.Length > 0,
+                $"No existing-page suggestions were shown. Enabled={behaviorEnabled}, personalization={behaviorPersonalization}, " +
+                $"pending={behaviorNeedsSuggestions}, reading={behaviorReading}, decision={behaviorSuggestion.Text("decision_id").Length == 64}.");
+            LearningRequire(behaviorSuggestion.Number("actions_performed", -1) == 0,
+                "The suggestion receipt did not confirm zero actions before a click.");
             LearningRequire(!behaviorSuggestion.Flag("learned"), "A fresh user session claimed evaluated personalization without independent training groups.");
             evidence["cold_start_suggestions_are_honest_and_advisory"] = true;
             string suggestion = behaviorVisibleActions[0];

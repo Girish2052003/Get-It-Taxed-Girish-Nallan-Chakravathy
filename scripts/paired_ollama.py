@@ -55,6 +55,77 @@ def closed(port):
         return test.connect_ex(("127.0.0.1", port)) != 0
 
 
+RUNTIME_OPERATIONS = {"models.local.runtime.install", "models.local.runtime.download", "models.local.runtime.import"}
+
+
+def prepare_runtime(data_dir, manager, remaining):
+    """Use the ordinary paired controller on this gate's fresh Windows installation.
+
+    Retain one previously verified archive for the offline restore. The workflow
+    supplies only the metadata token to the manager, never to the paired client.
+    """
+    require(not (data_dir / "audit.db").exists() and not manager.state.get("runtime"),
+            "The native installation check requires a fresh disposable profile.")
+    with tempfile.TemporaryDirectory(prefix="runtime-input-", dir=data_dir.parent) as temp:
+        archive = Path(temp).resolve() / "publisher.zip"
+        app = Application(data_dir, recover=False)
+        app.local_models.close()
+        app.local_models = manager
+        control = Control(app, {"confirmed": True, "full_control": True, "share_results": True,
+                                "autonomous": True, "source_path": str(archive.parent)},
+                          lambda: not manager.closed and remaining() > 0, lambda *_: False)
+        proof = {}
+
+        def admit(action, **params):
+            operation = "models.local.runtime." + action
+            ticket = control.call("execute", {"operation": operation, "parameters": params})
+            manager.thread.join(timeout=remaining())
+            status = manager.status(probe=False)
+            job = status["job"]
+            require(job["id"] == ticket["job_id"] and job["state"] == "completed",
+                    "Native paired runtime " + action + " did not finish: " + job["state"])
+            runtime = status["runtime"]
+            require(runtime["origin"] == "official Ollama release" and runtime["publisher_checksum_supplied"]
+                    and runtime["archive_sha256"] == sha256(archive) and runtime["files"],
+                    "Publisher provenance was lost after runtime " + action)
+            root = Path(runtime["directory"]).resolve()
+            require(root.parent == (manager.directory / "runtimes").resolve()
+                    and root == Path(runtime["directory"]) and not root.is_symlink(),
+                    "Unexpected fixture installation directory.")
+            for row in runtime["files"]:
+                file = (root / row["path"]).resolve()
+                require(file.is_relative_to(root) and sha256(file) == row["sha256"],
+                        "Installed image differs from the accepted runtime.")
+            proof[operation] = {"archive_sha256":runtime["archive_sha256"], "verified_files":len(runtime["files"])}
+            return runtime
+
+        # Observe the actual authenticated client download. Do not supply
+        # transport responses or alter the archive, origin or checksum.
+        original = manager._download
+        def retain(url, target, expected, *args, **kwargs):
+            result = original(url, target, expected, *args, **kwargs)
+            os.link(target, archive)
+            return result
+        try:
+            manager._download = retain
+            try:
+                first = admit("install")
+            finally:
+                del manager._download
+            # This runner owns the new, closed fixture. Exercise recovery
+            # after loss of those files and avoid keeping three GPU runtimes.
+            shutil.rmtree(first["directory"])
+            second = admit("download", url=first["archive_url"], sha256=first["archive_sha256"])
+            require(first["archive_url"] == second["archive_url"], "The approved release URL changed.")
+            shutil.rmtree(second["directory"])
+            third = admit("import", path=str(archive), sha256=first["archive_sha256"])
+            require(third["archive_url"] == first["archive_url"] and third["files"] == first["files"],
+                    "The restored runtime differs from its original measured files.")
+            return proof
+        finally:
+            app.shutdown()
+
+
 class Trial:
     def __init__(self, app, source, remaining, receipt):
         self.app, self.manager = app, app.local_models
@@ -212,6 +283,70 @@ class Trial:
                 "An observed inference process or owned port survived explicit stop.")
         self.checked("models.local.stop", port_closed=True, retained_processes_exited=len(processes))
 
+    def sample(self):
+        # A real model may be unable to solve this task. Preserve every partial
+        # outcome. Never count the returned run ID as a solved audit.
+        result = self.receipt["sample"] = {"passed": False, "status": "unavailable"}
+        before = self.app.store.get()
+        try:
+            settings = self.app.store.get()
+            profile, = settings["profiles"]
+            profile.update(max_output_tokens=2048, timeout_seconds=90)
+            profile["extra_body"]["options"]["num_ctx"] = 8192
+            self.app.store.save(settings)
+            run = self.call("models.acceptance.start")["run_id"]
+            deadline = time.monotonic() + min(self.remaining(), 150)
+            while run in self.app.active and time.monotonic() < deadline:
+                time.sleep(.2)
+            if run in self.app.active:
+                self.call("audit.cancel", run_id=run)
+                deadline = time.monotonic() + min(self.remaining(), 60)
+                while run in self.app.active and time.monotonic() < deadline:
+                    time.sleep(.2)
+            report = self.call("run.details", run_id=run)
+            result.update(status=report["status"], verified_cells=report["summary"].get("verified_cells", 0),
+                          reports=len(report.get("reports", [])), mode=report.get("execution_mode"))
+            result["passed"] = (report["run_id"] == run and report["invocation_active"] is False
+                                and result["mode"] == "agentic" and result["status"] == "verified"
+                                and result["verified_cells"] == 20 and result["reports"] == 2)
+        except Exception as exc:
+            result.update(passed=False, error_type=type(exc).__name__)
+        finally:
+            require(not self.app.active, "The model sample did not stop safely.")
+            self.app.store.save(before)
+
+    def registry_download(self):
+        # This separate download only inspects the resulting registry entry.
+        # Never run the downloaded model. Inference uses only the pinned fixture.
+        name = "qwen3:0.6b"
+        result = self.receipt["registry_download"] = {"passed": False, "model": name}
+        settings = self.app.store.get()
+        offline(settings)
+        require(not settings["profiles"], "Expected an empty provider profile.")
+        try:
+            self.app.store.save({**settings, "network_mode":"online"})
+            operation = "models.local.pull"
+            ticket = self.control.call("execute", {"operation":operation, "parameters":{"model":name}})
+            self.manager.thread.join(timeout=min(self.remaining(), 180))
+            if self.manager.thread.is_alive():
+                self.control.call("execute", {"operation":"models.local.cancel"})
+                self.manager.thread.join(timeout=min(self.remaining(), 70))
+            job = self.manager.status(probe=False)["job"]
+            result["state"] = job["state"]
+            if job["state"] != "completed":
+                result["error_type"] = job.get("error_type")
+            if job["id"] == ticket["job_id"] and job["state"] == "completed":
+                row, = self.manager._http("GET", "/api/tags")["models"]
+                digest = job["result"]["digest"]
+                require(row["name"] == name == job["result"]["model"] and row["digest"] == digest
+                        and re.fullmatch("[0-9a-f]{64}", digest), "Pulled manifest mismatch.")
+                result.update(passed=True, model_digest=digest)
+        except Exception as exc:
+            result.update(passed=False, error_type=type(exc).__name__)
+        finally:
+            require(not self.manager.is_busy, "The model download did not stop safely.")
+            self.app.store.save(settings)
+
     def exercise(self, stack, host, port, runtime, model_file):
         server, models = self.start(stack, host, port, runtime)
         require(not models, "The disposable runtime already has models.")
@@ -241,6 +376,7 @@ class Trial:
         require(runners, "No retained native inference runner was observed.")
         self.receipt["runners"] = runners
         # Windows can deny deletion while the runner maps the weights.
+        self.sample()
         self.stop(port, [server, *children])
         server, models = self.start(stack, host, port, runtime)
         require([(m["name"], m["digest"]) for m in models] == [(MODEL, digest)],
@@ -252,6 +388,7 @@ class Trial:
                 and not self.manager._http("HEAD", "/api/blobs/sha256:" + TEST_MODEL["sha256"])["exists"],
                 "Approved removal did not clear the disposable model and its blob.")
         self.checked("models.local.delete", absent_from_inventory=True, blob_removed=True)
+        self.registry_download()
         self.stop(port, [server])
         entries = self.call("control.log", limit=200)["entries"]
         completed = {e["operation"] for e in entries if e["event"] == "completed"}
@@ -259,14 +396,15 @@ class Trial:
                 "The operation receipt or the application activity history is incomplete.")
 
 
-def verify_paired(data_dir, model_path, port, archive_sha256, remaining, receipt):
+def verify_paired(data_dir, model_path, port, archive_sha256, remaining, receipt, *, prepared=None):
     """Run only inside the opt-in native gate, after its first successful shutdown."""
     host = architecture_info()
     require(os.name == "nt" and host["system"] == "Windows" and host["native_arch"] in {"x64", "arm64"}
             and host["process_arch"] == host["native_arch"] and host["emulated"] is False,
             "Paired native validation requires native Windows x64 or ARM64.")
     data_dir, model_path = Path(data_dir).resolve(), Path(model_path).resolve()
-    require(not (data_dir / "audit.db").exists() and (data_dir / "settings.json").is_file()
+    require((not (data_dir / "audit.db").exists() or set(prepared or {}) == RUNTIME_OPERATIONS)
+            and (data_dir / "settings.json").is_file()
             and closed(port), "Expected an unused smoke profile and a closed test port.")
     receipt.update(kind="native Windows Control.call via offline managed Ollama", passed=False,
                    commit=os.environ.get("GITHUB_SHA"), run=os.environ.get("GITHUB_RUN_ID"),

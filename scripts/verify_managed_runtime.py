@@ -166,7 +166,12 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
             available.bind(("127.0.0.1", 0))
             port = available.getsockname()[1]
         manager.configure_endpoint("http://127.0.0.1:" + str(port))
-        run_job("runtime.install", {})
+        if paired_control:
+            from scripts.paired_ollama import prepare_runtime
+            receipt["paired_installation"] = prepare_runtime(data_dir, manager, remaining)
+            open_manager(store)
+        else:
+            run_job("runtime.install", {})
         runtime = manager.status(probe=False)["runtime"]
         receipt["runtime"] = {key: runtime[key] for key in (
             "archive_sha256", "archive_url", "release_tag", "publisher_checksum_supplied",
@@ -333,8 +338,9 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
         if paired_control:
             from scripts.paired_ollama import verify_paired
             extra = receipt["paired_control"] = {"passed": False}
-            verify_paired(data_dir, model_path, port, runtime["archive_sha256"], remaining, extra)
-            receipt["total_inference_requests"] = receipt["inference_requests"] + extra["inference_responses"]
+            verify_paired(data_dir, model_path, port, runtime["archive_sha256"], remaining, extra,
+                          prepared=receipt["paired_installation"])
+            receipt["connection_and_guide_inference_requests"] = receipt["inference_requests"] + extra["inference_responses"]
             checked("Paired control postconditions verified on native Ollama",
                     operations=len(extra["verified"]), additional_inferences=extra["inference_responses"])
         receipt["passed"] = True
