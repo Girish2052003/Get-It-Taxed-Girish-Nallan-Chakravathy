@@ -7,7 +7,7 @@ CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
 CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 5, "control_authorization": 20,
            "personal_marketplace": 15, "desktop_plugin": 9, "assistant_marketplace_probe": 3,
            "plugin_lifecycle": 9, "session_files": 2, "control_extensions": 7,
-           "paired_models": 4, "paired_ocr": 1, "paired_loopback_delivery": 4, "paired_provisioning_cancel": 1,
+           "paired_models": 4, "paired_ocr": 1, "paired_supplements": 6, "paired_loopback_delivery": 4, "paired_provisioning_cancel": 1,
            "paired_ollama_offline": 9, "paired_updates": 5, "control_workflows": 18, "control_reads": 8, "paired_evidence": 7, "measure_control_coverage": 7,
            "automatic_updates": 9, "windows_64_delivery": 2, "feedback_connections": 5}
 CHECKS = {**ENGINE, **CONTROL}

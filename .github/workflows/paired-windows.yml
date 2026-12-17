@@ -1,8 +1,6 @@
 name: Additional paired Windows trials
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['publisher/**', 'updates/**', 'docs/screenshots/**']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +11,7 @@ jobs:
   large-model:
     name: Paired Qwen3 4B financial trial (${{ matrix.architecture }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 75
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +38,7 @@ jobs:
       - name: Test full agentic planning and independently check the saved synthetic reports
         env:
           GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
-        run: python -B scripts/verify_paired_financial_windows.py --evidence artifacts/paired-financial-qwen3-4b-${{ matrix.architecture }}.json --timeout-seconds 3600
+        run: python -B scripts/verify_paired_financial_windows.py --evidence artifacts/paired-financial-qwen3-4b-${{ matrix.architecture }}.json --timeout-seconds 8100
       - name: Retain the actual result even when the audit is incomplete
         if: always()
         uses: actions/upload-artifact@v4

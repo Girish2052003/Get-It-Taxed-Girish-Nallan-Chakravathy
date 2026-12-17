@@ -27,7 +27,7 @@ from getittaxed.architecture import architecture_info
 from getittaxed.config import DEFAULTS
 from getittaxed.local_models import LocalModelManager
 from getittaxed.service import Application
-from scripts.financial_local_model import (INFERENCE, LIMITS, MODELS, DiagnosticError,
+from scripts.financial_local_model import (INFERENCE, LIMITS as BASE_LIMITS, MODELS, DiagnosticError,
                                            accepted, audit_evidence, require)
 from scripts.paired_ollama import Trial, closed, offline
 from scripts.source_identity import capture, require_current, sha256
@@ -37,6 +37,11 @@ from scripts.windows_process_probe import SOURCES, observe_descendant_processes,
 
 PIN = MODELS["qwen3-4b"]
 MODEL = "getittaxed-paired-financial:qwen3-4b"
+# Give the larger model the application's normal full-run window. The
+# unchanged per-request, task, call, token and repair ceilings still apply.
+LIMITS = {**BASE_LIMITS, "run_timeout_seconds": max(BASE_LIMITS["run_timeout_seconds"],
+                                                  DEFAULTS["run_timeout_seconds"])}
+MAX_TRIAL_SECONDS = 8100
 INSTALL = "models.local.runtime.install"
 SAMPLE = "models.acceptance.start"
 REQUIRED = {INSTALL, "models.local.start", "models.local.import", "models.local.use",
@@ -127,12 +132,13 @@ def collect_sample(trial, result):
     """Reconcile the paired result with the one run and its on-disk evidence."""
     result["phase"] = "paired_financial_sample"
     require(not trial.call("history.list")["runs"], "unexpected_audit_history")
-    trial.sample()
+    trial.sample(run_seconds=LIMITS["run_timeout_seconds"])
     saved, = trial.call("history.list")["runs"]
     audit = result["audit"] = audit_evidence(trial.app, saved["run_id"])
     sample = trial.receipt["sample"]
     result["bound_profile"] = sample.get("profile_match") is True
-    require(saved["status"] == audit["status"] == sample["status"]
+    require(sample["budget_seconds"] == LIMITS["run_timeout_seconds"]
+            and saved["status"] == audit["status"] == sample["status"]
             and sample.get("independent_check") == audit["independent_check"]
             and sample.get("observed_responses") == len(audit["responses"])
             and trial.receipt["calls"].count(SAMPLE) == 1, "paired_result_mismatch")
@@ -259,16 +265,18 @@ def run(result, timeout, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--timeout-seconds", type=int, default=3600)
+    parser.add_argument("--timeout-seconds", type=int, default=MAX_TRIAL_SECONDS,
+                        help="Outer deadline including provisioning and cleanup, in seconds.")
     args = parser.parse_args()
-    if not 120 <= args.timeout_seconds <= 3600 or args.evidence.suffix != ".json":
-        parser.error("Choose a fresh JSON receipt and a budget of 120 to 3600 seconds.")
+    if not 120 <= args.timeout_seconds <= MAX_TRIAL_SECONDS or args.evidence.suffix != ".json":
+        parser.error(f"Choose a fresh JSON receipt and a budget of 120 to {MAX_TRIAL_SECONDS} seconds.")
     token = os.environ.pop("GETITTAXED_TEST_GITHUB_TOKEN", None) or None
     result = {"schema": 1, "kind": "optional_paired_native_windows_financial_qwen3_4b",
               "entry_point": "Control.call", "operation": SAMPLE, "desktop_transport_tested": False,
               "synthetic_only": True, "chatgpt_ui_tested": False, "customer_financial_acceptance": False,
               "product_defaults_changed": False, "remote_ai_allowed": False, "authored_audit_plan_used": False,
               "model": PIN, "limits": LIMITS, "inference_settings": INFERENCE,
+              "outer_timeout_seconds": args.timeout_seconds,
               "process_measurement_sources": SOURCES, "passed": False, "phase": "preflight",
               "started_utc": datetime.now(timezone.utc).isoformat(), "paired_control": {"passed": False}}
     args.evidence.parent.mkdir(parents=True, exist_ok=True)

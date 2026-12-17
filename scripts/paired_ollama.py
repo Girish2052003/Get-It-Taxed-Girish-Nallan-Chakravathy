@@ -283,22 +283,29 @@ class Trial:
                 "An observed inference process or owned port survived explicit stop.")
         self.checked("models.local.stop", port_closed=True, retained_processes_exited=len(processes))
 
-    def sample(self):
+    def sample(self, *, run_seconds=None):
         # A real model may be unable to solve this task. Preserve every partial
         # outcome. Never count the returned run ID as a solved audit.
         from scripts.financial_local_model import LIMITS, INFERENCE, audit_evidence
+        from getittaxed.config import DEFAULTS
+        limits = LIMITS.copy()
+        if run_seconds is not None:
+            maximum = max(limits["run_timeout_seconds"], DEFAULTS["run_timeout_seconds"])
+            if type(run_seconds) is not int or not 1 <= run_seconds <= maximum:
+                raise ValueError(f"Choose a sample run budget of 1 to {maximum} whole seconds.")
+            limits["run_timeout_seconds"] = run_seconds
         result = self.receipt["sample"] = {"passed": False, "status": "unavailable",
-                                         "budget_seconds": LIMITS["run_timeout_seconds"]}
+                                         "budget_seconds": limits["run_timeout_seconds"]}
         before = self.app.store.get()
         try:
             settings = self.app.store.get()
             profile, = settings["profiles"]
-            settings.update(LIMITS)
+            settings.update(limits)
             profile.update(INFERENCE)
             settings = self.app.store.save(settings)
             offline(settings)
             run = self.call("models.acceptance.start")["run_id"]
-            deadline = time.monotonic() + min(self.remaining(), LIMITS["run_timeout_seconds"] + 45)
+            deadline = time.monotonic() + min(self.remaining(), limits["run_timeout_seconds"] + 45)
             while run in self.app.active and time.monotonic() < deadline:
                 time.sleep(.5)
             if run in self.app.active:
@@ -313,7 +320,7 @@ class Trial:
             audit = audit_evidence(self.app, run)
             live = self.app.record(run)
             matched = all(live["settings"][k] == settings[k] for k in (
-                "roles", "profiles", "network_mode", "allow_remote_ai", *LIMITS))
+                "roles", "profiles", "network_mode", "allow_remote_ai", *limits))
             responses = audit["responses"]
             roles = sorted({row["role"] for row in responses if row["protocol"] == "ollama"
                      and row["completion_state"] == "complete" and row["usage"].get("output_tokens", 0) > 0})

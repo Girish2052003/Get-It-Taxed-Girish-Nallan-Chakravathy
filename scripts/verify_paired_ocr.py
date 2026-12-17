@@ -139,6 +139,7 @@ def main():
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         if args.hosted_native_ocr:
             require(head == os.environ.get("GITHUB_SHA"), "Unexpected source revision.")
+        receipt["run"] = os.environ.get("GITHUB_RUN_ID")
         receipt["code_identity"] = {"git_head": head, "test_sha256": checksum(
             ROOT / "engine" / "tests" / "test_paired_ocr.py")}
         host = architecture_info()

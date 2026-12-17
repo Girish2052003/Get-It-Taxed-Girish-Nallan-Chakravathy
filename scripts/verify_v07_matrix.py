@@ -387,7 +387,7 @@ def check_update(platform, data):
     return {"same_version_test": True, "publisher_upgrade_tested": False, "launcher_sha256":digest(data["launcher_sha256"])}
 
 
-def native_control_evidence(read, sha, run, platform, ml, suite):
+def native_control_evidence(read, sha, run, platform, ml, suite, source):
     """Add independent native postconditions without double-counting the platform suite."""
     from paired_ollama import REQUIRED, RUNTIME_OPERATIONS, TEST_MODEL
     runtime = read("Native-model-evidence-" + platform, "managed-runtime-validation.json")
@@ -432,10 +432,14 @@ def native_control_evidence(read, sha, run, platform, ml, suite):
         fields(asset["qualification"], passed=True, probes=3, correct=3, financial_authority=False,
                semantic_quality_established=False, asset_sha256=ml["model_content_sha256"])
         verified.add(asset["operation"])
+    from paired_supplements import supplemental
+    additional_trials, trial_details = supplemental(read, sha, run, platform, source)
+    verified.update(additional_trials)
     eligible = {name for name, row in suite["operations"].items() if row["visibility"]["paired"]}
     checked = {name for name, row in suite["operations"].items() if row["checked"]}
     demand(verified <= eligible and checked <= eligible, "Native trial names an unavailable operation")
-    return {"external_trials":checks, "native_checks":sorted(verified), "additional":sorted(verified - checked),
+    return {"supplemental":trial_details, "supplemental_checked":sorted(additional_trials),
+            "external_trials":checks, "native_checks":sorted(verified), "additional":sorted(verified - checked),
             "combined_checked":len(verified | checked), "pending":sorted(eligible - verified - checked)}
 
 
@@ -475,7 +479,7 @@ def review(directory, sha, run):
         folder = "Windows-regression-log-" + platform.removeprefix("win-")
         measured = read(folder, "control-coverage.json")
         controls[platform] = validate_receipt(measured, read(folder, "platform-tests.json"), sha, run, platform)
-        native_control[platform] = native_control_evidence(read, sha, run, platform, ml, measured)
+        native_control[platform] = native_control_evidence(read, sha, run, platform, ml, measured, current)
     native, portables = {}, {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
