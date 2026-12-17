@@ -230,13 +230,25 @@ class ManagedWindowsGateTests(unittest.TestCase):
             self.assertEqual((result["native_arch"], result["process_arch"]), ("arm64", "x64"))
             self.assertIs(result["emulated"], True)
 
-    def test_zero_wow64_machine_with_missing_or_unknown_actual_query_cannot_pass(self):
+    @patch("getittaxed.architecture.windows_build_number", return_value=22000)
+    def test_zero_wow64_machine_with_missing_or_unknown_actual_query_cannot_pass(self, _build):
         with ObservedProcess(11) as process:
             self.api.actual_machine_query_ok = False
             with self.assertRaisesRegex(RuntimeError, "architecture|unknown|native"):
                 process.measure(self.path, self.host)
             self.api.actual_machine_query_ok = True
             self.api.actual_machine = 0
+            with self.assertRaisesRegex(RuntimeError, "architecture|unknown|native"):
+                process.measure(self.path, self.host)
+
+    @patch("getittaxed.architecture.windows_build_number", return_value=19045)
+    def test_windows_10_arm64_binds_process_image_to_retained_handle(self, _build):
+        self.api.actual_machine_query_ok = False
+        with ObservedProcess(11) as process:
+            result = process.measure(self.path, self.host)
+            self.assertEqual(result["process_arch"], "arm64")
+            self.assertIn("process_PE", result["source"])
+            self.path.write_bytes(pe_header("x64"))
             with self.assertRaisesRegex(RuntimeError, "architecture|unknown|native"):
                 process.measure(self.path, self.host)
 

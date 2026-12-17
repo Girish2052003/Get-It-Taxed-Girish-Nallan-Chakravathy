@@ -1,5 +1,5 @@
-// Stable Windows launcher. Compiled with the Windows .NET Framework compiler;
-// deliberately lives outside the replaceable app directory and has no audit dependencies.
+// Stable Windows launcher. The x64 build uses the Windows Framework compiler.
+// ARM64 carries its own runtime. Neither launcher depends on the replaceable app directory.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,17 +9,55 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+#if NET10_0_OR_GREATER
+using System.Text.Json;
+#else
 using System.Web.Script.Serialization;
-using System.Windows.Forms;
+#endif
 
 internal static class Launcher
 {
     private static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
     private static readonly string App = Path.Combine(Root, "app");
     private static readonly string Journal = Path.Combine(Root, "update-transaction.json");
-    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     private const string PlatformMarker = "engine/getittaxed/release-platform.txt";
     private static readonly string[] NativeFiles = { "GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll" };
+    private static int WindowsBuild;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint flags);
+
+#if NET10_0_OR_GREATER
+    // Keep the existing protocol's dictionary, array and integer types. Plain
+    // deserialization into object would leave JsonElement values in the journal.
+    private static object ReadValue(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                return value.EnumerateObject().ToDictionary(item => item.Name, item => ReadValue(item.Value), StringComparer.Ordinal);
+            case JsonValueKind.Array: return value.EnumerateArray().Select(ReadValue).ToArray();
+            case JsonValueKind.String: return value.GetString();
+            case JsonValueKind.Number: return value.GetInt64();
+            case JsonValueKind.True: return true;
+            case JsonValueKind.False: return false;
+            case JsonValueKind.Null: return null;
+            default: throw new InvalidDataException("Invalid update metadata.");
+        }
+    }
+
+    private static Dictionary<string, object> ParseObject(string text)
+    {
+        using (var document = JsonDocument.Parse(text))
+            return (Dictionary<string, object>)ReadValue(document.RootElement);
+    }
+
+    private static string ToJson(Dictionary<string, object> value) { return JsonSerializer.Serialize(value); }
+#else
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+    private static Dictionary<string, object> ParseObject(string text) { return Json.Deserialize<Dictionary<string, object>>(text); }
+    private static string ToJson(Dictionary<string, object> value) { return Json.Serialize(value); }
+#endif
 
     // Framework version APIs can report compatibility-mode OS versions.
     // Ask Windows directly, including when started from an extracted ZIP.
@@ -43,12 +81,13 @@ internal static class Launcher
         {
             var os = new NativeWindowsVersion { Size = Marshal.SizeOf(typeof(NativeWindowsVersion)) };
             if (!Environment.Is64BitProcess || RtlGetVersion(ref os) != 0 ||
-                os.Major < 10 || (os.Major == 10 && os.Build < 22621))
+                os.Major < 10 || (os.Major == 10 && os.Build < 10240))
             {
-                if (!silentErrors) MessageBox.Show("Get It Taxed requires 64-bit Windows 11 version 22H2 or later.",
-                    "Get It Taxed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!silentErrors) MessageBoxW(IntPtr.Zero, "Get It Taxed requires 64-bit Windows 10 or Windows 11 on x64 or ARM64.",
+                    "Get It Taxed", 0x10);
                 return 2;
             }
+            WindowsBuild = os.Major == 10 ? os.Build : int.MaxValue;
             int architectureArgument = Array.IndexOf(args, "--architecture");
             if (architectureArgument >= 0)
             {
@@ -66,10 +105,10 @@ internal static class Launcher
                 {
                     architecture["payload_validated"] = false;
                     architecture["validation_error"] = exception.GetType().Name + ": " + exception.Message;
-                    File.WriteAllText(diagnosticPath, Json.Serialize(architecture), new UTF8Encoding(false));
+                    File.WriteAllText(diagnosticPath, ToJson(architecture), new UTF8Encoding(false));
                     throw;
                 }
-                File.WriteAllText(diagnosticPath, Json.Serialize(architecture), new UTF8Encoding(false));
+                File.WriteAllText(diagnosticPath, ToJson(architecture), new UTF8Encoding(false));
                 return 0;
             }
             using (FileStream updateLock = Lock())
@@ -94,8 +133,8 @@ internal static class Launcher
         catch (Exception exception)
         {
             Log("Launch failed: " + exception.GetType().Name + ": " + exception.Message);
-            if (!silentErrors) MessageBox.Show("Get It Taxed could not start or restore its previous installation. Run the installer again to repair the application. Your audit files remain in their separate data folder.",
-                "Get It Taxed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (!silentErrors) MessageBoxW(IntPtr.Zero, "Get It Taxed could not start or restore its previous installation. Run the installer again to repair the application. Your audit files remain in their separate data folder.",
+                "Get It Taxed", 0x10);
             return 2;
         }
     }
@@ -142,6 +181,13 @@ internal static class Launcher
 
     private static Dictionary<string, object> ArchitectureSnapshot()
     {
+#if NET10_0_OR_GREATER
+        // A bundled assembly has no individual file location. Inspect the running apphost.
+        string deployedLauncher = Environment.ProcessPath;
+#else
+        string deployedLauncher = typeof(Launcher).Assembly.Location;
+#endif
+        string launcherArch = PeArchitecture(deployedLauncher);
         string native = "unknown", process = "unknown", source = "unavailable";
         ushort processMachine, nativeMachine;
         object wow64Machine = null, nativeMachineCode = null, explicitMachine = null, machineAttributes = null;
@@ -175,6 +221,16 @@ internal static class Launcher
                 {
                     process = "unknown";
                     source = "IsWow64Process2; explicit ARM64 process-machine query unavailable";
+#if NET10_0_OR_GREATER
+                    // Windows 10 has no ProcessMachineTypeInfo. Require the native
+                    // ARM64 apphost and running CLR to agree with the reported host.
+                    if (WindowsBuild < 22000 && launcherArch == "arm64" &&
+                        RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                    {
+                        process = "arm64";
+                        source = "IsWow64Process2+process_PE+RuntimeInformation.ProcessArchitecture";
+                    }
+#endif
                 }
                 measured = true;
             }
@@ -184,19 +240,21 @@ internal static class Launcher
         {
             SystemInfo info;
             GetNativeSystemInfo(out info);
-            // Microsoft documents that this API may report an emulated x64
-            // machine on ARM64. Never turn its Intel fallback into native proof.
+            // Before Windows 10 1709, IsWow64Process2 was not guaranteed and
+            // Windows did not ship x64 emulation on ARM64. Later hosts must
+            // not use a possibly emulated Intel result as native evidence.
             native = info.Architecture == 12 ? "arm64" : "unknown";
             using (Process current = Process.GetCurrentProcess()) process = PeArchitecture(current.MainModule.FileName);
+            if (WindowsBuild < 16299 && info.Architecture == 9 && process == "x64" && launcherArch == "x64")
+                native = "x64";
             source = "GetNativeSystemInfo+process_PE";
         }
-        string deployedLauncher = typeof(Launcher).Assembly.Location;
         return new Dictionary<string, object> {
             { "system", "Windows" }, { "native_arch", native }, { "process_arch", process },
             { "emulated", native == "unknown" || process == "unknown" ? (object)null : native != process }, { "source", source },
             { "wow64_process_machine", wow64Machine }, { "native_machine", nativeMachineCode },
             { "explicit_process_machine", explicitMachine }, { "machine_attributes", machineAttributes },
-            { "launcher_pe_arch", PeArchitecture(deployedLauncher) }, { "launcher_managed_il", IsManagedIl(deployedLauncher) },
+            { "launcher_pe_arch", launcherArch }, { "launcher_managed_il", IsManagedIl(deployedLauncher) },
             { "runtime_major", Environment.Version.Major }, { "runtime_version", Environment.Version.ToString() }
         };
     }
@@ -324,7 +382,7 @@ internal static class Launcher
     private static Dictionary<string, object> ReadJournal()
     {
         if (new FileInfo(Journal).Length > 1024 * 1024) throw new InvalidDataException("Oversized update journal.");
-        Dictionary<string, object> value = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Journal, Encoding.UTF8));
+        Dictionary<string, object> value = ParseObject(File.ReadAllText(Journal, Encoding.UTF8));
         if (Convert.ToInt32(value["protocol"]) != 1) throw new InvalidDataException("Unsupported launcher protocol.");
         string operation = Convert.ToString(value["operation"]);
         if (operation != "install" && operation != "rollback") throw new InvalidDataException("Unknown update operation.");
@@ -343,7 +401,7 @@ internal static class Launcher
     {
         value["state"] = state;
         string temporary = Journal + ".tmp";
-        byte[] bytes = Encoding.UTF8.GetBytes(Json.Serialize(value));
+        byte[] bytes = Encoding.UTF8.GetBytes(ToJson(value));
         using (FileStream file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
         { file.Write(bytes, 0, bytes.Length); file.Flush(true); }
         if (File.Exists(Journal)) File.Replace(temporary, Journal, null);
@@ -379,7 +437,7 @@ internal static class Launcher
         string manifestFile = Path.Combine(directory, "installed-release.json");
         if (!File.Exists(manifestFile) || Hash(manifestFile) != manifestHash) throw new InvalidDataException("The staged release manifest changed.");
         if (new FileInfo(manifestFile).Length > 16 * 1024 * 1024) throw new InvalidDataException("Oversized release manifest.");
-        var manifest = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(manifestFile, Encoding.UTF8));
+        var manifest = ParseObject(File.ReadAllText(manifestFile, Encoding.UTF8));
         var files = (Dictionary<string, object>)manifest["files"];
         string[] required = { "app/GetItTaxed.Desktop.exe", "app/GetItTaxed.Desktop.dll", "app/GetItTaxed.Desktop.runtimeconfig.json",
             "app/engine/python.exe", "app/engine/python312.dll", "app/engine/python312.zip", "app/engine/python312._pth",

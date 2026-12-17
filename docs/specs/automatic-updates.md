@@ -4,8 +4,8 @@ This contract implements [R50 and R51](requirements.md) and supersedes the earli
 
 ## Eligibility and reach
 
-- Ship Windows x64 and ARM64 for Windows 11 22H2 or newer. Preserve prior release evidence. No new builds go to discontinued platforms or legacy feeds.
-- Migrate once using the 0.9.0 installer. A feed cannot retrofit automatic installation into earlier clients. No wake service or scheduled task runs while the app is closed.
+- Ship x64 and ARM64 for all editions of 64-bit Windows 10 from build 10240 and Windows 11. Preserve prior release evidence. No new builds go to discontinued platforms or legacy feeds.
+- Migrate once using the corrected 0.9.0 installer. An earlier installation of the same version needs this installer for the correction. A feed cannot retrofit automatic installation into earlier clients. No wake service or scheduled task runs while the app is closed.
 - The installed desktop requests maintenance when it connects, then approximately every 15 minutes. A failed transfer retries after approximately one minute while the app is running. Installation probes must never poll a live feed.
 
 ## Trust and data

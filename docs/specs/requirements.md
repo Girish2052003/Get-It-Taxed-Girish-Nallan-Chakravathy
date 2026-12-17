@@ -81,7 +81,11 @@ Implementation and observed acceptance are tracked in [RELEASE-VALIDATION.md](..
 ## 0.9.0 policy effective 17 December 2026
 
 R50 supersedes the earlier platform lists in R03, R41–R43 and R47 for new
-deliveries. Ship Windows x64 and ARM64 only, Windows 11 build 22621 or later.
+deliveries. Ship x64 and ARM64 only. Accept 64-bit Windows 10 starting at
+build 10240 and Windows 11 without filtering by edition. This includes Home,
+Pro, Pro N, Education and Enterprise. The corrected ARM64 launcher carries
+its own runtime. Test the build thresholds separately from actual installation
+on each available system. Record the Windows builds used for testing.
 Retain existing downloads, rollback evidence and old signing pins for recovery.
 The supported transition starts at 0.8.3. Earlier binaries cannot be made
 to poll or install a new version by changing the feed. A retired system gets

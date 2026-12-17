@@ -10,7 +10,7 @@ This extends [the engineering requirements](requirements.md) and [the service pr
 
 | ID | Required behavior | Code and evidence |
 |---|---|---|
-| R50 | Deliver Windows 11 build 22621+ on x64 and ARM64. End new 32-bit, macOS, Linux and older Windows packages. Keep historical recovery evidence. | Installer and startup checks, published release history, test_windows_64_delivery, test_installer_architecture and the native Windows matrix |
+| R50 | Accept Windows 10 from build 10240 and Windows 11 on x64 and ARM64 without an edition filter. Exclude 32-bit Windows, Windows before 10, macOS and Linux from new packages. Keep historical recovery evidence. | Installer and startup checks, published release history, test_windows_64_delivery, test_installer_architecture and the native Windows matrix |
 | R51 | Install future signed updates automatically with no Check or Install click. Wait for idle, retry after an outage, authenticate the exact release, preserve user state, roll back on failed startup. | [Maintenance specification](automatic-updates.md), test_automatic_updates, verify_windows_update, verify_published_upgrade |
 | R52 | Approve a personal connection per user, distinguish a selected audit from app control, require explicit private data consent and support withdrawal. Retain private ZIP export. No public port, hosted API account or API token is needed for local computation. | assistant_connection, control_pipe, test_assistant_connection, test_control_pipe, test_control_authorization |
 | R53 | Connect to the actual desktop or start its installed launcher on demand. Share service state, jobs and saved preferences. Keep earlier ZIP permissions unchanged. | service, control_pipe, MainWindow.AssistantSync, verify_assistant_package |

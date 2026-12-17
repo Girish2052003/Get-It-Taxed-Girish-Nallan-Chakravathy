@@ -29,7 +29,9 @@ internal static class DesktopArchitecture
         bool? emulated;
         ushort? wow64Machine = null, nativeMachineCode = null, explicitMachine = null;
         uint? machineAttributes = null;
-        if (OperatingSystem.IsWindows())
+        // IsWow64Process2 is only guaranteed from Windows 10 version 1709.
+        // Older x64 systems use the runtime's host and process observations below.
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 16299))
         {
             if (!IsWow64Process2(GetCurrentProcess(), out ushort processMachine, out ushort nativeMachine))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
@@ -57,6 +59,14 @@ internal static class DesktopArchitecture
             {
                 process = "unknown";
                 source = "IsWow64Process2; explicit ARM64 process-machine query unavailable";
+                // Windows 10 lacks ProcessMachineTypeInfo. A native CLR is
+                // separate evidence of the architecture of this running process.
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
+                    RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+                {
+                    process = "arm64";
+                    source = "IsWow64Process2+RuntimeInformation.ProcessArchitecture";
+                }
             }
             emulated = native == "unknown" || process == "unknown" ? null : native != process;
         }

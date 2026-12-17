@@ -26,7 +26,7 @@ AppPublisherURL=https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chak
 DefaultDirName={localappdata}\Programs\Get It Taxed
 DefaultGroupName=Get It Taxed
 PrivilegesRequired=lowest
-MinVersion=10.0.22621
+MinVersion=10.0.10240
 #if Int(UniversalInstaller)
 ArchitecturesAllowed=x64os arm64
 ArchitecturesInstallIn64BitMode=x64os arm64
@@ -161,12 +161,10 @@ begin
 end;
 
 function ArchitectureProblem(Architecture: String): String;
-var
-  Version: TWindowsVersion;
 begin
   Result := '';
   if NativeArchitecture = 'unsupported' then
-    Result := 'This installer needs Windows 11 version 22H2 or newer on an x64 or ARM64 computer.'
+    Result := 'This installer needs 64-bit Windows 10 or Windows 11 on an x64 or ARM64 computer.'
   else if (Architecture <> 'x64') and (Architecture <> 'arm64') then
     Result := 'Choose Automatic, x64, or ARM64. This release has no 32-bit application.'
 #if !Int(UniversalInstaller)
@@ -179,18 +177,10 @@ begin
   begin
 #if Int(AllowX64OnArm64)
     if not IsX64Compatible then
-      Result := 'The x64 compatibility application requires Windows 11 with x64 emulation support.';
+      Result := 'This computer cannot run x64 applications in compatibility mode. Choose Automatic to install the native ARM64 application.';
 #else
     Result := 'This release has not enabled the x64 compatibility application on ARM64. Choose the native ARM64 application.';
 #endif
-  end;
-  if (Result = '') and (Architecture = 'arm64') then
-  begin
-    GetWindowsVersionEx(Version);
-    if (Version.Major < 10) or ((Version.Major = 10) and (Version.Build < 22621)) then
-      Result := 'The native ARM64 application requires Windows 11 version 22H2 or newer.'
-    else if not IsDotNetInstalled(net481, 0) then
-      Result := 'The native ARM64 startup component requires Windows .NET Framework 4.8.1. Install the Windows updates for this computer before continuing.';
   end;
 end;
 
@@ -202,30 +192,19 @@ begin
   PayloadArchitecture := ResolveArchitecture(RequestedArchitecture);
   Problem := ArchitectureProblem(PayloadArchitecture);
   Result := Problem = '';
-#if Int(UniversalInstaller) && Int(AllowX64OnArm64)
-  // An interactive user may explicitly choose the compatible x64 build when
-  // the native ARM64 prerequisite is missing. Do not change auto selection or
-  // permit silent installs to fall back to emulation.
-  if not Result and (RequestedArchitecture = 'auto') and not WizardSilent and
-    (NativeArchitecture = 'arm64') and (ArchitectureProblem('x64') = '') then
-    Result := True;
-#endif
   if not Result then
     SuppressibleMsgBox(Problem, mbCriticalError, MB_OK, IDOK);
 end;
 
 procedure InitializeWizard;
 var
-  Introduction, NativeProblem: String;
+  Introduction: String;
 begin
   NativeChoiceIndex := -1;
   CompatibilityChoiceIndex := -1;
   CompatibilityArchitecture := '';
 #if Int(UniversalInstaller)
   Introduction := 'Leave Automatic selected to use the best match for this computer. Choose another option only if you need a specific version.';
-  NativeProblem := ArchitectureProblem(NativeArchitecture);
-  if NativeProblem <> '' then
-    Introduction := NativeProblem + ' Choose Windows x64 below to continue, or install the required Windows updates.';
   ArchitecturePage := CreateInputOptionPage(wpWelcome, 'Choose a version',
     'Which version of Get It Taxed would you like to install?',
     Introduction, True, False);

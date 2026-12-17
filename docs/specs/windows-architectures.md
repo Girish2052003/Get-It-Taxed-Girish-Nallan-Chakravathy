@@ -1,12 +1,16 @@
 # Windows architecture packaging and acceptance
 
-## Payload identity
+## Corrected 0.9.0 installer
+
+The installer, launcher, desktop and update checks accept x64 and ARM64 Windows 10 from build 10240 and Windows 11 without an edition filter. The universal installer selects the native application by default. Windows on ARM can also offer x64 if the OS supports x64 emulation. The ARM64 launcher includes its own runtime, removing the separate .NET Framework 4.8.1 prerequisite. The 0.9.0 build produces no x86 package. Report actual OS builds and execution modes alongside test results. Version checks alone cannot prove compatibility on every system.
+
+## Historical 0.4.0 payload identity
 
 The 0.4.0 candidate build exposes three target payloads: `win-x64`, `win-arm64` and `win-x86`. Each has its own self-contained .NET desktop, architecture-matching Python interpreter, native extension wheels, launcher, manifest and `app/engine/getittaxed/release-platform.txt` identity. The signed manifest covers that identity and every application byte. This package integrity does not enable GitHub immutable releases or restrict changes to Anna's templates, settings, sources, providers or models. ARM32, RISC-V and unlisted operating systems remain unsupported. Implementation, a measured x86 process on x64 Windows, and acceptance on a native 32-bit Windows operating system are separate claims.
 
 `packaging/build.ps1 -Architecture x64|arm64|x86` defaults to x64 for existing build callers. It emits `GetItTaxed-VERSION-Windows-ARCH.zip` and `GetItTaxed-VERSION-Windows-ARCH-Setup.exe`. The separate universal installer packages the exact accepted payloads, selects from the native operating-system architecture and offers only explicitly supported choices. Automatic selection on x64 Windows remains x64; it does not switch an existing user to x86. Updates remain within the installed payload architecture; an architecture migration uses the installer.
 
-Native ARM64 uses an explicitly ARM64 launcher compiled with SDK Roslyn against .NET Framework 4.8.1. A bare AnyCPU launcher is not sufficient evidence: [Microsoft documents that AnyCPU Framework applications can default to x64 emulation](https://devblogs.microsoft.com/visualstudio/how-to-run-net-apps-natively-on-arm64-devices/). The ARM64 installer requires Windows 11 build 22621 or later and Framework 4.8.1. The existing x64 launcher compiler path remains available for the established x64 installation boundary.
+Native ARM64 uses an explicitly ARM64 launcher compiled with SDK Roslyn against .NET Framework 4.8.1. A bare AnyCPU launcher is not sufficient evidence: [Microsoft documents that AnyCPU Framework applications can default to x64 emulation](https://devblogs.microsoft.com/visualstudio/how-to-run-net-apps-natively-on-arm64-devices/). The 0.4.0 ARM64 installer required Windows 11 build 22621 or later and Framework 4.8.1. The existing x64 launcher compiler path remains available for the established x64 installation boundary.
 
 ## Runtime provenance
 

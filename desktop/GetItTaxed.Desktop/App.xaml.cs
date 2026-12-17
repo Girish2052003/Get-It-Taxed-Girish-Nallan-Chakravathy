@@ -19,11 +19,11 @@ public partial class App : Application
         int integrationArgument = Array.IndexOf(args.Args, "--integration-test");
         bool smokeTest = args.Args.Contains("--smoke-test", StringComparer.Ordinal) || integrationArgument >= 0;
         if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
-            !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+            !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 10240))
         {
             // Health probes must return immediately so the launcher can restore the working build.
             if (!smokeTest)
-                MessageBox.Show("Get It Taxed requires Windows 11 version 22H2 or later on x64 or ARM64.",
+                MessageBox.Show("Get It Taxed requires 64-bit Windows 10 or Windows 11 on x64 or ARM64.",
                     "Get It Taxed", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
             return;

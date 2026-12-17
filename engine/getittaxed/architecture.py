@@ -25,6 +25,9 @@ SUPPORTED_PLATFORMS = ESTABLISHED_PACKAGE_TARGETS
 PLATFORM_MARKER = "engine/getittaxed/release-platform.txt"
 NATIVE_PAYLOAD_FILES = ("GetItTaxed.Desktop.exe", "engine/python.exe", "engine/python312.dll")
 _PE_ARCHITECTURES = {0x014c: "x86", 0x8664: "x64", 0xaa64: "arm64"}
+WINDOWS_10_FIRST_BUILD = 10240
+WINDOWS_10_1709_BUILD = 16299
+WINDOWS_11_FIRST_BUILD = 22000
 _MACH_ARCHITECTURES = {0x01000007: "x64", 0x0100000c: "arm64"}
 _ELF_RELEASE_ARCHITECTURES = frozenset({"x86", "x64", "arm64"})
 _LINUX_PROCESS_EXECUTABLE = "/proc/self/exe"
@@ -386,7 +389,44 @@ class ProcessMachineInformation(ctypes.Structure):
                 ("MachineAttributes", ctypes.c_uint32)]
 
 
-def windows_process_architecture(kernel32, process_handle):
+def windows_build_number():
+    """Return a measured Windows 10+ build, or zero when it is unavailable."""
+    try:
+        version = sys.getwindowsversion()
+        # A compatibility manifest can change the version reported to an app.
+        major, _, build = getattr(version, "platform_version", None) or (
+            version.major, version.minor, version.build)
+        if type(major) is int and major >= 10 and type(build) is int and build > 0:
+            return build
+    except (AttributeError, OSError, TypeError, ValueError):
+        pass
+    return 0
+
+
+def _process_pe(executable):
+    try:
+        return pe_architecture(executable) if executable else "unknown"
+    except (ArchitectureError, OSError):
+        return "unknown"
+
+
+def _legacy_windows_architecture(kernel32, executable):
+    info = _SystemInfo()
+    native_query = kernel32.GetNativeSystemInfo
+    native_query.argtypes, native_query.restype = [ctypes.POINTER(_SystemInfo)], None
+    native_query(ctypes.byref(info))
+    process = _process_pe(executable)
+    native = "arm64" if info.architecture == 12 else "unknown"
+    # GetNativeSystemInfo can report Intel under ARM64 emulation. Accept x64
+    # only before Windows 10 1709, when IsWow64Process2 could be absent and
+    # x64 emulation on ARM64 was unavailable. Never mask a failed modern query.
+    if (info.architecture == 9 and process == "x64" and not hasattr(kernel32, "IsWow64Process2")
+            and WINDOWS_10_FIRST_BUILD <= windows_build_number() < WINDOWS_10_1709_BUILD):
+        native = "x64"
+    return native, process, "GetNativeSystemInfo+process_PE"
+
+
+def windows_process_architecture(kernel32, process_handle, *, executable=None):
     """Measure an actual process, including x64 without WOW64 on ARM64.
 
     A zero IsWow64Process2 process machine means no WOW64 namespace, not native
@@ -394,7 +434,9 @@ def windows_process_architecture(kernel32, process_handle):
     https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information
     https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ne-processthreadsapi-machine_attributes
     """
-    query = kernel32.IsWow64Process2
+    query = getattr(kernel32, "IsWow64Process2", None)
+    if query is None:
+        return _legacy_windows_architecture(kernel32, executable)
     query.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
     query.restype = ctypes.c_int
     wow_machine, native_machine = ctypes.c_ushort(), ctypes.c_ushort()
@@ -415,6 +457,11 @@ def windows_process_architecture(kernel32, process_handle):
     except (AttributeError, OSError):
         pass
     if native == "arm64" and wow_machine.value == 0:
+        # ProcessMachineTypeInfo arrived in Windows 11. On Windows 10 the
+        # ARM64 host observation must agree with the running native PE image.
+        if (WINDOWS_10_1709_BUILD <= windows_build_number() < WINDOWS_11_FIRST_BUILD
+                and _process_pe(executable) == "arm64"):
+            return native, "arm64", "IsWow64Process2+process_PE"
         return native, "unknown", "IsWow64Process2; explicit ARM64 process-machine query unavailable"
     # Windows 10 / Server 2022 may lack ProcessMachineTypeInfo. Their native
     # x64 and explicit WOW64 guest observations remain unambiguous.
@@ -428,22 +475,9 @@ def _windows_architecture(kernel32=None, executable=None):
     current = kernel32.GetCurrentProcess
     current.argtypes, current.restype = [], ctypes.c_void_p
     try:
-        return windows_process_architecture(kernel32, current())
+        return windows_process_architecture(kernel32, current(), executable=executable or sys.executable)
     except (AttributeError, OSError):
-        pass
-    # GetNativeSystemInfo can itself report an emulated Intel architecture on
-    # ARM64. Without IsWow64Process2, only an explicit ARM64 result is conclusive;
-    # the running executable's PE header still identifies this process.
-    info = _SystemInfo()
-    native_query = kernel32.GetNativeSystemInfo
-    native_query.argtypes, native_query.restype = [ctypes.POINTER(_SystemInfo)], None
-    native_query(ctypes.byref(info))
-    native = "arm64" if info.architecture == 12 else "unknown"
-    try:
-        process = pe_architecture(executable or sys.executable)
-    except (ArchitectureError, OSError):
-        process = "unknown"
-    return native, process, "GetNativeSystemInfo+process_PE"
+        return _legacy_windows_architecture(kernel32, executable or sys.executable)
 
 
 def _darwin_sysctl_int(name):

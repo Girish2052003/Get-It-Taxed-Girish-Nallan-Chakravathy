@@ -68,7 +68,6 @@ def _kernel32():
     declarations = {
         "OpenProcess": ([ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32], ctypes.c_void_p),
         "CloseHandle": ([ctypes.c_void_p], ctypes.c_int),
-        "IsWow64Process2": ([ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)], ctypes.c_int),
         "QueryFullProcessImageNameW": ([ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)], ctypes.c_int),
         "GetProcessTimes": ([ctypes.c_void_p, *([ctypes.POINTER(FileTime)] * 4)], ctypes.c_int),
         "WaitForSingleObject": ([ctypes.c_void_p, ctypes.c_uint32], ctypes.c_uint32),
@@ -359,13 +358,16 @@ class ObservedProcess:
     def measure(self, expected_executable, host):
         if not self.alive():
             raise RuntimeError("The inference process exited before native identity measurement.")
-        native_name, actual, source = windows_process_architecture(self.kernel, self.handle)
+        # The process handle identifies the executable independently of the
+        # expected path. Older Windows 10 may require its PE machine field.
+        observed, expected = self.image_path(), Path(expected_executable)
+        observed_access, expected_access = _native_file_access(observed), _native_file_access(expected)
+        native_name, actual, source = windows_process_architecture(
+            self.kernel, self.handle, executable=observed_access)
         if native_name not in {"x64", "arm64"} or host.get("native_arch") != native_name:
             raise RuntimeError("The observed process host architecture is unknown or contradicts the native host.")
         if actual not in {"x64", "arm64", "x86"}:
             raise RuntimeError("The actual Windows process architecture is unknown; native execution is unproven.")
-        observed, expected = self.image_path(), Path(expected_executable)
-        observed_access, expected_access = _native_file_access(observed), _native_file_access(expected)
         if not observed_access.samefile(expected_access):
             raise RuntimeError("The executed process image differs from the admitted runtime executable.")
         with observed_access.open("rb") as handle:

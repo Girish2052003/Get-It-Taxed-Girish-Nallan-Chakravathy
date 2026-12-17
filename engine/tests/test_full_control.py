@@ -179,8 +179,17 @@ class SharedControl(unittest.TestCase):
         self.assertEqual(self.app.dispatch("history.list",{})["runs"][0]["run_id"],run)
 
     def test_host_gate(self):
-        for target in ("win-arm64","win-x64"):
-            require_supported_host(target,22621)
-        for target,build in [("linux-x64",30000),("osx-arm64",30000),("win-x86",26100),("win-x64",22000)]:
-            with self.assertRaises(UpdateError):
-                require_supported_host(target,build)
+        # Release builds from the first Windows 10 through Windows 11.
+        # Edition names never participate in the updater decision.
+        for target in ("win-arm64", "win-x64"):
+            for build in (10240, 10586, 14393, 15063, 16299, 17134, 17763,
+                          18362, 18363, 19041, 19042, 19043, 19044, 19045,
+                          22000, 22621, 22631, 26100, 26200):
+                with self.subTest(target=target, build=build):
+                    require_supported_host(target, build)
+            for build in (0, 9600, 10239, None, "22621", float("nan")):
+                with self.subTest(target=target, build=build), self.assertRaises(UpdateError):
+                    require_supported_host(target, build)
+        for target in ("linux-x64", "osx-arm64", "win-x86", "win-unknown"):
+            with self.subTest(target=target), self.assertRaises(UpdateError):
+                require_supported_host(target, 26100)

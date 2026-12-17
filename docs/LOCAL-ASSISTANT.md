@@ -1,6 +1,6 @@
 # Connect Get It Taxed to ChatGPT Desktop
 
-Use Get It Taxed 0.9.0 on Windows 11 22H2 or newer, on x64 or ARM64. Install ChatGPT Desktop on the same PC and use an account and workspace that allow local plugins. **Normal setup uses the personal marketplace. You do not need to handle a ZIP.**
+Use the [corrected 0.9.0 installer](FIRST-START.md#install-or-update-090) for 64-bit Windows 10 or 11 on x64 or ARM64. ChatGPT Desktop has its own Windows requirements. Install it on the same PC if supported and use an account and workspace that allow local plugins. **Normal setup uses the personal marketplace. You do not need to handle a ZIP.**
 
 ## Connect once on this PC
 

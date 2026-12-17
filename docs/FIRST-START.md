@@ -2,13 +2,17 @@
 
 ## Install or update 0.9.0
 
-Get It Taxed 0.9.0 requires Windows 11 22H2 or later on x64 or ARM64. This release ends updates for macOS, Linux, older Windows versions and 32-bit installations.
+Use **64-bit Windows 10 or Windows 11** on x64 or ARM64. Home, Pro, Pro N, Education, Enterprise and other editions use the same file. Check **Settings → System → About → System type** if you are unsure. A 64-bit processor running 32-bit Windows cannot use this installer.
 
-1. Find **0.9.0** on the [publisher’s releases page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases). If it is still in testing, wait for the public release. Check the download against `SHA256SUMS.txt`, open `GetItTaxed-0.9.0-Setup.exe` and leave processor selection on automatic.
-2. Run that installer once even if you have an older version. Finish any current audit and back up your data first. From 0.9.0 onward the app [updates automatically](#maintain-the-application) while it runs.
+**Did Windows say “This program does not support the version of Windows your computer is running”?** The first 0.9.0 installer blocked Windows 10 and early Windows 11 builds. Download the file linked below even if you already saved an installer. Both copies show 0.9.0. If you already installed the first copy, use the new installer to apply this correction. The updater only offers higher versions.
+
+1. Finish any audit, back up your data and close Get It Taxed. Download [GetItTaxed-0.9.0-Windows-10-11-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.0/GetItTaxed-0.9.0-Windows-10-11-Setup.exe). This filename helps you tell the new download apart from an older copy.
+2. Check the file against the checksums on the [0.9.0 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.9.0). Run the newly downloaded installer. Leave processor selection on **Automatic**. Once installed, the app [updates automatically](#maintain-the-application) for newer releases.
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
 5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
+
+The installer accepts Windows 10 starting at build 10240 and Windows 11 without checking the edition name. Testing covers selected builds and editions. [Microsoft’s .NET support list](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) covers a narrower set of Windows versions. Optional tools such as ChatGPT Desktop have their own requirements. If setup still fails, record the error, the installer filename and the **OS build** under **Settings → System → About**.
 
 ## Where is my filled workbook?
 
@@ -53,7 +57,7 @@ Open **Workspace → Customize workspace** for the theme, font, pace, text size,
 
 ## Earlier installers and detailed reference
 
-The earlier installers below describe historical versions. The current installer supports 64-bit Windows 11 22H2 and newer.
+The installer instructions below describe historical versions. For 64-bit Windows 10 and 11, use the [corrected 0.9.0 installer](#install-or-update-090).
 
 ## Earlier 0.7.1 Combined package
 
@@ -122,11 +126,11 @@ Use one download for your computer. You can [check the download](https://github.
 <details>
 <summary>Installer details and compatibility options</summary>
 
-### Windows installers
+### Windows installers for 0.8.3 only
 
 Open `GetItTaxed-0.8.3-Setup.exe` or its identical download alias `GetItTaxed-Setup.exe`. Keep **Automatically select the native application (recommended)** for native x64 or ARM64 Windows. The installer creates your shortcut and includes the matching private Python, .NET desktop runtime, and native dependencies. The default installation folder is `%LOCALAPPDATA%\Programs\Get It Taxed`.
 
-The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. Native ARM64 requires Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
+The other choices are explicit compatibility modes. On compatible Windows 11 ARM64 devices, **Windows x64 compatibility application** uses Windows emulation. The 0.8.3 native ARM64 installer required Windows 11 22H2 or newer and .NET Framework 4.8.1. On x64 Windows, **Windows x86 application** runs a 32-bit process under WOW64. The x86 acceptance case measures WOW64 on x64 Windows. Native 32-bit Windows remains unverified.
 
 Dedicated installers are `GetItTaxed-0.8.3-Windows-x64-Setup.exe`, `GetItTaxed-0.8.3-Windows-arm64-Setup.exe`, and `GetItTaxed-0.8.3-Windows-x86-Setup.exe`. On x64 Windows, keep the native x64 application if you need to open retained DuckDB indexes from a prior audit. The x86 engine reads new SQLite indexes. An installer switching an existing default-data installation to x86 refuses the change if it finds legacy DuckDB indexes or cannot complete the check, preserving the existing application and private data.
 

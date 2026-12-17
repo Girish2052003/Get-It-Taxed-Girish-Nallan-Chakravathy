@@ -9,7 +9,6 @@ import re
 import shutil
 import sqlite3
 import stat
-import sys
 import tempfile
 import time
 import zipfile
@@ -22,8 +21,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from . import __version__
-from .architecture import (ArchitectureError, PLATFORM_MARKER, installed_platform,
-                           native_payload_files, validate_payload_platform, validate_platform)
+from .architecture import (ArchitectureError, PLATFORM_MARKER, WINDOWS_10_FIRST_BUILD, installed_platform,
+                           native_payload_files, validate_payload_platform, validate_platform, windows_build_number)
 from .config import ConfigurationError, atomic_json, check_endpoint
 
 
@@ -88,8 +87,8 @@ def sha256_file(path):
 
 
 def require_supported_host(target, build):
-    if target not in ("win-x64", "win-arm64") or build < 22621:
-        raise UpdateError("Get It Taxed 0.9 requires 64-bit Windows 11 22H2 or later.")
+    if target not in ("win-x64", "win-arm64") or type(build) is not int or build < WINDOWS_10_FIRST_BUILD:
+        raise UpdateError("Get It Taxed requires 64-bit Windows 10 or Windows 11 on x64 or ARM64.")
 
 
 def version_tuple(version):
@@ -146,7 +145,7 @@ class UpdateManager:
             # verifier for historical platform fixtures. The live client always
             # derives its own package and Windows build.
             if self.install_root is None and Path(__file__).resolve().parents[2].name == "app":
-                require_supported_host(target, sys.getwindowsversion().build if os.name == "nt" else 0)
+                require_supported_host(target, windows_build_number() if os.name == "nt" else 0)
             return target
         except (ArchitectureError, OSError) as exc:
             raise UpdateError(str(exc)) from exc

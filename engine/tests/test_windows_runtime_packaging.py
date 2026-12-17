@@ -66,6 +66,23 @@ class WindowsRuntimePackagingTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
+    def test_windows_10_build_floor_matches_installer_launcher_desktop_and_updater(self):
+        from getittaxed.architecture import WINDOWS_10_FIRST_BUILD
+        setup = (REPOSITORY / "packaging/installer.iss").read_text(encoding="utf-8-sig")
+        launcher = (REPOSITORY / "packaging/Launcher.cs").read_text(encoding="utf-8-sig")
+        desktop = (REPOSITORY / "desktop/GetItTaxed.Desktop/App.xaml.cs").read_text(encoding="utf-8-sig")
+        self.assertEqual(WINDOWS_10_FIRST_BUILD, 10240)
+        self.assertIn(f"MinVersion=10.0.{WINDOWS_10_FIRST_BUILD}", setup.splitlines())
+        self.assertIn(f"os.Build < {WINDOWS_10_FIRST_BUILD}", launcher)
+        self.assertIn(f"IsWindowsVersionAtLeast(10, 0, {WINDOWS_10_FIRST_BUILD})", desktop)
+        self.assertNotIn("IsDotNetInstalled(net481", setup)
+        self.assertNotIn("22621", setup + launcher + desktop)
+        # The ARM64 bootstrap must still work when app/ is unavailable.
+        arm_project = (REPOSITORY / "packaging/Launcher.Arm64.csproj").read_text(encoding="utf-8-sig")
+        self.assertIn("<SelfContained>true</SelfContained>", arm_project)
+        self.assertIn("<PublishSingleFile>true</PublishSingleFile>", arm_project)
+        self.assertIn("<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>", arm_project)
+
     def engine_metadata(self, foreign):
         value = copy.deepcopy(RUNTIME.runtime_metadata("arm64"))
         value["unused_foreign_files"]["vcruntime140_1.dll"]["sha256"] = hashlib.sha256(foreign).hexdigest()
@@ -337,7 +354,30 @@ class WindowsMachineProbeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     RUNTIME.require_execution(observed, "arm64", True)
 
-    def test_ambiguous_arm_and_unknown_explicit_machine_fail_but_older_x64_remains_valid(self):
+    def test_older_windows_10_native_probe_pairs_api_and_process_pe(self):
+        def native_query(info):
+            info._obj[0] = 9
+        kernel = SimpleNamespace(GetCurrentProcess=_Function(lambda: 42),
+                                 GetNativeSystemInfo=_Function(native_query))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "python.exe"
+            for function in self.functions():
+                with patch.object(sys, "executable", str(path)), patch.object(
+                        sys, "getwindowsversion", create=True) as version:
+                    path.write_bytes(pe_fixture(0x8664))
+                    version.return_value = SimpleNamespace(platform_version=(10, 0, 10240))
+                    self.assertEqual(RUNTIME.require_execution(function(kernel), "x64"), "native")
+                    version.return_value = SimpleNamespace(platform_version=(10, 0, 19045))
+                    with self.assertRaises(OSError):
+                        function(kernel)
+                    self.assertIsNone(function(self.kernel(0xaa64, 0))["emulated"])
+                    path.write_bytes(pe_fixture(0xaa64))
+                    self.assertEqual(RUNTIME.require_execution(function(self.kernel(0xaa64, 0)), "arm64"), "native")
+                    version.return_value = SimpleNamespace(platform_version=(10, 0, 22000))
+                    self.assertIsNone(function(self.kernel(0xaa64, 0))["emulated"])
+
+    @patch.object(sys, "getwindowsversion", return_value=SimpleNamespace(platform_version=(10, 0, 22000)), create=True)
+    def test_ambiguous_arm_and_unknown_explicit_machine_fail_but_older_x64_remains_valid(self, _version):
         for function in self.functions():
             for actual, succeeds in ((None, False), (0, True), (0xffff, True), (0xaa64, False)):
                 with self.subTest(implementation=function.__module__, actual=actual, succeeds=succeeds):

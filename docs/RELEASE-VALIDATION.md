@@ -2,7 +2,7 @@
 
 [Setup](FIRST-START.md) · [Changes](RELEASE-090.md) · [Application control](LOCAL-ASSISTANT.md) · [Acceptance criteria](specs/control-090.md)
 
-The new delivery targets are Windows 11 22H2 or later on x64 and ARM64. Check the version and matching evidence on the releases page. The build, installed tests, signed delivery and full real-world acceptance are separate checks. The remaining sections record earlier versions.
+The corrected 0.9.0 installer accepts 64-bit Windows 10 from build 10240 and Windows 11 on x64 and ARM64, regardless of edition. See [setup](FIRST-START.md#install-or-update-090) for the fresh download. Use the checksums and test results for the corrected files. The tests cover selected systems only. The build, installed tests, signed delivery and full real-world acceptance are separate checks. The remaining sections record earlier versions.
 
 # Windows 0.8.3
 

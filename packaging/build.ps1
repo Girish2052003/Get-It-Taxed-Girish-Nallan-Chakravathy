@@ -45,7 +45,7 @@ $launcherIcon = Join-Path $root 'branding/GetItTaxed.ico'
 if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 } else {
     $launcherBuild = Join-Path $out 'launcher-arm64'
-    dotnet build (Join-Path $PSScriptRoot 'Launcher.Arm64.csproj') -c Release -o $launcherBuild -p:Version=$Version
+    dotnet publish (Join-Path $PSScriptRoot 'Launcher.Arm64.csproj') -c Release -o $launcherBuild -p:Version=$Version
     if ($LASTEXITCODE -ne 0) { throw 'Native ARM64 startup component compilation failed.' }
     Copy-Item -Force (Join-Path $launcherBuild 'GetItTaxed.Launcher.exe') $launcher
 }

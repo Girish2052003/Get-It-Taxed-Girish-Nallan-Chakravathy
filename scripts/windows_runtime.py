@@ -262,9 +262,46 @@ def measure_windows_process(kernel=None):
     resolved with GetProcessInformation(ProcessMachineTypeInfo), never assumed
     native: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_machine_information
     """
+    # This entire function also runs inside the standalone interpreter probe.
+    # Use the running executable for separate evidence on older Windows 10.
+    import sys
+
+    def legacy_process(minimum, maximum):
+        try:
+            major, _, build = sys.getwindowsversion().platform_version
+            if major != 10 or not minimum <= build < maximum:
+                return None
+            with open(sys.executable, "rb") as image:
+                header = image.read(64)
+                if len(header) != 64 or header[:2] != b"MZ":
+                    return None
+                offset = int.from_bytes(header[60:64], "little")
+                if not 64 <= offset <= 1024 * 1024:
+                    return None
+                image.seek(offset)
+                pe = image.read(26)
+                if len(pe) != 26 or pe[:4] != b"PE\0\0" or pe[24:] != b"\x0b\x02":
+                    return None
+                return int.from_bytes(pe[4:6], "little")
+        except (AttributeError, OSError, TypeError, ValueError):
+            return None
+
     kernel = kernel if kernel is not None else ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.GetCurrentProcess.argtypes, kernel.GetCurrentProcess.restype = [], ctypes.c_void_p
     handle = kernel.GetCurrentProcess()
+    if not hasattr(kernel, "IsWow64Process2"):
+        # Windows 10 builds before 1709 predate ARM64 x64 emulation.
+        if legacy_process(10240, 16299) != 0x8664:
+            raise OSError("Windows could not establish the running process architecture.")
+        system_info = (ctypes.c_ushort * 32)()  # SYSTEM_INFO starts with wProcessorArchitecture
+        kernel.GetNativeSystemInfo.argtypes = [ctypes.c_void_p]
+        kernel.GetNativeSystemInfo.restype = None
+        kernel.GetNativeSystemInfo(ctypes.byref(system_info))
+        if system_info[0] != 9:
+            raise OSError("The system did not confirm the x64 process architecture.")
+        return {"native_arch": "x64", "process_arch": "x64", "emulated": False,
+                "source": "GetNativeSystemInfo+process_PE", "wow64_process_machine": None,
+                "native_machine": None, "explicit_process_machine": None, "machine_attributes": None}
     kernel.IsWow64Process2.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort)]
     kernel.IsWow64Process2.restype = ctypes.c_int
     wow, native = ctypes.c_ushort(), ctypes.c_ushort()
@@ -292,6 +329,8 @@ def measure_windows_process(kernel=None):
         source = "IsWow64Process2+GetProcessInformation(ProcessMachineTypeInfo)"
     elif native_name == "arm64" and wow.value == 0:
         process_name, source = "unknown", "IsWow64Process2; explicit ARM64 process-machine query unavailable"
+        if legacy_process(16299, 22000) == 0xaa64:
+            process_name, source = "arm64", "IsWow64Process2+process_PE"
     else:
         process_name, source = names.get(wow.value or native.value, "unknown"), "IsWow64Process2"
     known = native_name != "unknown" and process_name != "unknown"

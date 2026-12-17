@@ -4,11 +4,11 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 
 **[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.0 changes](docs/RELEASE-090.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
 
-Check the release number before installing. The source branch can be ahead of the published version.
+**[Download the corrected 0.9.0 installer for Windows 10 and 11](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.0/GetItTaxed-0.9.0-Windows-10-11-Setup.exe).** If you saw “This program does not support the version of Windows your computer is running,” open this new download. The first installer blocked Windows 10. The version number stays at 0.9.0, so an existing 0.9.0 installation needs this installer to receive the correction.
 
 **Connect to ChatGPT in 0.9.0.** On the same Windows PC, choose **Connect to ChatGPT** in the sidebar. Review the one-time authorization for app control and private data sharing. Finish installation in ChatGPT Desktop and restart it if needed. Normal setup needs no ZIP. Existing connections keep their earlier permissions. [Setup, recovery and emergency stop](docs/LOCAL-ASSISTANT.md) · [Plugin requirements and acceptance](docs/specs/chatgpt-plugin-090.md)
 
-**Using 0.8.3?** On a supported PC, finish the audit and use **Updates → Check online** once after 0.9.0 is published, or run the 0.9.0 installer. From then on the installed app automatically downloads verified updates while running, waits for safe restart and retains rollback.
+**Using 0.8.3?** Finish your audit, back up your data and close the app. Run the corrected installer above. Once 0.9.0 is running, it automatically downloads verified newer releases and waits for a safe restart.
 
 **Review reports before using them.** User acceptance and live financial validation remain open. Check missing or partial results against the source files.
 
@@ -53,9 +53,9 @@ Open **Connect AI** and choose a company before entering its key. **Find models*
 
 ## Current delivery targets
 
-Version 0.9.0 requires Windows 11 22H2 or later on x64 or ARM64. Use the universal .exe or a dedicated 64-bit installer. The default installation is in your local Windows Programs folder. The 64-bit ARM installer supports a tested x64 compatibility option. Native selection is the default.
+The corrected installer accepts 64-bit Windows 10 (build 10240 onward) and Windows 11. It selects x64 or ARM64 automatically. Home, Pro, Pro N, Education, Enterprise and other editions use the same installer. Older builds may have limits in the bundled runtime or optional services. [Check compatibility and setup](docs/FIRST-START.md#install-or-update-090).
 
-Older Windows, 32-bit, Linux and Apple releases remain historical. They receive no new packages. See [the strengthened release checks](docs/specs/control-amendments-090.md) and [the application control contract](docs/specs/control-090.md) for user permissions, update behavior and the difference between a passing test and real audit acceptance.
+Windows before 10, 32-bit Windows, Linux and Apple releases remain historical. They receive no new packages. See [the strengthened release checks](docs/specs/control-amendments-090.md) and [the application control contract](docs/specs/control-090.md) for user permissions, update behavior and the difference between a passing test and real audit acceptance.
 
 ## What the code implements
 
