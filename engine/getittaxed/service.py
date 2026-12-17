@@ -1416,6 +1416,11 @@ class Application:
                 raise ValueError("Finish the other active audit before changing this retained audit's models.")
             validate_history(record)
             execution_mode = validate_run_mode(record)
+            # The paired controller can prepare a partial routing change under
+            # the same lock as its validation. JSON clients only send data.
+            # Do not keep an outer lock during the supervisor join below.
+            if callable(requested):
+                requested = requested(record)
             requested = copy.deepcopy(requested)
             # Old routing clients may omit both price fields. Inherit from this
             # audit, never from newer preferences for unrelated future runs.
@@ -1439,6 +1444,13 @@ class Application:
             # Validate BEFORE stopping a worker or writing credentials. Invalid
             # profiles must not disturb correctly running financial work.
             candidate = self.store.save(requested, validate_only=True)
+            # A fresh profile has never saved its publisher preference. The
+            # settings writer adds this metadata on first save, even when a
+            # routing change preserved the exact original update settings.
+            captured_updates = record["settings"].get("updates")
+            if (isinstance(captured_updates, dict) and "feed_configured" not in captured_updates
+                    and requested.get("updates") == captured_updates):
+                candidate["updates"].pop("feed_configured", None)
             require_same_limits(record["settings"], candidate)
             if execution_mode == "agentic":
                 gateway = ProviderGateway(candidate, self.store.credentials)
@@ -2259,7 +2271,11 @@ class Application:
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status"}:
             from .assistant_connection import dispatch
             with self.lock:
-                result = dispatch(self.data_dir, method, params)
+                # Withdrawal must still work when the learning database is offline.
+                context = {}
+                if method == "assistant.status" or (method == "assistant.connect" and params.get("full_control")):
+                    context["namespace"] = self.memory._namespace()
+                result = dispatch(self.data_dir, method, params, **context)
                 if self.control_pipe is not None and method != "assistant.status":
                     self.control_pipe.refresh()
                 return result
@@ -2335,6 +2351,14 @@ class Application:
                 self.intelligence_busy = True
             try:
                 with self._foreground("maintenance"):
+                    if method == "intelligence.configure":
+                        before = self.memory._namespace()
+                        try:
+                            return self.intelligence.dispatch(method, params)
+                        finally:
+                            with self.lock:
+                                if self.memory._namespace() != before:
+                                    self.dispatch("assistant.disconnect", {"confirmed": True})
                     return self.intelligence.dispatch(method, params)
             finally:
                 with self.lock:

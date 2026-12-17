@@ -57,7 +57,12 @@ def _read_selection(path):
     return _read(path, identity, 0, identity[2])
 
 
-def connect(data_dir, options):
+def _owner(uid, namespace):
+    # Bind this approval to one organization/user without exporting either ID.
+    return hashlib.sha256(json.dumps([uid, *namespace], ensure_ascii=True).encode()).hexdigest()
+
+
+def connect(data_dir, options, *, namespace=("local", "local")):
     allowed = {"template_path", "source_path", "output_dir", "first_row_headings", "share_results", "confirmed"}
     full = options.get("full_control", False)
     if (type(full) is not bool or set(options) - {"full_control"} != allowed or options["confirmed"] is not True
@@ -101,7 +106,7 @@ def connect(data_dir, options):
         archive.writestr("mcp.json", json.dumps(mcp, indent=2))
         archive.writestr("skills/get-it-taxed/SKILL.md", skill)
     try:
-        auth = {"pipe_secret": secrets.token_hex(32)} if full else {}
+        auth = {"pipe_secret": secrets.token_hex(32), "owner": _owner(uid, namespace)} if full else {}
         atomic_json(selection, {**options, **auth, "id": uid,
                                 "package_sha256": hashlib.sha256(target.read_bytes()).hexdigest()})
     except Exception:
@@ -110,10 +115,10 @@ def connect(data_dir, options):
     return {"package": str(target), "connected": True, "full_control": full, "share_results": options["share_results"]}
 
 
-def dispatch(data_dir, method, params):
+def dispatch(data_dir, method, params, *, namespace=("local", "local")):
     path = _selection(data_dir)
     if method == "assistant.connect":
-        return connect(data_dir, params)
+        return connect(data_dir, params, namespace=namespace)
     if method == "assistant.disconnect" and set(params) == {"confirmed"} and params["confirmed"] is True:
         if path.parent.exists():
             _check(path.parent)
@@ -123,6 +128,8 @@ def dispatch(data_dir, method, params):
         if not path.exists():
             return {"connected": False}
         approved = json.loads(_read_selection(path))
+        if approved.get("full_control") and approved.get("owner") != _owner(approved["id"], namespace):
+            return {"connected": False}
         target = _package(path, approved["id"])
         package = ""
         try:

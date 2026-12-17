@@ -91,7 +91,7 @@ class DesktopPipe:
                 listener.close()
 
     def refresh(self):
-        from .assistant_connection import _selection, _read_selection
+        from .assistant_connection import _selection, _read_selection, _owner
         with self.lock:
             self.close()
             try:
@@ -108,9 +108,12 @@ class DesktopPipe:
             address, family, key = _target(grant)
             def approved():
                 try:
-                    return hmac.compare_digest(raw, _read_selection(_selection(self.app.data_dir)))
+                    return (hmac.compare_digest(raw, _read_selection(_selection(self.app.data_dir)))
+                            and hmac.compare_digest(grant["owner"], _owner(grant["id"], self.app.memory._namespace())))
                 except Exception:
                     return False
+            if not approved():
+                raise ValueError("Renew the assistant connection for the current user.")
             control = Control(self.app, grant, approved)
             listener = Listener(address, family=family, authkey=key, backlog=6)
             self.current = listener

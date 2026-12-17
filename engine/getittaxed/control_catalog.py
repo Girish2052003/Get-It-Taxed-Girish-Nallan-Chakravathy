@@ -128,7 +128,7 @@ _add("credentials.status", "read", "Check the native key store without reading o
 _add("settings.get", "read", "Load provider profiles, roles, network policy and execution limits without keys.")
 _add("settings.patch", "write", "Change selected performance or execution settings and keep other settings.",
      "changes:object", private=False)
-_add("settings.save", "destructive", "Save validated application settings, model routes and profiles. Manage keys locally.",
+_add("settings.save", "destructive", "Save settings and model routes. Replacing profiles deletes omitted profiles and their keys. Enter keys locally.",
      "settings:object")
 _add("hardware.discover", "read", "Measure CPU, memory, storage, graphics hardware and acceleration limits.", private=False)
 _add("runtime.recommendations", "read", "Estimate safe parallel worker counts from current resources.", private=False)
@@ -293,7 +293,7 @@ _add("intelligence.preference", "write", "Choose a preferred action for a previo
 _add("intelligence.label_candidates", "read", "Find local decisions that could benefit from feedback.", _company)
 _add("intelligence.recommendations", "write", "Rank offered actions and record the scoped decision.",
      _company + "actions:array context:object?")
-_add("intelligence.compact", "write", "Reclaim storage while retaining pinned and live evidence.", _company)
+_add("intelligence.compact", "destructive", "Prune older feedback, events and jobs while retaining pinned and live evidence.", _company)
 _add("intelligence.forget", "destructive", "Forget a company's learned state or invalidate selected evidence.",
      _company + "evidence_id?")
 _add("intelligence.export", "write", "Export local learning data.", _company + "path")

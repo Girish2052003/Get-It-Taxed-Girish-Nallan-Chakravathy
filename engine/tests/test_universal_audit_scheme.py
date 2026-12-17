@@ -14,6 +14,21 @@ from openpyxl import Workbook, load_workbook
 
 
 class SchemeReports(unittest.TestCase):
+    def test_difference_value_comparison_never_overwrites_or_approves_the_amount(self):
+        from getittaxed.scheme_reports import compare_difference_values
+        rows = [{"values": dict(rate=rate, difference=units, difference_value=amount)}
+                for rate, units, amount in (("4.25", "-2", "-8.50"), ("1.10", "3", "3.00"),
+                                           ("5.00", "1", ""), ("2E-50", "1", "1E-50"))]
+        original = copy.deepcopy(rows)
+        summary = compare_difference_values(rows, False)
+        self.assertEqual(compare_difference_values(rows, True), summary)
+        self.assertEqual((summary["compared"], summary["unavailable"], summary["unequal"]), (3, 1, 2))
+        self.assertEqual(summary["largest_gap"], "0.3")
+        self.assertEqual(summary["largest_gap_listing_position"], 2)
+        self.assertFalse(summary["accounting_rule_confirmed"])
+        self.assertIsNone(compare_difference_values([], True)["largest_gap"])
+        self.assertEqual(rows, original)
+
     def test_quantity_boundary_duplicate_and_source_row_identity(self):
         from getittaxed.scheme_reports import reconcile_quantities
         from getittaxed.relation_schema import RelationError
@@ -104,6 +119,8 @@ class SchemeReports(unittest.TestCase):
             self.assertEqual([proof[k] for k in ("observed_rows", "below", "equal", "above", "listed")],
                              [3, 0, 2, 1, 1])
             self.assertEqual(proof["lowest_listed"], "31")
+            self.assertEqual(proof["difference_value_review"]["compared"], 1)
+            self.assertEqual(proof["difference_value_review"]["unequal"], 0)
             proof["lowest_listed"] = "33"
             self.assertFalse(execution.verify_task(task, result, ctx)["passed"])
             old = copy.deepcopy(task)

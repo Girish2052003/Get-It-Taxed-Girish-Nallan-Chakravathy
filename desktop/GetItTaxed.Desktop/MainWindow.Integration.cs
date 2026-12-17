@@ -160,6 +160,18 @@ public partial class MainWindow
             BindingRequire(JsonNode.DeepEquals(extraFields.Read(), extension), "Switching editor modes changed nulls, booleans, arrays or numerical fields.");
             evidence["typed_and_optional_json_modes_preserve_values"] = true;
 
+            // The provider debounce survives page switches. Complete this edit
+            // before introducing a *different*, deliberately unsaved draft below.
+            // Otherwise a delayed write can capture that draft and disable the
+            // worker and model controls while their probes are using them.
+            const string savedProviderName = "Synthetic Windows profile after editing";
+            ProfileName.Text = savedProviderName;
+            BindingRequire(providerSaveTimer.IsEnabled, "Editing a provider did not schedule autosave.");
+            await FlushProviderEditsAsync();
+            BindingRequire(!providerSaveTimer.IsEnabled && providerWrite.IsCompletedSuccessfully && !savingSettings &&
+                settings["profiles"].Entries().Single(item => item.Text("id") == id).Text("name") == savedProviderName,
+                "The pending provider save did not complete before the next settings action.");
+
             ShowNotice("Fix this entry before saving.", error: true);
             UpdatesNavigation.IsChecked = true;
             BindingRequire(UpdatesPage.IsVisible && !NoticeBar.IsVisible && !UpdateMore.IsExpanded,
@@ -177,7 +189,9 @@ public partial class MainWindow
             string draftName = "Unsaved provider draft retained"; ProfileName.Text = draftName;
             await SaveUpdateSourceAsync();
             persisted = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(dataDirectory, "settings.json")))!;
-            BindingRequire(persisted["updates"].Flag("auto_check") && persisted["updates"].Flag("auto_download") && ProfileName.Text == draftName,
+            BindingRequire(persisted["updates"].Flag("auto_check") && persisted["updates"].Flag("auto_download") &&
+                persisted["profiles"].Entries().Single(item => item.Text("id") == id).Text("name") == savedProviderName &&
+                ProfileName.Text == draftName,
                 "Update preference saving lost its values or overwrote the provider draft.");
             DateTime previousCheck = lastUpdateCheckUtc;
             await MaybeCheckUpdatesAsync();
@@ -215,9 +229,13 @@ public partial class MainWindow
             BindingRequire(measuredHardware is not null && measuredHardware["cpu"] is JsonObject
                 && measuredHardware["gpu"] is JsonObject && hardwareDetails!.Text.Length > 0,
                 "The hardware discovery route did not reach the Windows controls.");
-            ApplyRecommendedWorkers();
+            automaticWorkers.IsChecked = true;
+            BindingRequire(recommendedWorkersButton?.IsEnabled == true && !savingSettings && !providerSaveTimer.IsEnabled,
+                "The worker choice is unavailable after provider autosave. " + IdleBlocker);
+            recommendedWorkersButton!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             BindingRequire(MaxWorkers.Text == hardwareRecommendation!.NumberText("recommended_workers") && automaticWorkers.IsChecked is false,
                 "The measured worker recommendation did not reach the manual worker controls.");
+            evidence["provider_autosave_before_worker_selection"] = true;
             evidence["measured_hardware_and_worker_binding"] = true;
             LocalModelsNavigation.IsChecked = true;
             using (var readDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2)))

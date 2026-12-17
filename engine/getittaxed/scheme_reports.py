@@ -7,7 +7,7 @@ promotion categories mentioned in the narrative.
 
 import re
 from collections import defaultdict
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from fractions import Fraction
 
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
@@ -201,6 +201,43 @@ def check_grounding(task, cells, context):
         )
 
 
+def compare_difference_values(selected, verify):
+    """Compare two interpretations. Neither authorizes a replacement or a total."""
+    from . import execution as ev
+
+    compared = mismatches = 0
+    maximum = Decimal(0)
+    largest = None
+    with localcontext() as arithmetic:
+        # number() admits up to 1000 digits and an exponent of +/-1000.
+        # The product and its difference from the export fit from 10^-2000 through 10^4000.
+        arithmetic.prec = 6002
+        for index, row in enumerate(selected, 1):
+            try:
+                rate, units, observed = (ev.number(ev.require_value(row, k))
+                                         for k in ("rate", "difference", "difference_value"))
+            except ev.EvidenceError:
+                continue
+            compared += 1
+            if verify:
+                exact = abs(Fraction(rate) * Fraction(units) - Fraction(observed))
+                gap = Decimal(exact.numerator) / Decimal(exact.denominator)
+            else:
+                gap = abs(rate * units - observed)
+            if gap:
+                mismatches += 1
+            if gap > maximum:
+                maximum, largest = gap, index
+    display = format(maximum, "f")
+    if "." in display:
+        display = display.rstrip("0").rstrip(".")
+    return {"basis": "selling rate times difference units compared with the exported value",
+            "compared": compared, "unavailable": len(selected) - compared, "unequal": mismatches,
+            "largest_gap": display if compared else None,
+            "largest_gap_listing_position": largest, "source_values_preserved": True,
+            "accounting_rule_confirmed": False}
+
+
 def reconcile_quantities(population, selected, predicate, verify):
     """Recheck the sold units against the cited boundary after exact-row handling.
 
@@ -240,6 +277,7 @@ def reconcile_quantities(population, selected, predicate, verify):
         "observed_rows": len(population), "below": below, "equal": equal, "above": above,
         "listed": count, "lowest_listed": None if low is None else ev.decimal_string(low),
         "highest_listed": None if high is None else ev.decimal_string(high),
+        "difference_value_review": compare_difference_values(selected, verify),
         "coverage": "Observed issue rows after the current repeat policy. Missing categories remain unverified.",
     }
 

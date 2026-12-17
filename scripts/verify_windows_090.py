@@ -4,7 +4,7 @@ from verify_windows_083 import ENGINE, NATIVE, main, require, review_installed
 
 TARGETS = {"win-x64", "win-arm64"}
 CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
-CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 2,
+CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 3, "control_authorization": 8,
            "automatic_updates": 9, "windows_64_delivery": 2}
 CHECKS = {**ENGINE, **CONTROL}
 
@@ -15,7 +15,7 @@ INSTALLED = {
         "workspace.windows_personalization.assistant_navigation workspace.windows_personalization.assistant_pace"
     ),
     "update_controls": "mandatory_update_controls_and_probe_isolation automatic_restart_waits_for_audit_release",
-    "status_recovery": "terminal_event_ownership_reconciled",
+    "status_recovery": "terminal_event_ownership_reconciled provider_autosave_before_worker_selection",
 }
 
 

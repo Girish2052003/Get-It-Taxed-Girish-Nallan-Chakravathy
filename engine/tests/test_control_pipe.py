@@ -59,3 +59,20 @@ class DesktopPipeChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve_connection(self.data,initial["id"],io.BytesIO(),io.BytesIO())
         self.assertTrue(request(replacement,"info",{})["share_results"])
+
+    def test_change_of_learning_owner_retires_grant_and_blocks_replay(self):
+        first = self.pair()
+        selection = self.data / "assistant" / "selection.json"
+        original = selection.read_bytes()
+        self.app.dispatch("intelligence.configure", {"config": {"behavior_enabled": False}})
+        self.assertTrue(request(first, "info", {})["full_control"])
+        self.app.dispatch("intelligence.configure", {"config": {"user_id": "other"}})
+        self.assertFalse(selection.exists())
+        self.assertIsNone(self.app.control_pipe.current)
+        selection.write_bytes(original)
+        self.assertFalse(self.app.dispatch("assistant.status", {})["connected"])
+        with self.assertRaisesRegex(ValueError, "current user"):
+            self.app.control_pipe.refresh()
+        second = self.pair()
+        self.assertNotEqual(first["owner"], second["owner"])
+        self.assertTrue(request(second, "info", {})["full_control"])

@@ -18,7 +18,7 @@ from .control_tools import validate
 from .diagnostics import _run_id
 from .mcp_workspace import ToolError, Workspace, _check, _path, _diagnostics
 from .paths import within_protected_path
-from .workspace_catalog import APPEARANCE
+from .workspace_catalog import APPEARANCE, PERMISSIONS
 
 _PAGE = 32
 _BLOCK = 48000
@@ -74,8 +74,8 @@ def _public_path(value, data):
 
 def _paths(params):
     for name, value in params.items():
-        if not value:
-            continue
+        # A supplied empty path is not an omitted field. abspath("") names
+        # the engine's working directory, which the grant never authorizes.
         if name in {"source", "directory", "output_dir", "path"} or name.endswith("_path"):
             yield name, value
         elif name == "paths" or name.endswith("_paths"):
@@ -207,7 +207,11 @@ class Control:
             needs_review = self._authorize(op, params, effect)
             if needs_review and not self.confirm(op, params):
                 raise ToolError("This action requires confirmation on the paired computer.")
-            self._active()
+            # Wait out any pending desktop mutation, including disconnect or
+            # identity replacement. Do not hold this lock across the actual RPC:
+            # foreground work may need another thread to cancel or complete it.
+            with self.app.lock:
+                self._active()
             result = self._invoke(op.name, params)
             if effect != "read" and not params.get("preview"):
                 event = {"method": op.name}
@@ -232,8 +236,36 @@ class Control:
         self._active()
         return self._bounded(result)
 
+    def _owns_run(self, record, namespace):
+        # Match MemoryStore._namespace_for_run, using the very snapshot we
+        # disclose. A missing checkpoint must never imply current ownership.
+        if not _run_id(record.get("run_id")):
+            return False
+        if record.get("intelligence_contract") != 1:
+            return namespace == ("local", "local")
+        if record.get("intelligence_namespace_available") is False:
+            return False
+        try:
+            return self.app.memory._normalized_namespace(record.get("intelligence_config", {})) == namespace
+        except ValueError:
+            return False
+
+    def _check_runs(self, params):
+        selected = [params[key] for key in ("run_id", "verified_run_id") if key in params]
+        selected.extend(params.get("run_ids", ()))
+        if not selected:
+            return
+        namespace = self.app.memory._namespace()
+        for run in selected:
+            if not _run_id(run):
+                raise ToolError("Select an audit in the current account.")
+            record = self.app.record(run)
+            if record.get("run_id") != run or not self._owns_run(record, namespace):
+                raise ToolError("Select an audit in the current account.")
+
     def _authorize(self, op, p, effect):
         name = op.name
+        self._check_runs(p)
         review = effect == "destructive" and not (name == "workspace.reset" and p.get("preview") is True)
         if name == "settings.patch":
             if set(p["changes"]) - _PERFORMANCE:
@@ -249,8 +281,12 @@ class Control:
             raise ToolError("Use the configured catalogue. Change executable sources in the desktop app.")
         if name in {"models.local.configure", "models.local.start"} and "endpoint" in p:
             review = True
-        if name == "workspace.save" and any(k in p for k in ("shared_settings", "import_path")):
+        if name == "workspace.save" and (
+                any(k in p for k in ("shared_settings", "import_path")) or p.get("preset") == "undo"
+                or PERMISSIONS.intersection(p.get("values", {}))):
             review = not p.get("preview")
+        if name == "memory.configure" or (name == "intelligence.import" and p.get("approve_preferences")):
+            review = True
         if name == "files.list":
             return False
         for field, value in _paths(p):
@@ -273,6 +309,10 @@ class Control:
 
     def _invoke(self, method, params):
         app = self.app
+        if method == "history.list":
+            namespace = app.memory._namespace()
+            history = app.dispatch(method, params)
+            return {"runs": [row for row in history["runs"] if self._owns_run(row, namespace)]}
         if method == "control.health":
             return {"version": __version__, "active_audits": len(app.active),
                     "model_busy": app.local_models.is_busy, "learning_ready": app.intelligence is not None,
@@ -297,6 +337,7 @@ class Control:
             return {"requested_pace": params["pace"]}
         if method == "appearance":
             with app.lock:
+                self._active()
                 view = app.dispatch("workspace.settings", {"scope": "global"})
                 fields = {v["key"]:v for v in view["schema"] if v["category_id"] in APPEARANCE}
                 if "values" in params:
@@ -308,11 +349,29 @@ class Control:
                         "options": list(fields.values())}
         if method == "settings.patch":
             with app.lock:
+                self._active()
                 result = app.dispatch("settings.save", {"settings": _settings(app, params["changes"])})
                 return {k: result["settings"][k] for k in _PERFORMANCE}
-        if method in {"settings.save", "audit.reconfigure"}:
+        if method == "settings.save":
             with app.lock:
+                self._active()
                 return app.dispatch(method, {**params, "settings": _settings(app, params["settings"])})
+        if method == "audit.reconfigure":
+            from .runtime_configuration import ROUTING_FIELDS
+
+            def routing(record):
+                # The service calls this inside its admission lock, then releases
+                # that lock while waiting for the old supervisor to stop.
+                self._active()
+                captured, changes = record["settings"], params["settings"]
+                for key in changes.keys() - ROUTING_FIELDS:
+                    if (key not in captured or type(changes[key]) is not type(captured[key])
+                            or changes[key] != captured[key]):
+                        raise ToolError("Only change model routing for a retained audit.")
+                current = _settings(app, {k: v for k, v in changes.items() if k in ROUTING_FIELDS})
+                return {**captured, **{k: current[k] for k in ROUTING_FIELDS if k in current}}
+
+            return app.dispatch(method, {"run_id": params["run_id"], "settings": routing})
         if method == "files.list":
             return self._list(params)
         if method in {"audit.read", "audit.workbooks"}:
