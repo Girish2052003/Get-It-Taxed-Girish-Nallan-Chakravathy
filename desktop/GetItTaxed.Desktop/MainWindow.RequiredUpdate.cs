@@ -53,8 +53,9 @@ public partial class MainWindow
             ShowNotice($"Update {launcherTarget} did not finish. You are still running {RunningVersion}. Retry the update or run the latest installer.", error: true, applicationWide: true);
         else if (launcherResult == "rolled_back")
             ShowNotice($"The previous version was restored. You are running {RunningVersion}.", applicationWide: true);
+        // The launcher alone can report 100% once the activation journal commits.
         else if (launcherTarget == RunningVersion)
-            ShowNotice($"Update complete · 100% · Get It Taxed {RunningVersion} is running.", applicationWide: true);
+            ShowNotice($"Get It Taxed {RunningVersion} is running.", applicationWide: true);
         launcherResult = launcherTarget = null;
     }
 
@@ -184,7 +185,9 @@ public partial class MainWindow
         {
             if (!ReferenceEquals(client, engine) || closing) return;
             nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(1);
-            PublisherCheckStatus.Text = "Update check failed. Retrying in one minute. " + UserMessage(exception);
+            PublisherCheckStatus.Text = (requiredVersion is null
+                ? "Update check failed. Retrying in one minute. "
+                : "This update is still required. Choose Try again to check the publisher. ") + UserMessage(exception);
             // The engine also checks a cached, signed requirement while offline.
             // A transient failure must never dismiss an already known requirement.
             if (requiredVersion is null) ShowUpdatePanel(false);

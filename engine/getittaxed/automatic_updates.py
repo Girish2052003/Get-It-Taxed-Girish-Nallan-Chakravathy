@@ -54,9 +54,10 @@ class PublisherChannel(UpdateManager):
             path = self._required_path(target)
             if path.is_file() and path.stat().st_size <= 1024 * 1024:
                 cached = super()._select_release(json.loads(path.read_bytes()), target)
-                if cached["available"] and (not release or version_tuple(cached["version"]) > version_tuple(release["version"])):
+                # Another process can receive corrected signed bytes for the same version.
+                if cached["available"] and (not release or version_tuple(cached["version"]) >= version_tuple(release["version"])):
                     release = cached
-        except (UpdateError, ValueError, TypeError, OSError):
+        except (UpdateError, ValueError, TypeError, OSError, RecursionError):
             # An invalid file must never gain the authority to lock the app.
             pass
         return release
@@ -94,7 +95,7 @@ class PublisherChannel(UpdateManager):
                 raise UpdateError("Install the required Get It Taxed update " + release["version"]
                                   + " before starting a new audit. Open Updates to continue.")
 
-    def _candidate(self):
+    def _candidate(self, *, discovery=False):
         target = self._installed_platform()
         if target not in PUBLISHER_TARGETS:
             return {"available": False, "version": "", "platform": target, "recovery_hold": False,
@@ -107,25 +108,42 @@ class PublisherChannel(UpdateManager):
             if not release:
                 raise
             release = {**release, "message": "Offline. A previously verified update is required."}
+        except (UpdateError, ValueError, OSError, RecursionError):
+            # Keep the required-update screen in sync with the audit gate. A
+            # rejected feed must never authorize a download, even on Retry.
+            if not discovery:
+                raise
+            release = self._known_release(target)
+            if not release:
+                raise
+            release = {**release, "message": "The latest update list could not be verified. "
+                                            "A previously verified update is still required. Please retry."}
         release = {**release, "recovery_hold": False}
         if not release.get("available"):
             return release
-        marker = self._journal()
-        if marker.is_file():
-            if marker.stat().st_size > 4096:
-                raise UpdateError("The previous activation record is too large.")
+        try:
+            marker = self._journal()
+            if not marker.exists():
+                return release
+            if not marker.is_file() or marker.stat().st_size > 4096:
+                raise ValueError("Invalid activation record.")
             previous = json.loads(marker.read_text(encoding="utf-8"))
+            if not isinstance(previous, dict) or previous.get("platform") not in PUBLISHER_TARGETS:
+                raise ValueError("Invalid activation platform.")
+            attempted = version_tuple(previous.get("version"))
             # A failed health check or an explicit rollback can return here with
             # an older running version. Never loop through the same restart.
-            if (previous["platform"] == target
-                    and version_tuple(previous["version"]) >= version_tuple(release["version"])):
+            if previous["platform"] == target and attempted >= version_tuple(release["version"]):
                 return {**release, "recovery_hold": True,
                         "message": "The previous update was rolled back or interrupted. Choose Retry to try again."}
+        except (UpdateError, ValueError, TypeError, OSError, RecursionError):
+            return {**release, "recovery_hold": True,
+                    "message": "The previous activation record is unreadable. Choose Retry to try again."}
         return release
 
     def discover(self):
         """Check the official feed without downloading or staging a package."""
-        release = self._candidate()
+        release = self._candidate(discovery=True)
         return {key: release[key] for key in ("available", "version", "platform", "message", "recovery_hold")}
 
     def fetch(self, *, retry=False):

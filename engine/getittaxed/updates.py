@@ -221,10 +221,10 @@ class UpdateManager:
                         if len(content) > 1024 * 1024:
                             raise UpdateError("Update feed is too large.")
                     data = json.loads(content)
+        except (ValueError, RecursionError, httpx.DecodingError) as exc:
+            raise UpdateError("The update feed could not be read.") from exc
         except httpx.HTTPError as exc:
             raise FeedUnavailable("The update feed could not be reached.") from exc
-        except ValueError as exc:
-            raise UpdateError("The update feed could not be read.") from exc
         return self._select_release(data, self._installed_platform())
 
     def _select_release(self, data, target):

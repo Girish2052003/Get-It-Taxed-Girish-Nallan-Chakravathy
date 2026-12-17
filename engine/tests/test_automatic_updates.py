@@ -142,6 +142,35 @@ class AutomaticUpdates(unittest.TestCase):
             self.app.dispatch("updates.automatic.check", {})
         self.assertFalse(path.exists())
 
+    def test_rejected_feed_preserves_verified_requirement_for_discovery_only(self):
+        self.assertTrue(self.app.dispatch("updates.automatic.check", {})["available"])
+        restarted = self.restart()
+        self.envelope["release"]["version"] = "9.0.2"
+        invalid = json.dumps({"releases": {self.platform: self.envelope}}).encode()
+        for content in (invalid, b"{", b'{"releases":[]}', b"[" * 2000):
+            with self.subTest(content=content[:40]), patch.object(
+                    self, "handle", return_value=httpx.Response(200, content=content)) as handler:
+                known = restarted.dispatch("updates.automatic.check", {})
+                self.assertTrue(known["available"])
+                self.assertEqual(known["version"], "9.0.0")
+                self.assertIn("retry", known["message"].lower())
+                with self.assertRaisesRegex(UpdateError, "required.*9.0.0"):
+                    restarted.dispatch("audit.start", {})
+                with self.assertRaises(UpdateError):
+                    restarted.dispatch("updates.automatic.fetch", {"retry": True})
+                self.assertEqual([str(call.args[0].url) for call in handler.call_args_list],
+                                 [STABLE_UPDATE_FEED, STABLE_UPDATE_FEED])
+                self.assertIsNone(restarted.maintenance.publisher.pending)
+
+    def test_same_version_correction_checked_by_another_process_blocks_old_staging(self):
+        self.assertTrue(self.fetch()["ready"])
+        self.envelope["release"]["sha256"] = "a" * 64
+        self.envelope["signature"] = self.sign(self.envelope["release"])
+        self.assertTrue(self.restart().dispatch("updates.automatic.check", {})["available"])
+        with self.assertRaisesRegex(UpdateError, "changed"):
+            self.install_update()
+        self.assertFalse((self.install / "update-transaction.json").exists())
+
     def test_required_version_does_not_regress_or_stage_outdated_bytes(self):
         self.assertTrue(self.fetch()["ready"])
         self.publish("9.0.1")
@@ -165,6 +194,20 @@ class AutomaticUpdates(unittest.TestCase):
             self.app.dispatch("updates.automatic.check", {"retry": True})
         self.assertTrue(self.app.dispatch("updates.automatic.fetch", {"retry": True})["ready"])
         self.assertTrue(self.install_update()["restart_required"])
+
+    def test_malformed_recovery_record_holds_until_explicit_retry(self):
+        marker = self.channel._journal()
+        for bad in (b"{", b"[]", b'{"platform":[]}', b'{"platform":"win-x64","version":"?"}', b"x" * 4097):
+            with self.subTest(record=bad[:40]):
+                marker.write_bytes(bad)
+                held = self.app.dispatch("updates.automatic.check", {})
+                self.assertTrue(held["available"] and held["recovery_hold"])
+                self.assertEqual(held["version"], "9.0.0")
+                self.assertFalse(self.fetch()["ready"])
+        self.assertEqual(set(self.requests), {STABLE_UPDATE_FEED})
+        self.assertTrue(self.app.dispatch("updates.automatic.fetch", {"retry": True})["ready"])
+        self.assertTrue(self.install_update()["restart_required"])
+        self.assertEqual(json.loads(marker.read_text()), {"platform": self.platform, "version": "9.0.0"})
 
     def test_byte_verification_staging_backup_and_handoff_events(self):
         events = []
