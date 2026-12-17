@@ -211,9 +211,13 @@ public partial class MainWindow
                 BindingRequire(UpdateCurtain.IsVisible && !VisualShell.IsEnabled && RequiredUpdateProgress.IsIndeterminate,
                     "The startup check left the audit window interactive.");
                 ShowRequiredUpdate();
-                BindingRequire(RequiredUpdateButton.IsVisible && RequiredUpdateButton.Content?.ToString() == "Download and install"
+                await AwaitProbeLayoutAsync();
+                BindingRequire(RequiredUpdateButton.IsVisible && RequiredUpdateButton.IsEnabled &&
+                    RequiredUpdateButton.ActualWidth > 0 && RequiredUpdateButton.ActualHeight > 0 &&
+                    RequiredUpdateButton.Content?.ToString() == "Download and install"
                     && RequiredUpdateVersions.Text.Contains(requiredVersion),
-                    "The signed update prompt did not show the required version and single install action.");
+                    $"Update prompt visible={RequiredUpdateButton.IsVisible}, enabled={RequiredUpdateButton.IsEnabled}, " +
+                    $"action={RequiredUpdateButton.Content}, versions={RequiredUpdateVersions.Text}.");
                 applyingMandatoryUpdate = true;
                 ApplyEngineEvent(new EngineEvent("updates.progress", null, new JsonObject
                 {
@@ -245,6 +249,7 @@ public partial class MainWindow
             RefreshAvailability();
             requiredVersion = "1.2.3";
             OfferUpdateWhenIdle();
+            await AwaitProbeLayoutAsync();
             BindingRequire(RequiredUpdateBanner.IsVisible && VisualShell.IsEnabled && !ResumeUpdateButton.IsEnabled,
                 "The required update did not wait for the audit to release the workspace.");
             requiredVersion = null;

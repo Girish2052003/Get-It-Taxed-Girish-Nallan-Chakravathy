@@ -93,6 +93,14 @@ public partial class MainWindow
         RequiredUpdateButton.Visibility = Visibility.Visible;
         ReviewUpdateDraftsButton.Visibility = Visibility.Collapsed;
         PublisherProgress("The new version has not started", message, (int)RequiredUpdateProgress.Value);
+        FocusUpdateAction();
+    }
+
+    private void FocusUpdateAction()
+    {
+        // The scroll viewer creates its presentation tree on first layout.
+        // Give keyboard users the action as soon as the curtain is displayed.
+        UpdateCurtain.UpdateLayout();
         RequiredUpdateButton.Focus();
     }
 
@@ -112,7 +120,7 @@ public partial class MainWindow
             : "Install this signed update to continue. Get It Taxed will verify the files, back up your data and restart automatically.";
         if (draft) details += " Save your changes first to avoid losing unsaved settings on restart.";
         PublisherProgress(recoveryHold ? $"Still running {RunningVersion}" : "Ready to download", details, 0);
-        RequiredUpdateButton.Focus();
+        FocusUpdateAction();
     }
 
     private void WaitForUpdateWindow()
