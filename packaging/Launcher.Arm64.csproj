@@ -3,6 +3,7 @@
     <!-- A separate runtime keeps recovery available even if app/ is missing.
          Windows 10 on ARM does not include a native .NET Framework 4.8.1 CLR. -->
     <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
     <RuntimeIdentifier>win-arm64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

@@ -68,6 +68,8 @@ class UpdateDownloadRecoveryTests(unittest.TestCase):
         self.assertFalse((self.root / "install/update-transaction.json").exists())
 
     def test_interrupted_transfer_resumes_exact_offset_and_authenticates_complete_bytes(self):
+        events = []
+        self.manager.progress = events.append
         def asset(request):
             if len(self.calls) == 1:
                 return httpx.Response(200, headers={"ETag": '"same"'}, stream=Interrupted(self.package[:143]))
@@ -78,6 +80,12 @@ class UpdateDownloadRecoveryTests(unittest.TestCase):
             result = self.manager.download()
         self.assertEqual(Path(result["package_path"]).read_bytes(), self.package)
         self.assertEqual(len(self.calls), 2)
+        messages = [event["data"] for event in events if event["event"] == "updates.progress"]
+        self.assertTrue(any(item["indeterminate"] and "Total size unavailable" in item["message"]
+                            for item in messages))
+        self.assertTrue(any(not item["indeterminate"] and f"143 of {len(self.package):,} bytes" in item["message"]
+                            for item in messages))
+        self.assertTrue(any(item["stage"] == "verify" for item in messages))
         self.assertEqual(len(list((self.root / "data/updates").iterdir())), 1)
         self.unchanged()
 

@@ -2,7 +2,7 @@
 
 [Setup](FIRST-START.md) · [Changes](RELEASE-090.md) · [Application control](LOCAL-ASSISTANT.md) · [Acceptance criteria](specs/control-090.md)
 
-The corrected 0.9.0 installer accepts 64-bit Windows 10 from build 10240 and Windows 11 on x64 and ARM64, regardless of edition. See [setup](FIRST-START.md#install-or-update-090) for the fresh download. Use the checksums and test results for the corrected files. The tests cover selected systems only. The build, installed tests, signed delivery and full real-world acceptance are separate checks. The remaining sections record earlier versions.
+The corrected 0.9.0 installer accepts 64-bit Windows 10 from build 10240 and Windows 11 on x64 and ARM64, regardless of edition. See [setup](FIRST-START.md#install-or-update-090) for the fresh download. Use the checksums and test results for the corrected files. The installer replaces the old 0.8.3 launcher and applies the correction to an existing 0.9.0 installation. For newer signed versions, the [required update screen](FIRST-START.md#maintain-the-application) asks you to choose **Download and install** once. The tests cover selected systems only. The build, installed tests, signed delivery and full real-world acceptance are separate checks. The remaining sections record earlier versions.
 
 # Windows 0.8.3
 

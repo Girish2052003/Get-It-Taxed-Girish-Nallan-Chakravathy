@@ -91,11 +91,16 @@ The supported transition starts at 0.8.3. Earlier binaries cannot be made
 to poll or install a new version by changing the feed. A retired system gets
 no new application builds. See [the release contract](control-090.md).
 
-R51 replaces the manual activation default in R32 and R47. The active 0.9
-desktop obtains, verifies and installs publisher updates automatically when
-safe. This maintenance channel uses the bundled key and official feed only.
-AI network permission is independent. No unsigned fallback, interruption of
-an active audit or forced loss of local results is permitted.
+R51 supersedes the optional update policy in R32 and R47. Check the signed
+publisher list on startup, periodically while running and on **Check online**.
+A verified newer release is required before starting or resuming an audit,
+including after going offline. Let current work finish. If no newer signed
+release is known, a network outage must allow local work. Require one
+**Download and install** action. Show the stage and progress percentage,
+verify the package, back up data and restart safely without another prompt.
+Use the official feed and bundled key independently of AI permissions.
+Recover on failure and require an explicit retry. The corrected 0.9.0
+installer replaces older launchers and applies same-version corrections.
 
 R52–R66 cover the shared engine, personal plugin, security, testing,
 financial assurance and acceptance evidence in [control-090.md](control-090.md).

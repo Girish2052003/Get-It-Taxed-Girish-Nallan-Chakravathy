@@ -83,6 +83,104 @@ class AutomaticUpdates(unittest.TestCase):
     def install_update(self):
         return self.app.dispatch("updates.automatic.install", {})
 
+    def restart(self):
+        app = Application(self.app.data_dir, recover=False)
+        self.addCleanup(app.shutdown)
+        app.maintenance.publisher = PublisherChannel(app.data_dir, install_root=self.install)
+        app.maintenance.publisher.public_key = self.pub
+        return app
+
+    def test_signed_check_does_not_download_and_gates_new_audits_only(self):
+        active = {"existing": (threading.Event(), None)}
+        with patch.object(self.app, "active", active):
+            result = self.app.dispatch("updates.automatic.check", {})
+            self.assertEqual(set(result), {"available", "platform", "version", "message", "recovery_hold"})
+            self.assertTrue(result["available"])
+            self.assertFalse(result["recovery_hold"])
+            self.assertEqual((result["version"], result["platform"]), ("9.0.0", "win-x64"))
+            self.assertFalse(active["existing"][0].is_set())
+            self.assertTrue(self.app.dispatch("audit.cancel", {"run_id": "existing"})["cancellation_requested"])
+        self.assertEqual(self.requests, [STABLE_UPDATE_FEED])
+        self.assertIsNone(self.channel.pending)
+        self.assertFalse(list((self.app.data_dir / "updates").glob("*.gitu")))
+        for call, args in (("audit.start", {}), ("audit.resume", {"run_id": "paused"}),
+                           ("audit.reconfigure", {"run_id": "paused", "settings": {}})):
+            with self.subTest(call=call), self.assertRaisesRegex(UpdateError, "required.*9.0.0"):
+                self.app.dispatch(call, args)
+        self.assertEqual(self.app.dispatch("history.list", {}), {"runs": []})
+        self.assertTrue(self.fetch()["ready"])
+        self.assertTrue(self.install_update()["restart_required"])
+
+    def test_offline_restart_reauthenticates_signed_update_and_reuses_verified_download(self):
+        peer = self.restart()
+        peer.maintenance.publisher.require_current()
+        self.assertTrue(self.fetch()["ready"])
+        with self.assertRaisesRegex(UpdateError, "required"):
+            peer.start({})
+        restarted = self.restart()
+        with patch.object(self, "handle", side_effect=httpx.ConnectError("offline")):
+            known = restarted.dispatch("updates.automatic.check", {})
+            self.assertTrue(known["available"])
+            self.assertEqual(known["version"], "9.0.0")
+            with self.assertRaisesRegex(UpdateError, "required"):
+                restarted.dispatch("audit.start", {})
+            self.assertTrue(restarted.dispatch("updates.automatic.fetch", {})["ready"])
+        self.assertEqual(self.requests, [STABLE_UPDATE_FEED, "https://publisher.example/download.gitu"])
+
+    def test_offline_without_verified_release_or_with_forged_cache_does_not_block(self):
+        path = self.channel._required_path(self.platform)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.envelope["release"]["version"] = "9.0.1"
+        path.write_text(json.dumps({"releases": {self.platform: self.envelope}}))
+        with patch.object(self, "handle", side_effect=httpx.ConnectError("offline")):
+            with self.assertRaisesRegex(UpdateError, "reached"):
+                self.app.dispatch("updates.automatic.check", {})
+            self.channel.require_current()
+            path.unlink()
+            self.channel.require_current()
+        with self.assertRaisesRegex(UpdateError, "signature"):
+            self.app.dispatch("updates.automatic.check", {})
+        self.assertFalse(path.exists())
+
+    def test_required_version_does_not_regress_or_stage_outdated_bytes(self):
+        self.assertTrue(self.fetch()["ready"])
+        self.publish("9.0.1")
+        self.assertEqual(self.app.dispatch("updates.automatic.check", {})["version"], "9.0.1")
+        with self.assertRaisesRegex(UpdateError, "changed"):
+            self.install_update()
+        self.publish(__version__)
+        self.assertEqual(self.app.dispatch("updates.automatic.check", {})["version"], "9.0.1")
+        self.assertFalse((self.install / "update-transaction.json").exists())
+
+    def test_recovery_hold_requires_explicit_local_retry(self):
+        self.channel._journal().write_text(json.dumps({"platform": self.platform, "version": "9.0.0"}))
+        held = self.app.dispatch("updates.automatic.check", {})
+        self.assertTrue(held["available"] and held["recovery_hold"])
+        self.assertFalse(self.fetch()["ready"])
+        self.assertEqual(self.requests, [STABLE_UPDATE_FEED, STABLE_UPDATE_FEED])
+        for values in ({"retry": "true"}, {"retry": 1}, {"retry": True, "url": "https://other.invalid"}):
+            with self.assertRaises(ValueError):
+                self.app.dispatch("updates.automatic.fetch", values)
+        with self.assertRaises(ValueError):
+            self.app.dispatch("updates.automatic.check", {"retry": True})
+        self.assertTrue(self.app.dispatch("updates.automatic.fetch", {"retry": True})["ready"])
+        self.assertTrue(self.install_update()["restart_required"])
+
+    def test_byte_verification_staging_backup_and_handoff_events(self):
+        events = []
+        self.app.emit = events.append
+        self.assertTrue(self.fetch()["ready"])
+        self.assertTrue(self.install_update()["restart_required"])
+        progress = [value["data"] for value in events if value["event"] == "updates.progress"]
+        self.assertEqual(set(item["stage"] for item in progress),
+                         {"check", "download", "verify", "ready", "inspect", "stage", "backup", "activate"})
+        self.assertTrue(all(type(item["percent"]) is int and type(item["indeterminate"]) is bool
+                            and item["message"] and str(self.root) not in item["message"] for item in progress))
+        self.assertTrue(any(f"{len(self.data):,} of {len(self.data):,} bytes" in v["message"] for v in progress))
+        percentages = [item["percent"] for item in progress]
+        self.assertEqual(percentages, sorted(percentages))
+        self.assertEqual((percentages[0], percentages[-1]), (0, 90))
+
     def test_signed_staging_does_not_change_audit_privacy_or_activate_inline(self):
         saved = self.app.store.get()
         self.assertEqual(saved["network_mode"], "offline")

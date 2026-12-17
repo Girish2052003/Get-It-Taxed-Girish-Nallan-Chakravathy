@@ -554,6 +554,11 @@ public partial class MainWindow
 
     private void ApplyEngineEvent(EngineEvent signal)
     {
+        if (signal.Name == "updates.progress")
+        {
+            ApplyUpdateProgress(signal.Data);
+            return;
+        }
         if (signal.Name == "assistant.changed")
         {
             QueueAssistantChange(signal);

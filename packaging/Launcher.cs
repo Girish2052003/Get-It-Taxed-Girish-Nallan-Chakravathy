@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using Forms = System.Windows.Forms;
 #if NET10_0_OR_GREATER
 using System.Text.Json;
 #else
@@ -71,6 +72,74 @@ internal static class Launcher
     [DllImport("ntdll.dll", ExactSpelling = true)]
     private static extern int RtlGetVersion(ref NativeWindowsVersion version);
 
+    // The replaceable WPF app has already closed. Keep this window and its UI
+    // thread entirely in the stable launcher while it verifies and swaps files.
+    private sealed class ActivationProgress : IDisposable
+    {
+        private readonly Thread ui;
+        private volatile int percent = 90;
+        private volatile string stage = "Waiting for Get It Taxed to close";
+        private volatile bool finished;
+
+        internal ActivationProgress()
+        {
+            ui = new Thread(Show) { IsBackground = true };
+            ui.SetApartmentState(ApartmentState.STA);
+            ui.Start();
+        }
+
+        internal void Report(int value, string text)
+        {
+            stage = text;
+            percent = value;
+        }
+
+        private void Show()
+        {
+            try
+            {
+                Forms.Application.EnableVisualStyles();
+                using (var window = new Forms.Form { Text = "Updating Get It Taxed", Width = 470, Height = 162,
+                    ControlBox = false, FormBorderStyle = Forms.FormBorderStyle.FixedDialog,
+                    StartPosition = Forms.FormStartPosition.CenterScreen })
+                using (var timer = new Forms.Timer { Interval = 100 })
+                {
+                    var message = new Forms.Label { Left = 22, Top = 18, Width = 416, Height = 40 };
+                    var bar = new Forms.ProgressBar { Left = 22, Top = 62, Width = 416, Height = 20 };
+                    window.Controls.Add(message);
+                    window.Controls.Add(bar);
+                    Action render = delegate {
+                        bar.Value = percent;
+                        message.Text = bar.Value + "%   " + stage;
+                    };
+                    render();
+                    timer.Tick += delegate {
+                        render();
+                        if (finished) window.Close();
+                    };
+                    timer.Start();
+                    Forms.Application.Run(window);
+                }
+            }
+            catch (Exception ex) { Log("Update progress window unavailable: " + ex.GetType().Name); }
+        }
+
+        public void Dispose()
+        {
+            finished = true;
+            ui.Join(2000);
+        }
+    }
+
+    private static void Report(ActivationProgress view, int value, string text)
+    {
+        if (view != null) view.Report(value, text);
+    }
+
+    // A live desktop still owns its files. Leave the journal for recovery on
+    // the next launch instead of renaming files under a running user session.
+    private sealed class DesktopStillOpen : Exception { }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -111,24 +180,51 @@ internal static class Launcher
                 File.WriteAllText(diagnosticPath, ToJson(architecture), new UTF8Encoding(false));
                 return 0;
             }
+            bool failed = false;
+            string target = null;
+            using (var view = activation && !silentErrors ? new ActivationProgress() : null)
             using (FileStream updateLock = Lock())
             {
                 if (activation)
                 {
-                    try { Activate(); }
+                    try { Activate(view, ref target); }
+                    catch (DesktopStillOpen) { throw; }
                     catch (Exception exception)
                     {
                         Log("Update failed: " + exception.GetType().Name + ": " + exception.Message);
+                        Report(view, 99, "Restoring your previous installation");
                         Recover();
-                        if (!quiet) StartDesktop(new string[0], false);
-                        return 1;
+                        failed = true;
                     }
                 }
-                else Recover();
+                else if (File.Exists(Journal))
+                {
+                    failed = Convert.ToString(ReadJournal()["state"]) != "committed";
+                    Recover();
+                }
             }
+            if (failed && (activation || !silentErrors))
+            {
+                if (!silentErrors)
+                {
+                    MessageBoxW(IntPtr.Zero, "The update did not finish. Get It Taxed will open the previous version. " +
+                        "Close any other copies and try again. If this keeps happening, run the latest installer. " +
+                        "Your audit files are separate. Details are in update-recovery.log.", "Get It Taxed update", 0x30);
+                    StartDesktop(new string[0], false, target, "failed");
+                }
+                return activation ? 1 : 0;
+            }
+            if (activation && !silentErrors) return 0; // The actual desktop acknowledged startup.
             if (quiet) return 0;
             return StartDesktop(args.Where(a => a != "--activate").ToArray(),
                 args.Contains("--smoke-test") || args.Contains("--integration-test"));
+        }
+        catch (DesktopStillOpen)
+        {
+            Log("Restart could not be confirmed. Waiting for the desktop to close before recovery.");
+            if (!silentErrors) MessageBoxW(IntPtr.Zero, "Get It Taxed could not confirm the restart. Close the app and open it again " +
+                "to complete recovery. Your files have not been moved while the app is running.", "Get It Taxed update", 0x30);
+            return 2;
         }
         catch (Exception exception)
         {
@@ -473,32 +569,95 @@ internal static class Launcher
         return ValidatePayload(directory, SupportedPlatform(manifest["platform"]));
     }
 
-    private static void Activate()
+    private static string VerifiedVersion(string directory)
+    {
+        var manifest = ParseObject(File.ReadAllText(Path.Combine(directory, "installed-release.json"), Encoding.UTF8));
+        string version = Convert.ToString(manifest["version"]);
+        var binary = FileVersionInfo.GetVersionInfo(Path.Combine(directory, "GetItTaxed.Desktop.exe"));
+        string actual = new Version(binary.FileMajorPart, binary.FileMinorPart, binary.FileBuildPart).ToString(3);
+        if (version != actual) throw new InvalidDataException("The selected release version differs from the desktop executable.");
+        return actual;
+    }
+
+    private static void Activate(ActivationProgress view, ref string target)
     {
         if (!File.Exists(Journal)) throw new InvalidDataException("No prepared update was found.");
         var journal = ReadJournal();
         if (Convert.ToString(journal["state"]) != "prepared") { Recover(); throw new InvalidDataException("An interrupted update was restored; prepare the update again."); }
+        bool rollback = Convert.ToString(journal["operation"]) == "rollback";
         WaitForOwners(journal);
         string incoming = Path.Combine(Root, Convert.ToString(journal["incoming"]).Replace('/', Path.DirectorySeparatorChar));
         string backup = Path.Combine(Root, Convert.ToString(journal["backup"]));
         string manifestHash = Convert.ToString(journal["manifest_sha256"]);
+        Report(view, 91, "Checking the selected version and its files");
         string incomingPlatform = VerifyFiles(incoming, manifestHash);
+        target = VerifiedVersion(incoming);
         if (!Directory.Exists(App)) throw new DirectoryNotFoundException("The current application is missing.");
+        Report(view, 93, "Checking the backup for your current installation");
         string currentPlatform = VerifyFiles(App, Convert.ToString(journal["previous_manifest_sha256"]));
         if (incomingPlatform != currentPlatform || (journal.ContainsKey("platform") && Convert.ToString(journal["platform"]) != currentPlatform))
             throw new InvalidDataException("An update cannot change the installed application architecture.");
         // A crash before move_old leaves app intact. Afterwards recovery always chooses backup.
+        Report(view, 94, "Saving the current version for recovery");
         if (Directory.Exists(backup)) Directory.Delete(backup, true);
         SaveJournal(journal, "move_old");
         Directory.Move(App, backup);
+        Report(view, 95, (rollback ? "Restoring " : "Installing ") + "Get It Taxed " + target);
         SaveJournal(journal, "move_new");
         Directory.Move(incoming, App);
         SaveJournal(journal, "testing");
+        Report(view, 96, "Verifying the installed files");
         VerifyFiles(App, manifestHash);
+        if (VerifiedVersion(App) != target) throw new InvalidDataException("The installed version changed during activation.");
+        Report(view, 97, "Testing the desktop and audit engine");
         if (StartDesktop(new[] { "--smoke-test" }, true) != 0) throw new InvalidDataException("The new desktop could not initialize its private audit engine.");
+        if (view == null)
+        {
+            Commit(journal, target);
+            return;
+        }
+
+        Report(view, 98, "Opening Get It Taxed " + target);
+        // A rollback may target a release predating the readiness event. That
+        // path still needs its own successful smoke probe and a visible window.
+        string name = rollback ? null : @"Local\GetItTaxed.UpdateReady." + Guid.NewGuid().ToString("N");
+        using (var ready = name == null ? null : new EventWaitHandle(false, EventResetMode.ManualReset, name))
+        using (var desktop = StartProcess(new string[0], target, rollback ? "rolled_back" : "installed", name))
+        {
+            try
+            {
+                Report(view, 99, "Confirming that version " + target + " has started");
+                var elapsed = Stopwatch.StartNew();
+                while (true)
+                {
+                    if (desktop.WaitForExit(100)) throw new InvalidDataException("The desktop closed during restart.");
+                    if (ready != null ? ready.WaitOne(0) : HasMainWindow(desktop)) break;
+                    if (elapsed.Elapsed >= TimeSpan.FromSeconds(90)) throw new TimeoutException("The desktop did not confirm startup.");
+                }
+                if (ready != null) Log("Restarted desktop confirmed settings and engine for version " + target);
+                Commit(journal, target);
+            }
+            catch (Exception)
+            {
+                if (!desktop.HasExited) throw new DesktopStillOpen();
+                throw;
+            }
+        }
+        Report(view, 100, "Get It Taxed " + target + " is ready");
+        Thread.Sleep(650);
+    }
+
+    private static bool HasMainWindow(Process process)
+    {
+        process.Refresh();
+        return process.MainWindowHandle != IntPtr.Zero;
+    }
+
+    private static void Commit(Dictionary<string, object> journal, string target)
+    {
         SaveJournal(journal, "committed");
         File.Delete(Journal);
-        Log("Update committed after desktop/private-engine health verification.");
+        Log("Update committed after desktop/private-engine health verification. Version " + target);
     }
 
     private static void Recover()
@@ -546,12 +705,24 @@ internal static class Launcher
         return text.ToString();
     }
 
-    private static int StartDesktop(string[] arguments, bool wait)
+    private static Process StartProcess(string[] arguments, string target, string result, string ready)
     {
         ValidatePayload(App, null);
         var start = new ProcessStartInfo(Path.Combine(App, "GetItTaxed.Desktop.exe"), string.Join(" ", arguments.Select(Quote)))
         { UseShellExecute = false, WorkingDirectory = App };
-        using (Process process = Process.Start(start))
+        foreach (string key in new[] { "GETITTAXED_UPDATE_TARGET", "GETITTAXED_UPDATE_RESULT", "GETITTAXED_UPDATE_READY" })
+            start.EnvironmentVariables.Remove(key);
+        if (target != null) start.EnvironmentVariables["GETITTAXED_UPDATE_TARGET"] = target;
+        if (result != null) start.EnvironmentVariables["GETITTAXED_UPDATE_RESULT"] = result;
+        if (ready != null) start.EnvironmentVariables["GETITTAXED_UPDATE_READY"] = ready;
+        var process = Process.Start(start);
+        if (process == null) throw new InvalidOperationException("The Windows desktop process did not start.");
+        return process;
+    }
+
+    private static int StartDesktop(string[] arguments, bool wait, string target = null, string result = null)
+    {
+        using (Process process = StartProcess(arguments, target, result, null))
         {
             if (!wait) return 0;
             if (!process.WaitForExit(arguments.Contains("--integration-test") ? 240000 : 60000))

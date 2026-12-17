@@ -39,6 +39,7 @@ from getittaxed.service import Application
 from scripts.source_identity import capture
 
 LOCAL = {
+    "updates.automatic.check": "Only the desktop initiates its required-update prompt. The existing paired fetch and install operations retain their original scope.",
     "assistant.connect": "Consent boundary. Issuing or replacing an earlier ZIP grant requires the local user. A connected client cannot authorize itself.",
     "assistant.pair": "Consent boundary. Only the local user can grant app control and financial sharing. Chat cannot create its own grant.",
     "assistant.desktop": "Host state. The Windows window owns its actual pages, navigation lock and selection. Use desktop.status and navigation requests instead of asserting a fictitious UI state.",

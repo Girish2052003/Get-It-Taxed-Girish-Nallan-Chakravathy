@@ -173,6 +173,8 @@ _add("assistant.desktop", "local", "Only the desktop can report navigation state
      "pages:array current_page navigation_locked:boolean? pace? current_section? mode? audit_mode? scope?")
 _add("credentials.unlock", "write", "Request the operating system's native unlock if locked. Never submit credentials.", paired_only=True,
      dependencies=("credentials.status",), returns="backend available:boolean")
+_add("updates.automatic.check", "local", "Check the publisher channel for a required desktop update.",
+     network=True, returns="available:boolean version platform message recovery_hold:boolean")
 _add("updates.automatic.fetch", "write", "Fetch a signed release from the built-in publisher channel.",
      paired_only=True, network=True,
      returns="ready:boolean message version recovery_hold:boolean")

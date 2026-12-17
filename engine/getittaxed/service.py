@@ -965,6 +965,7 @@ class Application:
 
     def start(self, params, *, authored_requirements=None, model_acceptance=False, review_context=None):
         with self.lock:
+            self.maintenance.publisher.require_current()
             if self.ml_provisioner is not None and self.ml_provisioner.busy:
                 raise ValueError("Wait for optional library provisioning to finish before starting an audit.")
             if self.intelligence_busy:
@@ -1263,6 +1264,7 @@ class Application:
         return {"run_id": run_id, "cancellation_requested": True}
 
     def resume(self, run_id):
+        self.maintenance.publisher.require_current()
         if run_id in self.supervisor_failures:
             raise ValueError(self.supervisor_failures[run_id])
         if self.local_models.is_busy:
@@ -1382,6 +1384,8 @@ class Application:
         from .runtime_configuration import ROUTING_FIELDS, make_revision, require_same_limits, validate_history
         from .modes.controller import validate_run_mode
         with self.lock:
+            if run_id not in self.active:
+                self.maintenance.publisher.require_current()
             if run_id in self.supervisor_failures:
                 raise ValueError(self.supervisor_failures[run_id])
             if self.reconfiguring or self.local_models.is_busy or self.intelligence_busy:
@@ -2506,17 +2510,24 @@ class Application:
             from .diagnostics import export_bundle
             return export_bundle(params["output_path"], self.data_dir, self.ledger.path,
                                  self.state_lock, _read_run_record, now())
-        if method in {"updates.automatic.fetch", "updates.automatic.install"}:
+        if method in {"updates.automatic.check", "updates.automatic.fetch", "updates.automatic.install"}:
+            publisher = self.maintenance.publisher
+            publisher.progress = self.emit
+            if method == "updates.automatic.fetch":
+                if params and (set(params) != {"retry"} or type(params["retry"]) is not bool):
+                    raise ValueError("The desktop may only request an explicit update retry.")
+                return publisher.fetch(**params)
             if params:
                 raise ValueError("The automatic update service does not accept parameters.")
-            if method == "updates.automatic.fetch":
-                return self.maintenance.publisher.fetch()
-            return self.maintenance.stage(self, method, params, self.maintenance.publisher)
+            if method == "updates.automatic.check":
+                return publisher.discover()
+            return self.maintenance.stage(self, method, params, publisher)
         if method.startswith("updates."):
             if method in {"updates.install", "updates.rollback"} and (self.local_models.is_busy or self.intelligence_busy or (self.ml_provisioner is not None and self.ml_provisioner.busy)):
                 raise ValueError("Finish or cancel model provisioning before replacing the application.")
             updater = UpdateManager(self.data_dir, self.store.get(), install_root=self.maintenance.publisher.install_root,
                                     active=lambda: bool(self.active or self.reconfiguring or self.intelligence_busy))
+            updater.progress = self.emit
             if method == "updates.check":
                 return updater.check()
             if method == "updates.download":
@@ -2607,7 +2618,7 @@ def _serve_transport(data_dir, protocol_input):
                     raise ValueError("Invalid application request.")
                 if request["method"].startswith("assistant."):
                     assistant_requests.submit(respond, request)
-                elif request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.automatic.fetch", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                elif request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.automatic.check", "updates.automatic.fetch", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

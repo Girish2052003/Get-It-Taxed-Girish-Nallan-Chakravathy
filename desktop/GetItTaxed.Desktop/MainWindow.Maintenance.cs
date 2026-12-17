@@ -16,8 +16,6 @@ public partial class MainWindow
     private long updateInspectionRevision;
     private DateTime lastUpdateCheckUtc = DateTime.MinValue;
     private DateTime nextUpdatePollUtc = DateTime.MinValue;
-    private DateTime? automaticRestartUtc;
-    private bool fetchingMandatoryUpdate;
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private bool CanRestartForAutomaticUpdate =>
         CanRunIdleOperation && !refreshingApp && !connecting && !comparingAcceptance &&
@@ -27,6 +25,7 @@ public partial class MainWindow
     private void InitializeMaintenance()
     {
         if (installationProbe) return;
+        ReadLauncherHandoff();
         updateTimer.Tick += async (_, _) => await MaybeCheckUpdatesAsync();
         updateTimer.Start();
         Closed += (_, _) => updateTimer.Stop();
@@ -40,7 +39,8 @@ public partial class MainWindow
         PublisherKey.IsEnabled = enabled;
         AutomaticUpdateCheck.IsEnabled = false;
         AutomaticUpdateDownload.IsEnabled = false;
-        CheckUpdatesButton.IsEnabled = enabled;
+        CheckUpdatesButton.IsEnabled = enabled && !checkingPublisher;
+        ManualSourceButton.IsEnabled = enabled && !checkingPublisher;
         DownloadUpdateButton.IsEnabled = enabled && pendingUpdateAvailable;
         ImportUpdateButton.IsEnabled = enabled;
         UpdatePackagePath.IsEnabled = enabled;
@@ -104,13 +104,16 @@ public partial class MainWindow
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs args) =>
+        await MaybeCheckUpdatesAsync(manual: true);
+
+    private async void CheckManualSource_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => RunMaintenanceAsync("Checking for updates…", async () =>
         {
             pendingUpdateAvailable = false;
             JsonObject response = await RequestAsync("updates.check");
             pendingUpdateAvailable = response.Flag("available");
             RenderUpdateResponse(response);
-        }), CheckUpdatesButton);
+        }), ManualSourceButton);
 
     private async void DownloadUpdate_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() => RunMaintenanceAsync("Downloading and verifying the update package…", async () =>
@@ -186,74 +189,6 @@ public partial class MainWindow
         UpdateMore.Visibility = UpdateDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    // The automatic publisher channel carries no user settings or audit content.
-    // Keep transfer in the background. Stage only with exclusive idle ownership.
-    private async Task MaybeCheckUpdatesAsync()
-    {
-        if (installationProbe || !ready || closing || engine is null || fetchingMandatoryUpdate || maintenanceBusy) return;
-        var client = engine;
-        if (automaticRestartUtc is null)
-        {
-            if (DateTime.UtcNow < nextUpdatePollUtc) return;
-            fetchingMandatoryUpdate = true;
-            lastUpdateCheckUtc = DateTime.UtcNow;
-            try
-            {
-                JsonObject result = await client.RequestAsync("updates.automatic.fetch", timeout: TimeSpan.FromMinutes(60));
-                if (!ReferenceEquals(client, engine) || closing || !ready) return;
-                nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(15);
-                if (result.Flag("ready"))
-                {
-                    automaticRestartUtc = DateTime.UtcNow.AddMinutes(1);
-                    UpdateStatus.Text = $"Update {result.Text("version")} is ready. Save your changes. The app will restart automatically in one minute or after your active work finishes.";
-                    ShowNotice(UpdateStatus.Text, applicationWide: true);
-                }
-                else if (result.Flag("recovery_hold") || UpdatePackagePath.Text.Length == 0)
-                    UpdateStatus.Text = result.Text("message");
-            }
-            catch (Exception exception) when (IsUiException(exception))
-            {
-                if (!ReferenceEquals(client, engine) || closing) return;
-                nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(1);
-                UpdateStatus.Text = "Automatic update will retry. " + UserMessage(exception);
-            }
-            finally { fetchingMandatoryUpdate = false; }
-            return;
-        }
-
-        if (DateTime.UtcNow < automaticRestartUtc.Value || !CanRestartForAutomaticUpdate) return;
-        try { await FlushProviderEditsAsync(); }
-        catch (Exception exception) when (IsUiException(exception))
-        {
-            UpdateStatus.Text = "Waiting to save changes before restarting. " + UserMessage(exception);
-            return;
-        }
-        if (!ReferenceEquals(client, engine) || !CanRestartForAutomaticUpdate || providerSaveTimer.IsEnabled) return;
-        maintenanceBusy = true;
-        RefreshAvailability();
-        IsEnabled = false;
-        try
-        {
-            UpdateStatus.Text = "Installing the verified update. The app will restart automatically.";
-            JsonObject response = await client.RequestAsync("updates.automatic.install", timeout: TimeSpan.FromMinutes(15));
-            await ActivateVersionAsync(response);
-        }
-        catch (Exception exception) when (IsUiException(exception))
-        {
-            if (!ReferenceEquals(client, engine) || closing) return;
-            // Another request may have won the engine's idle guard. Recheck the
-            // signed release and cached package before making a fresh attempt.
-            automaticRestartUtc = null;
-            nextUpdatePollUtc = DateTime.UtcNow.AddMinutes(1);
-            UpdateStatus.Text = "Automatic installation will retry. " + UserMessage(exception);
-        }
-        finally
-        {
-            maintenanceBusy = false;
-            if (!closing) { IsEnabled = true; RefreshAvailability(); }
-        }
-    }
-
     private async void InstallUpdate_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(async () =>
         {
@@ -312,6 +247,10 @@ public partial class MainWindow
             CreateNoWindow = true,
         };
         activation.ArgumentList.Add("--activate");
+        // Earlier launchers inherit this display-only hint. Only the verified
+        // launcher journal and signed release determine what is installed.
+        if (Version.TryParse(response.Text("version"), out var target))
+            activation.Environment["GETITTAXED_UPDATE_TARGET"] = target.ToString();
         await StopEngineAsync();
         try
         {

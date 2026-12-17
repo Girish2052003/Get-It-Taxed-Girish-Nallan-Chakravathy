@@ -20,7 +20,7 @@ INSTALLED = {
         "live_activity.assistant_independent_app_grant workspace.windows_personalization.assistant_live_theme "
         "workspace.windows_personalization.assistant_navigation workspace.windows_personalization.assistant_pace"
     ),
-    "update_controls": "mandatory_update_controls_and_probe_isolation automatic_restart_waits_for_audit_release",
+    "update_controls": "mandatory_update_controls_and_probe_isolation automatic_restart_waits_for_audit_release mandatory_update_display_progress_and_retry",
     "status_recovery": "terminal_event_ownership_reconciled provider_autosave_before_worker_selection",
 }
 

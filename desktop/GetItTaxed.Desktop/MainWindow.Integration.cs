@@ -195,15 +195,60 @@ public partial class MainWindow
                 "Update preference saving lost its values or overwrote the provider draft.");
             DateTime previousCheck = lastUpdateCheckUtc;
             await MaybeCheckUpdatesAsync();
+            BindingRequire(CheckUpdatesButton.IsVisible && CheckUpdatesButton.Content?.ToString() == "_Check online",
+                "The official manual check is missing from Updates.");
+            CheckUpdatesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             BindingRequire(!updateTimer.IsEnabled && lastUpdateCheckUtc == previousCheck,
                 "An installation probe started the live publisher updater.");
             evidence["mandatory_update_controls_and_probe_isolation"] = true;
+
+            // Exercise the real WPF controls with an isolated display-only event.
+            // No package is downloaded or activated during this installation probe.
+            requiredVersion = "1.2.3";
+            try
+            {
+                ShowPublisherCheck();
+                BindingRequire(UpdateCurtain.IsVisible && !VisualShell.IsEnabled && RequiredUpdateProgress.IsIndeterminate,
+                    "The startup check left the audit window interactive.");
+                ShowRequiredUpdate();
+                BindingRequire(RequiredUpdateButton.IsVisible && RequiredUpdateButton.Content?.ToString() == "Download and install"
+                    && RequiredUpdateVersions.Text.Contains(requiredVersion),
+                    "The signed update prompt did not show the required version and single install action.");
+                applyingMandatoryUpdate = true;
+                ApplyEngineEvent(new EngineEvent("updates.progress", null, new JsonObject
+                {
+                    ["stage"] = "download", ["message"] = "Read 37 of 100 bytes", ["percent"] = 37, ["indeterminate"] = false
+                }));
+                BindingRequire(RequiredUpdatePercent.Text == "37%" && RequiredUpdateProgress.Value == 37
+                    && RequiredUpdateDetail.Text.Contains("37 of 100"), "Live update progress did not reach the user.");
+                applyingMandatoryUpdate = false;
+                PublisherFailure("Trial connection failed");
+                BindingRequire(RequiredUpdateButton.Content?.ToString() == "Try again" && !VisualShell.IsEnabled,
+                    "A failed update lost retry or allowed continued use.");
+                recoveryHold = true;
+                ShowRequiredUpdate();
+                BindingRequire(RequiredUpdateStep.Text.Contains(RunningVersion) && RequiredUpdateButton.Content?.ToString() == "Try again",
+                    "Recovery did not identify the version still running.");
+                evidence["mandatory_update_display_progress_and_retry"] = true;
+            }
+            finally
+            {
+                applyingMandatoryUpdate = recoveryHold = false;
+                requiredVersion = null;
+                ShowUpdatePanel(false);
+            }
 
             // A terminal report still owned by its invocation must keep idle
             // mutations unavailable. This is an explicit control-state fixture,
             // separate from the completed real audit and its unchanged ledger.
             activeRun = (JsonObject)demonstration.DeepClone(); activeRun["invocation_active"] = true;
             RefreshAvailability();
+            requiredVersion = "1.2.3";
+            OfferUpdateWhenIdle();
+            BindingRequire(RequiredUpdateBanner.IsVisible && VisualShell.IsEnabled && !ResumeUpdateButton.IsEnabled,
+                "The required update did not wait for the audit to release the workspace.");
+            requiredVersion = null;
+            ShowUpdatePanel(false);
             BindingRequire(ChatGptButton.IsEnabled && LocalAssistantButton.IsEnabled,
                 "Active work must not block opening the emergency stop and revocation controls.");
             BindingRequire(!StartAuditButton.IsEnabled && !StartDemoButton.IsEnabled && !ResumeAuditButton.IsEnabled

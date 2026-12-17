@@ -9,6 +9,7 @@
             <TextBlock Text="{Binding}" TextWrapping="Wrap" />
         </DataTemplate>
     </Window.Resources>
+    <Grid>
     <Grid x:Name="VisualShell">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="220" MaxWidth="450" />
@@ -582,28 +583,31 @@
                                    Style="{StaticResource Hint}" Margin="0,5,0,20" />
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="1    Automatic app updates" Style="{StaticResource CardTitle}" />
+                                <TextBlock Text="1    Application updates" Style="{StaticResource CardTitle}" />
+                                <CheckBox x:Name="AutomaticUpdateCheck" ContentTemplate="{StaticResource WrappedOption}" Content="Check for signed updates automatically" Margin="0,0,0,4" />
+                                <CheckBox x:Name="AutomaticUpdateDownload" ContentTemplate="{StaticResource WrappedOption}" Content="Require the latest signed version" />
+                                <TextBlock Text="Get It Taxed checks when you open the app and every 15 minutes. When an update is required, choose Download and install once. The app verifies the files and restarts after active work finishes."
+                                           Style="{StaticResource Hint}" Margin="0,8,0,0" />
+                                <Button x:Name="CheckUpdatesButton" Content="_Check online" Click="CheckUpdates_Click"
+                                        Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,14,0,6" />
+                                <TextBlock x:Name="PublisherCheckStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,14" />
                                 <Expander Header="Advanced source for manual updates" HorizontalContentAlignment="Stretch">
                                     <StackPanel Margin="0,8,0,0">
                                         <TextBlock Text="Update address" Style="{StaticResource FieldLabel}" Margin="0,0,0,5" />
-                                <TextBox x:Name="ManifestUrl" AutomationProperties.Name="Update manifest URL" />
-                                <TextBlock Text="Trusted publisher key" Style="{StaticResource FieldLabel}" />
-                                <TextBox x:Name="PublisherKey" AcceptsReturn="True" TextWrapping="Wrap"
-                                         VerticalScrollBarVisibility="Auto" MaxHeight="100" FontFamily="Consolas"
-                                         AutomationProperties.Name="Trusted publisher public key" />
-                                <TextBlock Text="Leave blank to use the publisher key bundled with the app."
-                                           Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                        <TextBox x:Name="ManifestUrl" AutomationProperties.Name="Update manifest URL" />
+                                        <TextBlock Text="Trusted publisher key" Style="{StaticResource FieldLabel}" />
+                                        <TextBox x:Name="PublisherKey" AcceptsReturn="True" TextWrapping="Wrap"
+                                                 VerticalScrollBarVisibility="Auto" MaxHeight="100" FontFamily="Consolas"
+                                                 AutomationProperties.Name="Trusted publisher public key" />
+                                        <TextBlock Text="Leave blank to use the publisher key bundled with the app. Manual settings cannot change the required update check."
+                                                   Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                        <WrapPanel Margin="0,15,0,0">
+                                            <Button x:Name="SaveUpdateSettingsButton" Content="Save choices" Click="SaveUpdateSource_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="ManualSourceButton" Content="Check manual source" Click="CheckManualSource_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="DownloadUpdateButton" Content="_Download update" Click="DownloadUpdate_Click" Margin="0,0,8,6" />
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Expander>
-                                <CheckBox x:Name="AutomaticUpdateCheck" ContentTemplate="{StaticResource WrappedOption}" Content="Check for signed updates automatically" Margin="0,10,0,0" />
-                                <CheckBox x:Name="AutomaticUpdateDownload" ContentTemplate="{StaticResource WrappedOption}" Content="Download automatically and restart when idle" />
-                                <TextBlock Text="This PC checks the built-in publisher at startup and every 15 minutes while the app runs. Signed updates install and restart automatically after active work finishes. A disconnected PC retries when online."
-                                           Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0" />
-                                <WrapPanel Margin="0,15,0,0">
-                                <Button x:Name="SaveUpdateSettingsButton" Content="Save choices" Click="SaveUpdateSource_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="CheckUpdatesButton" Content="_Check online" Click="CheckUpdates_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="DownloadUpdateButton" Content="_Download update" Click="DownloadUpdate_Click" Margin="0,0,8,6" />
-                                </WrapPanel>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">
@@ -655,6 +659,14 @@
             </ScrollViewer>
 
             <ScrollViewer x:Name="VisualAlerts" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+            <Border x:Name="RequiredUpdateBanner" Visibility="Collapsed" Background="{DynamicResource SidebarActive}" Padding="18,9">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="ResumeUpdateButton" Content="View update" Click="ResumeUpdate_Click" Margin="12,0,0,0" />
+                    <TextBlock x:Name="RequiredUpdateHint" TextWrapping="Wrap" Foreground="{DynamicResource Ink}"
+                               AutomationProperties.LiveSetting="Polite" VerticalAlignment="Center" />
+                </DockPanel>
+            </Border>
             <Border x:Name="NoticeBar" Background="White" BorderBrush="{DynamicResource Line}"
                     BorderThickness="0,1,0,0" Visibility="Collapsed" Padding="27,9,17,9">
                 <DockPanel>
@@ -667,7 +679,40 @@
                                AutomationProperties.LiveSetting="Polite" />
                 </DockPanel>
             </Border>
+            </StackPanel>
             </ScrollViewer>
         </Grid>
+    </Grid>
+    <Grid x:Name="UpdateCurtain" Background="{DynamicResource Surface}" Visibility="Collapsed"
+          KeyboardNavigation.TabNavigation="Cycle" AutomationProperties.Name="Get It Taxed update">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20"
+                      VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
+            <Border CornerRadius="14" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Line}"
+                    BorderThickness="1" Padding="26" MaxWidth="530" VerticalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Get It Taxed" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" />
+                    <TextBlock x:Name="RequiredUpdateTitle" Text="Checking for updates" Style="{StaticResource PageTitle}" Margin="0,8,0,6" />
+                    <TextBlock x:Name="RequiredUpdateVersions" Style="{StaticResource Hint}" />
+                    <DockPanel Margin="0,23,0,9">
+                        <TextBlock x:Name="RequiredUpdatePercent" DockPanel.Dock="Right" Margin="12,0,0,0"
+                                   Foreground="{DynamicResource Ink}" FontWeight="SemiBold" />
+                        <TextBlock x:Name="RequiredUpdateStep" TextWrapping="Wrap" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"
+                                   AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
+                    <ProgressBar x:Name="RequiredUpdateProgress" Height="9" Minimum="0" Maximum="100"
+                                 Foreground="{DynamicResource Accent}" Background="{DynamicResource Line}" BorderThickness="0"
+                                 AutomationProperties.Name="Update progress" />
+                    <TextBlock x:Name="RequiredUpdateDetail" Style="{StaticResource Hint}" Margin="0,12,0,0"
+                               AutomationProperties.LiveSetting="Polite" />
+                    <WrapPanel Margin="0,14,0,0">
+                        <Button x:Name="RequiredUpdateButton" Content="Download and install" Style="{StaticResource PrimaryButton}"
+                                Margin="0,6,10,0" Visibility="Collapsed" Click="RequiredUpdate_Click" />
+                        <Button x:Name="ReviewUpdateDraftsButton" Content="Save my changes first"
+                                Margin="0,6,0,0" Visibility="Collapsed" Click="ReviewUpdateDrafts_Click" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+    </Grid>
     </Grid>
 </Window>

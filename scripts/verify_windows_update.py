@@ -170,6 +170,21 @@ def main():
     unchanged()
     checks.append("An unlisted staged executable file was rejected before application replacement")
 
+    incoming = stage()
+    receipt = incoming / "installed-release.json"
+    manifest = json.loads(receipt.read_bytes())
+    manifest["version"] = "0.0.0" if __version__ != "0.0.0" else "0.0.1"
+    atomic_json(receipt, manifest)
+    journal_path = root / "update-transaction.json"
+    journal = json.loads(journal_path.read_bytes())
+    journal["manifest_sha256"] = sha256_file(receipt)
+    atomic_json(journal_path, journal)
+    run("--activate", "--no-launch", success=False)
+    unchanged()
+    log = (root / "update-recovery.log").read_text(encoding="utf-8-sig")
+    assert "The selected release version differs from the desktop executable." in log
+    checks.append("Stable launcher rejected a false version even with matching file and journal hashes")
+
     for interrupted_state, install_incoming in (("move_old", False), ("testing", True)):
         incoming = stage()
         backup = root / "rollback"

@@ -77,6 +77,7 @@ public partial class MainWindow : Window
     private async void Window_Loaded(object sender, RoutedEventArgs args)
     {
         Loaded -= Window_Loaded;
+        ShowPublisherCheck();
         await ConnectAsync();
     }
 
@@ -140,6 +141,7 @@ public partial class MainWindow : Window
             ConnectionStatus.Text = "Ready";
             InstalledVersion.Text = $"Installed version {hello.Text("version", "unknown")}";
             NoticeBar.Visibility = Visibility.Collapsed;
+            CompleteLauncherHandoff(hello.Text("version"));
             RefreshAvailability();
             if (activeRunId is not null)
             {
@@ -156,7 +158,6 @@ public partial class MainWindow : Window
             aliaDraftLoaded = false; aliaLoaded = false; await PollAliaAsync(true);
             await ExecuteUiAsync(LoadWorkspaceAsync);
             await ExecuteUiAsync(RegisterAssistantDesktopAsync);
-            _ = MaybeCheckUpdatesAsync();
         }
         catch (Exception exception) when (IsUiException(exception))
         {
@@ -164,6 +165,14 @@ public partial class MainWindow : Window
             {
                 await engine.DisposeAsync();
                 engine = null;
+            }
+            if (launcherReadyEvent is not null)
+            {
+                // A failed activation must release its files before recovery.
+                closing = shutdownComplete = true;
+                DisposeCredentialDrafts();
+                Close();
+                return;
             }
             if (!closing)
             {
@@ -174,6 +183,7 @@ public partial class MainWindow : Window
         {
             connecting = false;
         }
+        if (ready && !closing) await MaybeCheckUpdatesAsync(startup: true);
     }
 
     private async Task PollWorkspaceAsync()
@@ -196,12 +206,14 @@ public partial class MainWindow : Window
         {
             if (!closing) ShowNotice(UserMessage(exception), error: true, applicationWide: checkingAudit || !ready);
         }
-        finally { pollingWorkspace = false; }
+        finally { pollingWorkspace = false; OfferUpdateWhenIdle(); }
     }
 
     private void SetDisconnected(string message)
     {
         ready = false;
+        if (requiredVersion is null) ShowUpdatePanel(false);
+        else PublisherFailure(message);
         ClearAssistantResult();
         ConnectionStatus.Text = "Disconnected";
         NetworkStatus.Text = "";
@@ -351,7 +363,7 @@ public partial class MainWindow : Window
             return;
         }
         args.Cancel = true;
-        if (closing || flushingProviderEdits)
+        if (closing || flushingProviderEdits || applyingMandatoryUpdate)
         {
             return;
         }

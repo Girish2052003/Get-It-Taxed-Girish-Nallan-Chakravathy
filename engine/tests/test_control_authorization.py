@@ -339,6 +339,10 @@ class ControlAuthorization(unittest.TestCase):
         publisher = self.app.maintenance.publisher
         with patch.object(publisher, "fetch", return_value={"ready": False}) as fetch:
             with self.assertRaises(ToolError):
+                self.call("updates.automatic.check")
+            with self.assertRaises(ToolError):
+                self.call("updates.automatic.fetch", write=True, retry=True)
+            with self.assertRaises(ToolError):
                 self.call("updates.automatic.fetch", write=True, url="https://example.invalid")
             self.assertFalse(self.call("updates.automatic.fetch", write=True)["ready"])
             fetch.assert_called_once_with()

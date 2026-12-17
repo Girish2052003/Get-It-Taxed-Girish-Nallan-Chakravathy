@@ -30,6 +30,10 @@ class UpdateError(RuntimeError):
     pass
 
 
+class FeedUnavailable(UpdateError):
+    """A network failure is different from a rejected signature."""
+
+
 REQUIRED_RELEASE_FILES = frozenset({
     "app/GetItTaxed.Desktop.exe", "app/GetItTaxed.Desktop.dll", "app/GetItTaxed.Desktop.runtimeconfig.json",
     "app/engine/python.exe", "app/engine/python312.dll", "app/engine/python312.zip", "app/engine/python312._pth",
@@ -121,6 +125,7 @@ def _safe_member(name):
 
 class UpdateManager:
     allow_legacy_feed = True
+    feed_timeout = 30
 
     def _client(self, **kwargs):
         """Create a fresh TLS client. Trust is never supplied by a control request."""
@@ -130,12 +135,32 @@ class UpdateManager:
         self.data_dir = Path(data_dir).resolve()
         self.settings = settings
         self.active = active
+        self.progress = None
+        self._last_progress = None
         self.install_root = Path(install_root).resolve() if install_root else None
         # Publisher tooling may authenticate a different architecture without
         # executing it. Installation, feed selection and rollback never use it.
         self.inspection_platform = validate_platform(inspection_platform) if inspection_platform is not None else None
         bundled = Path(__file__).with_name("release-public-key.txt")
         self.public_key = settings.get("updates", {}).get("trusted_public_key") or (bundled.read_text().strip() if bundled.exists() else "")
+
+    def _notify(self, stage, message, percent, *, indeterminate=False):
+        if self.progress is None:
+            return
+        percent = min(90, max(0, int(percent)))
+        # Bound UI event traffic even for many tiny reads. Unknown byte totals
+        # still show measured bytes instead of guessing when a transfer ends.
+        now = time.monotonic()
+        key = (stage, percent, indeterminate)
+        if self._last_progress and self._last_progress[0] == key and now - self._last_progress[1] < .35:
+            return
+        self._last_progress = key, now
+        try:
+            self.progress({"event": "updates.progress", "data": {
+                "stage": stage, "message": message, "percent": percent, "indeterminate": indeterminate}})
+        except Exception:
+            # A closed progress display must never invalidate a committed journal.
+            pass
 
     def _installed_platform(self, root=None):
         try:
@@ -186,8 +211,9 @@ class UpdateManager:
         if not address:
             return {"available": False, "message": "No update feed configured. Signed offline packages can be imported."}
         check_endpoint(address, self.settings, ai=False)
+        self._notify("check", "Checking the signed update list…", 0, indeterminate=True)
         try:
-            with self._client(timeout=30, follow_redirects=False, trust_env=False) as client:
+            with self._client(timeout=self.feed_timeout, follow_redirects=False, trust_env=False) as client:
                 with self._get(client, address) as response:
                     content = bytearray()
                     for chunk in response.iter_bytes():
@@ -195,9 +221,13 @@ class UpdateManager:
                         if len(content) > 1024 * 1024:
                             raise UpdateError("Update feed is too large.")
                     data = json.loads(content)
-        except (httpx.HTTPError, ValueError) as exc:
+        except httpx.HTTPError as exc:
+            raise FeedUnavailable("The update feed could not be reached.") from exc
+        except ValueError as exc:
             raise UpdateError("The update feed could not be read.") from exc
-        target = self._installed_platform()
+        return self._select_release(data, self._installed_platform())
+
+    def _select_release(self, data, target):
         if not isinstance(data, dict):
             raise UpdateError("The signed update feed must be an object.")
         releases = data.get("releases", {})
@@ -244,8 +274,10 @@ class UpdateManager:
             _ordinary_path(path, directory)
         commitment = {"sha256": release["sha256"], "platform": release["platform"], "version": release["version"]}
         limit = 2 * 1024**3
+        self._notify("download", "Looking for a previously downloaded copy…", 1, indeterminate=True)
         try:
             if target.is_file() and sha256_file(target) == release["sha256"]:
+                self._notify("verify", "Checking the saved update…", 54)
                 inspected = self.inspect(target)
                 if inspected["version"] == release["version"] and inspected["platform"] == release["platform"]:
                     return {"package_path": str(target), "version": release["version"], "platform": release["platform"], "cached": True}
@@ -285,8 +317,11 @@ class UpdateManager:
                                 expected_total = int(match[3])
                             elif response.status_code == 200:
                                 offset = 0
-                                expected_total = None
-                                expected_end = None
+                                length = response.headers.get("content-length")
+                                if length is not None and (not re.fullmatch(r"[0-9]{1,12}", length)
+                                                           or not 0 < int(length) <= limit):
+                                    raise UpdateError("The update server returned an invalid download size.")
+                                expected_total = expected_end = int(length) if length else None
                             else:
                                 raise UpdateError("The update server returned an unexpected download response.")
                             current_etag = response.headers.get("etag")
@@ -299,12 +334,21 @@ class UpdateManager:
                             etag = current_etag
                             atomic_json(metadata, {"commitment": commitment, "etag": etag})
                             total = offset
+                            def downloaded():
+                                if expected_total:
+                                    self._notify("download", f"Downloaded {total:,} of {expected_total:,} bytes.",
+                                                 2 + 50 * total // expected_total)
+                                else:
+                                    self._notify("download", f"Downloaded {total:,} bytes. Total size unavailable.",
+                                                 2, indeterminate=True)
+                            downloaded()
                             with temporary.open("ab" if append else "wb") as handle:
                                 for chunk in response.iter_bytes():
                                     total += len(chunk)
                                     if total > limit or (expected_end is not None and total > expected_end):
                                         raise UpdateError("Update package exceeds its declared download bounds.")
                                     handle.write(chunk)
+                                    downloaded()
                                 handle.flush()
                                 os.fsync(handle.fileno())
                             if expected_end is not None and total != expected_end:
@@ -327,6 +371,7 @@ class UpdateManager:
                         if attempt == 2:
                             raise
                         time.sleep(0.25 * (attempt + 1))
+            self._notify("verify", "Checking the download against the signed release…", 53)
             if not temporary.is_file() or sha256_file(temporary) != release["sha256"]:
                 raise UpdateError("Downloaded update does not match the signed release hash.")
             inspected = self.inspect(temporary)
@@ -343,8 +388,12 @@ class UpdateManager:
             raise
 
     def inspect(self, package_path):
+        return self._inspect(package_path, "verify", 55, 65)
+
+    def _inspect(self, package_path, stage, start, end):
         if not self.public_key:
             raise UpdateError("No trusted publisher key is installed.")
+        self._notify(stage, "Checking the publisher signature…", start)
         try:
             with zipfile.ZipFile(package_path) as archive:
                 entries = archive.infolist()
@@ -383,7 +432,9 @@ class UpdateManager:
                     raise UpdateError("This release requires a newer installer for its startup component.")
                 if {i.filename for i in entries} != set(files) | {"manifest.json", "signature.ed25519"}:
                     raise UpdateError("Package contents do not match the signed manifest.")
-                for name, digest in files.items():
+                complete = 0
+                size = sum(archive.getinfo(name).file_size for name in files)
+                for index, (name, digest) in enumerate(files.items(), 1):
                     _safe_member(name)
                     if not payload_platform.startswith("win-"):
                         info = archive.getinfo(name)
@@ -396,6 +447,9 @@ class UpdateManager:
                     with archive.open(name) as handle:
                         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                             hasher.update(chunk)
+                            complete += len(chunk)
+                            self._notify(stage, f"Verifying file {index:,} of {len(files):,}…",
+                                         start + (end - start) * complete // max(1, size))
                     if hasher.hexdigest() != digest:
                         raise UpdateError(f"Update integrity check failed for {name}.")
                 self._payload_platform(payload_platform, lambda name: archive.open("app/" + name), "app/" + PLATFORM_MARKER in files)
@@ -453,7 +507,7 @@ class UpdateManager:
 
     def install(self, package_path, *, expected_release=None):
         self._idle()
-        info = self.inspect(package_path)
+        info = self._inspect(package_path, "inspect", 66, 72)
         if expected_release is not None:
             if (info["version"] != expected_release["version"] or info["platform"] != expected_release["platform"]
                     or sha256_file(package_path) != expected_release["sha256"]):
@@ -482,11 +536,18 @@ class UpdateManager:
         try:
             with zipfile.ZipFile(package_path) as archive:
                 executables = executable_files(info["manifest"])
-                for name in info["manifest"]["files"]:
+                files = info["manifest"]["files"]
+                complete = 0
+                size = sum(archive.getinfo(name).file_size for name in files)
+                for index, name in enumerate(files, 1):
                     destination = _ordinary_path(staging / str(_safe_member(name)), root)
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(name) as source, destination.open("wb") as target:
-                        shutil.copyfileobj(source, target, 1024 * 1024)
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            target.write(chunk)
+                            complete += len(chunk)
+                            self._notify("stage", f"Preparing file {index:,} of {len(files):,}…",
+                                         73 + 10 * complete // max(1, size))
                     # Check the staged bytes too: the selected archive may have changed
                     # after inspection, or the copy could have failed in storage.
                     if sha256_file(destination) != info["manifest"]["files"][name]:
@@ -499,6 +560,7 @@ class UpdateManager:
                     signature = archive.read("signature.ed25519").decode("ascii").strip()
                 verify_signature(info["manifest"], signature, self.public_key)
                 (staging / "app" / "installed-release.signature").write_text(signature, encoding="ascii")
+            self._notify("backup", "Backing up settings and audit history…", 84)
             backup = self.data_dir / "update-backup"
             backup.mkdir(parents=True, exist_ok=True)
             for name in ("settings.json", "credentials.dpapi"):
@@ -511,6 +573,7 @@ class UpdateManager:
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     with closing(sqlite3.connect(database)) as source, closing(sqlite3.connect(destination)) as dest:
                         source.backup(dest)
+            self._notify("backup", "Preserving the current version for recovery…", 85)
             self._current_receipt(root)
             launcher = self._prepare_activation(root, staging / "app", rollback=False)
             return {"restart_required": True, "version": info["version"], "staged_dir": str(staging), "activation_executable": str(launcher)}
@@ -606,7 +669,10 @@ class UpdateManager:
                 population.add("app/" + candidate.relative_to(incoming).as_posix())
         if population != set(manifest["files"]):
             raise UpdateError("The selected version's file population differs from its recorded manifest.")
-        for name, digest in manifest["files"].items():
+        files = manifest["files"]
+        for index, (name, digest) in enumerate(files.items(), 1):
+            self._notify("activate", f"Checking installed file {index:,} of {len(files):,}…",
+                         86 + 3 * index // len(files))
             member = _safe_member(name)
             path = _ordinary_path(incoming.joinpath(*member.parts[1:]), root)
             if not path.is_file() or sha256_file(path) != digest:
@@ -638,4 +704,5 @@ class UpdateManager:
                 "previous_manifest_sha256": sha256_file(root / "app" / "installed-release.json"),
                 "platform": incoming_platform, "wait_pids": owners,
             })
+        self._notify("activate", "Update prepared. Restarting Get It Taxed…", 90)
         return launcher

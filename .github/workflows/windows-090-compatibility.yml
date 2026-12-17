@@ -10,6 +10,35 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   AVALONIA_TELEMETRY_OPTOUT: '1'
 jobs:
+  reproduce:
+    name: Reproduce the original 0.8.3 rollback on NT 10 build 20348
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+    - run: python -m pip install -r engine/requirements.txt
+    - name: Fetch the two original public binaries by their recorded hashes
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release download v0.8.3 -p GetItTaxed-0.8.3-Windows-x64.zip
+        if ($LASTEXITCODE) { throw 'Missing original 0.8.3 portable.' }
+        $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/486407299" | ConvertFrom-Json
+        $original = @($release.assets | Where-Object digest -eq 'sha256:807cda642a0b1b127fdbf97fa7aec70cf2e873a01250deffaf752fb24a790ff6')
+        if ($original.Count -ne 1) { throw 'Expected one historical signed update.' }
+        gh release download v0.9.0 -p $original[0].name -O original.gitu
+        if ($LASTEXITCODE) { throw 'Missing historical signed update.' }
+    - name: Verify that the failed startup restored the original private client
+      run: python -B scripts/verify_windows_090_rollback.py GetItTaxed-0.8.3-Windows-x64.zip original.gitu previous-rollback.json
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Previous-rollback-evidence
+        path: previous-rollback.json
+        if-no-files-found: error
   windows:
     runs-on: ${{ matrix.runner }}
     steps:
@@ -45,7 +74,7 @@ jobs:
         PYTHONPATH: engine
       shell: pwsh
       run: |
-        python -B -m unittest -v engine.tests.test_architecture engine.tests.test_managed_runtime_windows_gate engine.tests.test_windows_runtime_packaging engine.tests.test_full_control engine.tests.test_installer_architecture engine.tests.test_windows_64_delivery engine.tests.test_update_architecture engine.tests.test_automatic_updates
+        python -B -m unittest -v engine.tests.test_architecture engine.tests.test_managed_runtime_windows_gate engine.tests.test_windows_runtime_packaging engine.tests.test_full_control engine.tests.test_installer_architecture engine.tests.test_windows_64_delivery engine.tests.test_update_architecture engine.tests.test_automatic_updates engine.tests.test_update_download_recovery engine.tests.test_paired_updates engine.tests.test_control_catalog engine.tests.test_control_authorization engine.tests.test_measure_control_coverage engine.tests.test_updates_release engine.tests.test_paired_loopback_delivery
         if ($LASTEXITCODE) { throw 'Windows compatibility checks failed.' }
         $os = Get-CimInstance Win32_OperatingSystem
         [ordered]@{ source = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID; os = $os.Caption; build = $os.BuildNumber; arch = '${{ matrix.architecture }}' } | ConvertTo-Json | Set-Content artifacts/build-host.json
@@ -153,6 +182,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+        - case: x64-nt10-20348
+          runner: windows-2022
+          python: x64
+          choice: auto
+          platform: win-x64
         - case: x64-native
           runner: windows-2025
           python: x64
@@ -182,6 +216,9 @@ jobs:
     - name: Install, select architecture, migrate and audit
       shell: pwsh
       run: |-
+        $os = Get-CimInstance Win32_OperatingSystem
+        [ordered]@{ source = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID; os = $os.Caption; build = $os.BuildNumber } | ConvertTo-Json | Set-Content tested/install-host.json
+        if ('${{ matrix.case }}' -eq 'x64-nt10-20348' -and [int]$os.BuildNumber -ne 20348) { throw 'Expected an older Windows kernel for this test.' }
         $setup = (Get-ChildItem tested/GetItTaxed-*-Setup.exe).FullName
         python scripts/verify_installer_architecture.py $setup installed-universal tested/universal-${{ matrix.case }}.json --architecture ${{ matrix.choice }} --expected-platform ${{ matrix.platform }}
         if ($LASTEXITCODE -ne 0) { throw 'Universal installer acceptance failed.' }
@@ -190,9 +227,51 @@ jobs:
       with:
         name: Universal-installer-evidence-${{ matrix.case }}
         path: |
+          tested/install-host.json
           tested/universal-${{ matrix.case }}.json
           tested/universal-${{ matrix.case }}-logs/**
           tested/universal-${{ matrix.case }}-desktop-demo/desktop-integration.json
           tested/universal-${{ matrix.case }}-desktop-demo/desktop-health-failed.txt
           tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
+        if-no-files-found: warn
+  interactive:
+    name: Verify the restart window and the running version (${{ matrix.arch }})
+    needs: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: windows-2022}
+          - {arch: arm64, runner: windows-11-arm}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: 3.12.10
+        architecture: ${{ matrix.arch }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: GetItTaxed-Windows-${{ matrix.arch }}
+        path: tested
+    - name: Install inspection dependencies and verify the exact portable
+      shell: pwsh
+      run: |
+        $arch = '${{ matrix.arch }}'
+        python scripts/windows_runtime.py requirements --architecture $arch --requirements engine/requirements.txt --output tested/deps.txt
+        if ($LASTEXITCODE) { throw 'Dependency selection failed.' }
+        python -m pip install -r tested/deps.txt
+        if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
+        python -B scripts/verify_installer_architecture.py prepare-portable "tested/GetItTaxed-0.9.0-Windows-$arch.zip" probe --expected-platform "win-$arch" --version 0.9.0 --evidence tested/portable.json
+    - name: Verify an interactive restart with the installed launcher and desktop
+      run: python -B scripts/verify_interactive_windows_update.py probe tested/interactive-${{ matrix.arch }}.json
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: Interactive-update-evidence-${{ matrix.arch }}
+        path: |
+          tested/interactive-*.json
+          tested/portable.json
+          probe/update-recovery.log
         if-no-files-found: warn

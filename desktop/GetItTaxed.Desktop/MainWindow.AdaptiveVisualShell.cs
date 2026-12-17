@@ -75,6 +75,7 @@ public partial class MainWindow
         SystemParameters.StaticPropertyChanged += VisualSystemChanged;
         PreviewKeyDown += (_, args) =>
         {
+            if (UpdateCurtain.Visibility == Visibility.Visible) return;
             if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.R && args.IsRepeat) args.Handled = true;
             else if (Keyboard.Modifiers == ModifierKeys.Control && HandleShellKey(args.Key)) args.Handled = true;
             else if (args.Key == Key.Escape && LeaveMenu()) args.Handled = true;

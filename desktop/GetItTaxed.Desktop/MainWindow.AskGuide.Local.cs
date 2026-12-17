@@ -71,7 +71,7 @@ public partial class MainWindow
         "Update the app" when TrackedAuditActive => "Automatic installation waits for your current audit to finish.",
         "Update the app" when inspectedPackage is not null => "A package has been inspected. Review the result and save your work before installing.",
         "Update the app" when pendingUpdateAvailable => "An update is available. Download it to check the publisher and package before installation.",
-        "Update the app" => "Signed app updates install automatically. If this PC cannot connect, you can import a signed package.",
+        "Update the app" => "Open Updates and choose Check online. When prompted, choose Download and install once. The app will verify the update and restart automatically.",
         "Get support" when !ready => "The app engine isn’t ready. Try Reconnect if available. I can still walk you through the app offline.",
         "Get support" => "What went wrong? Tell me which action you tried, without pasting logs, keys or client details.",
         "Compare modes" => HasSavedAuditRoles() ? "Your AI roles are assigned. Try Test configured models with practice data before using them on a real audit." :

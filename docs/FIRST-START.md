@@ -7,12 +7,21 @@ Use **64-bit Windows 10 or Windows 11** on x64 or ARM64. Home, Pro, Pro N, Educa
 **Did Windows say “This program does not support the version of Windows your computer is running”?** The first 0.9.0 installer blocked Windows 10 and early Windows 11 builds. Download the file linked below even if you already saved an installer. Both copies show 0.9.0. If you already installed the first copy, use the new installer to apply this correction. The updater only offers higher versions.
 
 1. Finish any audit, back up your data and close Get It Taxed. Download [GetItTaxed-0.9.0-Windows-10-11-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.0/GetItTaxed-0.9.0-Windows-10-11-Setup.exe). This filename helps you tell the new download apart from an older copy.
-2. Check the file against the checksums on the [0.9.0 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.9.0). Run the newly downloaded installer. Leave processor selection on **Automatic**. Once installed, the app [updates automatically](#maintain-the-application) for newer releases.
+2. Check the file against the checksums on the [0.9.0 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.9.0). Run the newly downloaded installer. Leave processor selection on **Automatic**. For future releases, see [required updates](#maintain-the-application).
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
 5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
 
 The installer accepts Windows 10 starting at build 10240 and Windows 11 without checking the edition name. Testing covers selected builds and editions. [Microsoft’s .NET support list](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) covers a narrower set of Windows versions. Optional tools such as ChatGPT Desktop have their own requirements. If setup still fails, record the error, the installer filename and the **OS build** under **Settings → System → About**.
+
+## If the app returns to 0.8.3
+
+An upgrade may have restored 0.8.3 after a failed startup. You might also be opening an older copy from a different folder. The 0.8.3 updater can replace application files, but only the installer can replace its startup and recovery program.
+
+1. Finish any open work. Back up your reports and application data, then close Get It Taxed.
+2. Run the [corrected installer](#install-or-update-090). Use your existing **program** folder, separate from your audit files. Keep **Automatic** selected. There is no need to uninstall or delete the data folder.
+3. Open **Get It Taxed** from the Start menu and check **Updates** for 0.9.0. Close and reopen it once to confirm which copy starts.
+4. If 0.8.3 still opens, check the shortcut’s **Properties → Target** for another installation. Record the version and error. Use **Help & diagnostics** to collect an optional diagnostic report before trying again.
 
 ## Where is my filled workbook?
 
@@ -283,13 +292,16 @@ A different-period historical report cannot establish current-period correctness
 
 ## Maintain the application
 
-**Save any open edits when you see an update notice.** On supported installations the app checks at startup and about every 15 minutes while running. It downloads the signed update and gives at least a minute’s notice before restarting. Active audits and other operations finish first. ChatGPT may need to reconnect to the local plugin after the restart.
+The corrected app checks the publisher’s signed update list at startup and about every 15 minutes while open. To check now, use **Updates → Check online**. Checking looks up the available version. It sends no audit records, prompts or AI credentials. The check is separate from the **Offline** setting for AI.
 
-The automatic check uses the built-in publisher even with model access set to **Offline**. It sends no audit files, prompts, model credentials or application settings. A disconnected computer can keep working locally. The app retries after about a minute and can resume a matching download. A closed application checks on its next start.
+1. If a newer signed release is available, active work can finish first. **Update required** shows the installed version and the version you need. If you have unsaved settings, choose **Save my changes first** and save your edits.
+2. Choose **Download and install** once. This step is required to continue. The app shows the current step and progress as a percentage. If the total download size is unknown, it shows bytes received.
+3. The app checks the publisher signature and files, backs up local data and prepares the new version. It restarts without a second confirmation. The new launcher keeps showing progress while the main window closes. It checks that the desktop and audit engine start together before reporting 100%. If startup fails, it restores the previous version.
+4. Check the version in **Updates**. If an update failed or rolled back, review the error before retrying. ChatGPT may need to reconnect to the plugin after a restart.
 
-For a separate manual update, open **Updates**. Import a signed `.gitu` package for the installed processor, or use **Check online** and **Download update** if permitted by your network settings. Inspect the package before installation. Stop if a signature or file check fails. Manual source and trust settings apply only to manual updates.
+**If the computer is offline**, you can work locally while no newer signed release is known. Once the app verifies that a newer release is required, it remembers that requirement across restarts. Going offline does not clear it. Restore the connection and choose **Try again** or **Reconnect**, whichever the screen shows. A matching partial download can resume. If a signature or file check fails, stop and check the official release.
 
-The launcher verifies the staged application, tests startup and restores the previous version if startup fails. **Undo last update** can restore the retained version. After recovery, the app waits for a newer signed release before another automatic installation. You can retry the same release manually. Settings, credentials, history and learning stay in the separate private data directory.
+**Other update options.** Under **Updates**, use **Advanced source for manual updates** to check a custom address or **Import package** to select a signed offline `.gitu` file for your processor. These options have separate checks. They cannot change the built-in publisher’s rules. **Undo last update** can restore the retained program. If the app returns to 0.8.3, follow the [installer recovery steps](#if-the-app-returns-to-083). Settings, credentials, history and learning stay in the separate private data folder.
 
 Back up your reports and the application's data directory. On a replacement account, computer or operating system, enter API keys into the destination secure store again as needed. Changing the startup/recovery protocol or installed architecture requires a tested installer, rather than an ordinary `.gitu` update.
 
