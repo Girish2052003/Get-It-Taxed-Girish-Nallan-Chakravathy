@@ -5,11 +5,13 @@ source match can annotate an existing choice but cannot create or select one.
 """
 from pathlib import Path
 import re
+import stat
 
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from . import comparison_reports as prices
+from .paths import normalize_system_path
 from .workbooks import digest_file
 
 
@@ -83,8 +85,20 @@ def annotate(reference, choices):
     """Offer a convention only when both the old and new destinations are unique."""
     path = Path(reference)
     if (not path.is_absolute() or path.suffix.casefold() not in {".xlsx", ".xlsm"}
-            or path.is_symlink() or not path.is_file() or path.resolve(strict=True) != path):
+            or str(path).startswith(("//", "\\\\")) or ".." in path.parts):
         raise ValueError("Choose a local Excel copy of the earlier completed report.")
+    path = normalize_system_path(path)
+    # Windows may expand an existing 8.3 folder name during resolve(). Reject
+    # actual redirects component by component instead of comparing spellings.
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not (stat.S_ISREG(info.st_mode) if part == path else stat.S_ISDIR(info.st_mode))):
+            raise ValueError("Choose a report in a local folder without links or redirects.")
+    resolved = path.resolve(strict=True)
+    if not resolved.samefile(path):
+        raise ValueError("The previous report changed during selection.")
+    path = resolved
     options = [item for item in choices if prices._difference(item["instruction"])]
     if not options or len({(o["sheet"], o["cell"]) for o in options}) != 1:
         return
