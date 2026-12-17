@@ -1,0 +1,21 @@
+# Windows 0.8.3 preview
+
+## Start with a new template audit
+
+Use a copy of the workbook and a separate results folder. The app keeps the original files unchanged. An older paused audit still has its original settings, source inventory, request counts and spending limits.
+
+1. Choose **Template audit**, the master workbook, the source folder and the output folder.
+2. For ordinary spreadsheets, confirm the first row contains column names only if that is true for every plain sheet. The engine can use an unambiguous layout even when there is no written instruction. Explicit instructions and filters take priority.
+3. For an AI-led audit, leave **Prepare local Excel results before asking AI** on. The extra local pass can take time. It reuses the captured evidence without making model requests.
+4. Choose **Open local results** when it appears. The local workbook has its own verification status. AI checks continue separately and may find different requirements.
+5. Check **Audit status** and follow the links to the actual cells. A partial workbook still has work left. A review list explains why the app could not verify any values. A blank is never proof of a zero.
+
+## What changed
+
+- Large spreadsheets show row progress during long scans. The report writer counts real values, including zero and false. It excludes cleared cells and unused formatting.
+- A failed or incomplete AI review no longer removes valid local work in assisted mode. AI-led runs can keep the separate local workbook after a budget stop.
+- The planner groups repeated evidence when it fits. It checks minimum request and token needs earlier and can pause after repeated timeouts. Resume keeps earlier usage and completed checks.
+- The Windows activity panel distinguishes a stalled request, a limit and a result that needs review. History keeps the local copy linked to its AI audit.
+- [Connect a local assistant](LOCAL-ASSISTANT.md) to start a local audit and share selected diagnostic information from ChatGPT Desktop or another local MCP client.
+
+These changes do not guarantee that every wording, column or source layout can be interpreted. The app flags uncertain filters, incompatible populations and missing evidence for review. Test builds do not change the signed stable update feed.

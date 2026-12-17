@@ -11,7 +11,31 @@ import statistics
 FIELDS = ("run_id", "execution_mode", "status", "progress", "summary", "created_at", "updated_at",
           "configuration_update_pending", "demonstration", "model_acceptance", "planning_selection",
           "typical_seconds", "output_dir", "result_dir", "result_workbook", "guided_output", "guided_root", "branch_count",
-          "execution_mode_contract", "checkpoint_error")
+          "execution_mode_contract", "checkpoint_error", "result_kind", "filled_cells", "preview_of",
+          "local_preview", "local_preview_run_id", "local_preview_status",
+          "local_preview_workbook", "local_preview_cells", "local_preview_dir", "local_preview_kind")
+
+
+def _pause(record):
+    """Keep the one actionable stop and its numeric limits, never the issue text or model settings."""
+    if record.get("status") not in {"waiting", "failed"}:
+        return None
+    issues = record.get("issues")
+    if not isinstance(issues, list) or not issues or not isinstance(issues[-1], dict):
+        return None
+    issue = issues[-1]
+    category = issue.get("category")
+    if category not in ("model_budget_exhausted", "planning_budget_insufficient",
+                        "model_output_capacity", "model_interrupted", "timeout"):
+        return None
+    result = {"category": category}
+    for field in ("max_calls", "used_calls", "max_reserved_tokens", "reserved_tokens",
+                  "requested_reserved_tokens", "minimum_inventory_requests", "remaining_model_requests",
+                  "minimum_inventory_reserved_tokens", "remaining_reserved_tokens"):
+        value = issue.get(field)
+        if type(value) is int and 0 <= value < 2**63:
+            result[field] = value
+    return result
 
 
 def _usage(path):
@@ -55,6 +79,8 @@ def _usage(path):
 
 def snapshot(record, directory, active):
     view = {key: record[key] for key in FIELDS if key in record}
+    if pause := _pause(record):
+        view["pause"] = pause
     view["invocation_active"] = active
     elapsed = record.get("elapsed_seconds", 0)
     if active and record.get("invocation_started_at"):

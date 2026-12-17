@@ -15,6 +15,8 @@ import tempfile
 import zipfile
 from collections import OrderedDict
 from contextlib import closing
+from contextvars import ContextVar
+from time import monotonic as _progress_clock
 from pathlib import Path
 
 from lxml import etree as ET
@@ -261,10 +263,11 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
     from .workbook_features import RowDependencies, unavailable_detail
 
     dependencies = RowDependencies(computations)
+    cell_tag, formula_tag, value_tag, text_tag = map(wb.tag, ("c", "f", "v", "t"))
 
     def read_row(rn, row):
         cells, previous_col = [], 0
-        for node in row.findall(wb.tag("c")):
+        for node in row.findall(cell_tag):
             location = node.get("r")
             n, col = wb.coordinates(location)
             if n != rn or col <= previous_col:
@@ -278,35 +281,41 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
         ownership = tuple(dependencies.for_row(rn))
         vals, unavailable, fixed_width = [], {}, {}
         for node, location, col in cells:
-            formula = node.find(wb.tag("f"))
+            formula = node.find(formula_tag)
             # A formatting-only cell does not establish a population member.
             # Preserve formula anchors and actual cached/stored content, while
             # representing wholly absent owned values through table metadata.
-            if (formula is None and node.get("t") != "e" and node.findtext(wb.tag("v")) is None
-                    and not any(text.text for text in node.iter(wb.tag("t")))):
-                continue
-            owner = next((feature for first, last, feature in ownership if first <= col <= last), None)
+            owner = None
+            if formula is None:
+                kind = node.get("t", "n")
+                raw = node.findtext(value_tag)
+                if kind != "e" and raw is None and not any(text.text for text in node.iter(text_tag)):
+                    continue
+                if ownership:
+                    owner = next((f for first, last, f in ownership if first <= col <= last), None)
             if formula is not None or owner is not None:
                 unavailable[location] = ("=" + (formula.text or "") if formula is not None
                                          else unavailable_detail(owner))
                 val = None
             else:
-                c = wb.read_cell(node, strings)
-                val = c["value"]
-                if c["data_type"] == "e":
+                # Reuse the inspected XML without re-reading formula and
+                # value nodes or materializing a full template cell record.
+                val = wb.decode_cell_value(node, strings, kind, raw)
+                style = int(node.get("s", "0"))
+                if kind == "e":
                     unavailable[location] = str(val)
                     val = None
                 elif val is None:
                     continue
-                elif c["data_type"] == "n" and c["style"] in date_styles:
+                elif kind == "n" and style in date_styles:
                     stamp = from_excel(float(val), epoch)
                     val = (
                         stamp.date().isoformat()
                         if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
                         else stamp.isoformat()
                     )
-                elif c["data_type"] == "n" and zero_masks and c["style"] in zero_masks:
-                    width = zero_masks[c["style"]]
+                elif kind == "n" and zero_masks and style in zero_masks:
+                    width = zero_masks[style]
                     displayed = _padded_integer(val, width)
                     if displayed != val:
                         fixed_width[location] = {"stored": val, "mask": "0" * width}
@@ -340,6 +349,22 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
             while row.getprevious() is not None:
                 del row.getparent()[0]
             yield result
+
+
+_row_progress = ContextVar("worksheet_progress", default=None)
+
+
+def _show_rows(rows, emit, started):
+    """Keep long sheets visibly active without counting a file as finished."""
+    previous = started
+    for seen, row in enumerate(rows, 1):
+        if seen % 256 == 0:
+            now = _progress_clock()
+            if now - previous >= 2:
+                emit({"phase": "indexing", "worksheet_rows": seen,
+                      "message": f"Reading Excel data · {seen:,} rows scanned in this worksheet pass."})
+                previous = now
+        yield row
 
 
 def _xlsx_tables(path, fmt):
@@ -392,7 +417,9 @@ def _xlsx_tables(path, fmt):
             computations, merged = inspect_computations(package, part, table_parts)
 
             def sheet_rows():
-                return _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations, zero_masks)
+                rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations, zero_masks)
+                progress = _row_progress.get()
+                return _show_rows(rows, progress, _progress_clock()) if progress else rows
 
             def with_features(entries, *, native_part=None, native_body=None, excluded=()):
                 def population_metadata(metadata, coverage):
@@ -847,7 +874,11 @@ def index_sources(root, cache_dir, emit=None, *, include_hidden=True, generated_
     # before the caller can consume the inventory. Failed shard publication
     # raises instead of returning tables with incomplete commitments.
     with ShardWriter(cache, INDEX_VERSION) as storage:
-        return _index_sources(folder, cache, storage, emit, include_hidden=include_hidden, generated_evidence=generated_evidence)
+        token = _row_progress.set(emit)
+        try:
+            return _index_sources(folder, cache, storage, emit, include_hidden=include_hidden, generated_evidence=generated_evidence)
+        finally:
+            _row_progress.reset(token)
 
 
 def _index_sources(root, cache_dir, storage, emit=None, *, include_hidden=True, generated_evidence=()):

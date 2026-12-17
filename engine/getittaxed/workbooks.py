@@ -92,9 +92,16 @@ def package_layout(package):
     return root, links, sheets
 
 
+_TEXT = tag("t")
+_INLINE = tag("is")
+
+
 def rich_text(node):
     if node is None:
         return ""
+    # Plain inline and shared strings need no rich-run XPath traversal.
+    if len(node) == 1 and node[0].tag == _TEXT:
+        return decode_xstring(node[0].text or "")
     return "".join(
         decode_xstring(t.text or "") for t in node.xpath("./m:t|./m:r/m:t", namespaces={"m": NS})
     )
@@ -107,11 +114,10 @@ def shared_strings(package, links):
     )
 
 
-def read_cell(cell, strings):
-    value = cell.findtext(tag("v"))
-    kind = cell.get("t", "n")
+def decode_cell_value(cell, strings, kind, value):
+    """Decode a stored OOXML value after the caller checks formula ownership."""
     if kind == "inlineStr":
-        value = rich_text(cell.find(tag("is")))
+        value = rich_text(cell.find(_INLINE))
     elif kind == "s" and value is not None:
         index = int(value)
         if index < 0 or index >= len(strings):
@@ -123,6 +129,12 @@ def read_cell(cell, strings):
         if value not in ("0", "1"):
             raise ValueError("Invalid workbook Boolean")
         value = value == "1"
+    return value
+
+
+def read_cell(cell, strings):
+    kind = cell.get("t", "n")
+    value = decode_cell_value(cell, strings, kind, cell.findtext(tag("v")))
     formula = cell.find(tag("f"))
     return {
         "address": cell.get("r"),

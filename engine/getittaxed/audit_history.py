@@ -153,6 +153,8 @@ def _prepare(app, requested, clear):
         record = json.loads(raw)
         if record.get("run_id") != folder.name:
             raise ValueError("A saved checkpoint does not match the audit folder.")
+        if record.get("preview_of") in requested and folder.name not in requested:
+            raise ValueError("Remove the linked local check first, or clear both together. They share the saved source files.")
         # Avoid accessing unavailable/network sources. No input, report or
         # destination path from checkpoint content is ever passed to unlink.
         for value in (record.get("template_path"), record.get("snapshot_source_path"),

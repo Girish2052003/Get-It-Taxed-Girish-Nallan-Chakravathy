@@ -15,6 +15,12 @@ PAGE_BYTES = DEFAULT_PLANNING_PAGE_BYTES
 REQUEST_BYTES = 65536
 
 
+def compact_inventory_enabled(settings):
+    """New interactive runs can use the compact encoding, including manual page sizes."""
+    return settings.get("planning_page_selection") == "automatic" or (
+        settings.get("execution_mode_contract") == 1 and settings.get("execution_mode") == "agentic")
+
+
 def request_bytes(page_bytes):
     """Keep retained layouts identical. Larger opt-in pages allow a bounded
     envelope for two inline pages, a retrieved page and their contract.
@@ -133,19 +139,26 @@ def sheet_records(sheet, references=None):
             yield references.annotate(sheet["name"], entry) if references is not None else entry
 
 
-def _large_style_inventory(template):
-    """Keep normal workbooks on the existing per-cell wire and checkpoint format.
+def _large_style_inventory(template, *, compact_limit=None):
+    """Keep single-batch workbooks on the existing guided response path.
 
-    Use a table encoding only when formatting keys alone occupy more than
-    a whole native request. Ignore evidence text length in this decision.
+    Before the compact layout, only formatting keys by themselves exceeding
+    a native request triggered compression. Preserve that rule for old runs.
+    On fresh runs factor repeated attributes as soon as the styled cells alone
+    cannot fit a single workbook batch. Count only the ambient cell bytes,
+    without expanding individual coordinates from symbolic range records.
     """
-    used = 0
+    used = styled = 0
     for sheet in template["sheets"]:
         for cell in sheet.get("cells", []):
             if "number_format_style" in cell:
                 used += sum(len(key) for key in cell if key.startswith("number_format"))
                 if used > REQUEST_BYTES:
                     return True
+                if compact_limit is not None and (cell.get("value") not in (None, "") or cell.get("formula")):
+                    styled += wire_size(cell)
+                    if styled > compact_limit:
+                        return True
     return False
 
 
@@ -275,7 +288,7 @@ def compact_sheet_records(records, limit):
 
 
 class PlanningDocuments:
-    def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False):
+    def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False, compact_inventory=False):
         self.limit = limit
         self.docs = {}
         self.lazy_tables = {}
@@ -289,7 +302,9 @@ class PlanningDocuments:
         self.references = TemplateReferences(template.get("sha256"))
         self.template_documents = {"sheet:" + sheet["name"] for sheet in template["sheets"]}
         self.table_count = len(inventory.get("tables", []))
-        compact_styles = _large_style_inventory(template)
+        compact_styles = _large_style_inventory(template, compact_limit=2 * limit + 1024 if compact_inventory else None)
+        self.compact_inventory = compact_inventory
+        self.table_encoding = compact_inventory and compact_styles
         for sheet in template["sheets"]:
             records = sheet_records(sheet, self.references)
             self.add("sheet:" + sheet["name"], compact_sheet_records(records, limit) if compact_styles else records)
@@ -392,7 +407,8 @@ class PlanningDocuments:
 
     def read(self, name, page=1):
         if name in self.lazy_tables:
-            self._add_table(name, self.lazy_tables.pop(name))
+            self._add_table(name, self.lazy_tables[name])
+            self.lazy_tables.pop(name)
         if name in self.lazy_structure:
             self._add_structure(name, self.lazy_structure[name])
             self.lazy_structure.pop(name)

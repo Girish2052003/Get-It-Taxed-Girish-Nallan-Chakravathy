@@ -108,6 +108,12 @@
                                             AutomationProperties.Name="Browse for source folder" />
                                     <TextBox x:Name="SourcePath" AutomationProperties.Name="Source folder path" />
                                 </DockPanel>
+                                <StackPanel x:Name="PreviewChoice" Margin="0,10,0,0" Visibility="Collapsed">
+                                    <CheckBox x:Name="LocalPreviewChoice" IsChecked="True" ContentTemplate="{StaticResource WrappedOption}"
+                                              Content="Prepare local Excel results before asking AI" />
+                                    <TextBlock Text="Open checked figures while AI continues. The local copy stays separate from the final audit."
+                                               Style="{StaticResource Hint}" Margin="22,0,0,3" />
+                                </StackPanel>
                                 <CheckBox x:Name="FirstRowHeadings" Margin="0,6,0,0" ContentTemplate="{StaticResource WrappedOption}"
                                           Content="Row 1 has column names in every plain source sheet for this audit"
                                           ToolTip="Only tick this if the first row holds labels and no transactions. Leave it off if unsure. Explicit template rules take priority." />
@@ -130,25 +136,50 @@
                                     </StackPanel>
                                 </Expander>
                                 <WrapPanel Margin="0,18,0,0">
-                                    <Button x:Name="StartAuditButton" Content="_Start audit" Style="{StaticResource PrimaryButton}"
+                                    <Button x:Name="StartAuditButton" Content="_Start audit" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
                                             IsEnabled="False" Click="StartAudit_Click" />
+                                    <Button x:Name="LocalAssistantButton" Content="Connect a local assistant" Margin="0,0,0,6"
+                                            Click="OpenLocalAssistant_Click" ToolTip="Set up MCP access to selected files on this computer." />
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
 
                         <Border x:Name="ActiveRunCard" Style="{StaticResource Card}" Visibility="Collapsed">
                             <StackPanel>
-                                <DockPanel>
-                                    <TextBlock x:Name="ActiveRunStatus" DockPanel.Dock="Right" Foreground="{DynamicResource Accent}"
-                                               FontWeight="SemiBold" Margin="12,3,0,0" />
-                                    <TextBlock x:Name="ActiveRunTitle" Text="Current run" Style="{StaticResource CardTitle}" />
-                                </DockPanel>
-                                <TextBlock x:Name="RunNext" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,6" />
+                                <WrapPanel>
+                                    <TextBlock x:Name="ActiveRunTitle" Text="Current run" Style="{StaticResource CardTitle}" Margin="0,0,16,2" />
+                                    <TextBlock x:Name="ActiveRunStatus" Foreground="{DynamicResource Accent}"
+                                               FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,3,0,2" />
+                                </WrapPanel>
+                                <TextBlock x:Name="RunNext" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,6"
+                                           AutomationProperties.LiveSetting="Polite" />
                                 <TextBlock x:Name="ActiveRunMessage" Style="{StaticResource Hint}" />
-                                <ProgressBar x:Name="ActiveRunProgress" Height="6" Foreground="{DynamicResource Accent}"
+                                <ProgressBar x:Name="ActiveRunProgress" Height="6" Foreground="{DynamicResource Accent}" AutomationProperties.Name="Current audit step"
                                              Background="{DynamicResource Line}" Margin="0,12,0,5" />
                                 <TextBlock x:Name="ActiveRunCount" Style="{StaticResource Hint}" />
                                 <TextBlock x:Name="RunTiming" Style="{StaticResource Hint}" Margin="0,4,0,0" />
+                                <Border x:Name="PreviewBanner" Visibility="Collapsed" CornerRadius="7" Background="{DynamicResource Surface}"
+                                        BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="12,8" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <TextBlock x:Name="PreviewInfo" Style="{StaticResource FieldLabel}" Margin="0,0,0,0" AutomationProperties.LiveSetting="Polite" />
+                                        <Button x:Name="PreviewResult" HorizontalAlignment="Left" Click="OpenExcelResults_Click" Margin="0,6,0,0"
+                                                Style="{StaticResource PrimaryButton}" Content="Open local results" Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="RunAllowance" Style="{StaticResource Hint}" Margin="0,7,0,0" Visibility="Collapsed" />
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="ActiveResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="LocalCopyButton" Content="Run a separate local audit" Click="LocalCopy_Click"
+                                            Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="RunLimitsButton" Content="Limits for new audits" Click="RunLimits_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="ReviewRun" Content="Review findings" Click="ReviewRun_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="RunHelp" Content="Help me with this" Click="RunHelp_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="RefreshAuditButton" Content="Refresh status" Click="RefreshAudit_Click" Margin="0,0,8,6" />
+                                    <Button x:Name="OpenActiveOutputButton" Content="Open output folder" Click="OpenActiveOutput_Click" Margin="0,0,8,6" />
+                                </WrapPanel>
                                 <TextBlock x:Name="RunUsage" Style="{StaticResource Hint}" Margin="0,4,0,0" />
                                 <Expander Header="Live activity and request details" Margin="0,10,0,0" HorizontalContentAlignment="Stretch">
                                     <StackPanel Margin="4,8,4,4">
@@ -160,18 +191,6 @@
                                         <StackPanel x:Name="ActiveRunAliaHost" />
                                     </StackPanel>
                                 </Expander>
-                                <WrapPanel Margin="0,14,0,0">
-                                    <Button x:Name="ActiveResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
-                                    <Button x:Name="ReviewRun" Content="Review findings" Click="ReviewRun_Click" Visibility="Collapsed" Margin="0,0,8,6" />
-                                    <Button x:Name="RunHelp" Content="Help me with this" Click="RunHelp_Click" Visibility="Collapsed" Margin="0,0,8,6" />
-                                    <Button x:Name="CancelAuditButton" Content="Cancel audit" Click="CancelAudit_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="ResumeAuditButton" Content="Resume audit" Click="ResumeAudit_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="RetainedModelsButton" Content="Choose models for this audit" Click="RetainedModels_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="LocalCopyButton" Content="Run a separate local audit" Click="LocalCopy_Click"
-                                            Visibility="Collapsed" Margin="0,0,8,6" ToolTip="Check the original files again without AI. Your paused audit stays in history." />
-                                    <Button x:Name="RefreshAuditButton" Content="Refresh status" Click="RefreshAudit_Click" Margin="0,0,8,6" />
-                                    <Button x:Name="OpenActiveOutputButton" Content="Open output folder" Click="OpenActiveOutput_Click" Margin="0,0,8,6" />
-                                </WrapPanel>
                                 <StackPanel x:Name="ScopedCancellationHost" />
                             </StackPanel>
                         </Border>
@@ -256,6 +275,9 @@
                                 <TextBlock x:Name="HistoryDetailsSummary" Style="{StaticResource Hint}" />
                                 <WrapPanel Margin="0,13,0,0">
                                     <Button x:Name="HistoryResult" Content="Open Excel results" Style="{StaticResource PrimaryButton}" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryPreviewResult" Content="Open local results" Click="OpenExcelResults_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryLocalCopyButton" Content="Run a separate local audit" Click="LocalCopy_Click" Visibility="Collapsed" Margin="0,0,8,6" />
+                                    <Button x:Name="HistoryLimitsButton" Content="Limits for new audits" Click="RunLimits_Click" Visibility="Collapsed" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryCancelButton" Content="Cancel audit" Click="HistoryCancel_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryResumeButton" Content="Resume audit" Click="HistoryResume_Click" Margin="0,0,8,6" />
                                     <Button x:Name="HistoryModelsButton" Content="Choose models for this audit" Click="HistoryModels_Click" Margin="0,0,8,6" />
@@ -502,7 +524,7 @@
                                 </Grid>
                             </StackPanel>
                         </Expander>
-                        <Expander Header="Time and usage limits" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
+                        <Expander x:Name="RunLimitsPanel" Header="Time and usage limits" Margin="0,2,0,16" HorizontalContentAlignment="Stretch">
                             <StackPanel Margin="4,12,4,6">
 
                                 <TextBlock x:Name="RunChoiceStatus" Text="Choose a preset to save it for future audits. Use Save settings for exact values." Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite" />
@@ -512,7 +534,7 @@
                                 <WrapPanel x:Name="UsagePresets" />
                                 <TextBlock Style="{StaticResource Hint}" Text="A larger run allowance can cost more. The app reserves space for each question and the full reply. Your model and spending limits still apply." />
                                 <TextBlock Text="A token is a small piece of text. A higher limit lets AI read and write more. Your provider may charge more." Margin="0,6,0,8" Style="{StaticResource Hint}" />
-                                <Expander Header="Exact limits and processing speed"><StackPanel>
+                                <Expander x:Name="ExactLimitsPanel" Header="Exact limits and processing speed"><StackPanel>
                                 <TextBlock Text="How much material should AI read at once?" Style="{StaticResource FieldLabel}" />
                                 <WrapPanel x:Name="PagePresets" />
                                 <TextBlock Text="Smaller pages give the model room to reply. Automatic sizing uses the selected size as a starting point. This is data size in bytes, separate from the model’s token limit." Margin="0,6,0,8" Style="{StaticResource Hint}" />

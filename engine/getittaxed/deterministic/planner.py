@@ -20,11 +20,11 @@ from .template_semantics import discover
 
 
 def _prepared_table_cells(template, original, grouped, owners, issues):
-    """Assign stored blanks in a prepared first row before binding formulas.
+    """Assign prepared table blanks before binding formulas.
 
     The operation and every physical heading must agree independently. Styling
     by itself grants no write permission, nor does the rectangle between headers.
-    Never extend this inference below the first row or to a user-supplied plan.
+    Later rows must repeat the complete blank pattern without interruption.
     """
     tables = [task for task in owners.values() if task["kind"] == "table"]
     if not tables:
@@ -69,8 +69,9 @@ def _prepared_table_cells(template, original, grouped, owners, issues):
         if row < 2:
             continue
         positions = [start + offset for offset in query_output_offsets(task["operation"])]
-        if any(top <= row and bottom >= row - 1 and left <= positions[-1] and right >= start
-               for left, top, right, bottom in map(range_boundaries, sheet.get("merged_ranges", []))):
+        merged_at = min((top for left, top, right, bottom in map(range_boundaries, sheet.get("merged_ranges", []))
+                         if bottom >= row - 1 and left <= positions[-1] and right >= start), default=1048577)
+        if merged_at <= row:
             continue
         prepared = {}
         for column, position in zip(columns, positions, strict=True):
@@ -79,7 +80,7 @@ def _prepared_table_cells(template, original, grouped, owners, issues):
             label = original.get((name, heading), {})
             citation = {"sheet": name, "cell": heading, "text": label.get("value")}
             if (label.get("formula") or column["refs"] != [citation] or citation not in request["refs"]
-                    or column["heading"] != citation["text"]):
+                    or column["heading"] != str(citation["text"]).strip()):
                 break
             key = name, f"{letter}{row}"
             cell = original.get(key)
@@ -94,6 +95,22 @@ def _prepared_table_cells(template, original, grouped, owners, issues):
                 prepared[key] = task
         else:
             result.update(prepared)
+            if len(prepared) != len(positions) - 1:
+                continue
+            pattern = {get_column_letter(pos): original[name, f"{get_column_letter(pos)}{row}"]["style"]
+                       for pos in positions}
+            for next_row in range(row + 1, merged_at):
+                repeated = {}
+                for letter, style in pattern.items():
+                    key = name, f"{letter}{next_row}"
+                    cell = original.get(key)
+                    if (not cell or key in grouped or cell.get("kind") != "blank"
+                            or cell.get("style") != style or cell.get("value") is not None or cell.get("formula")):
+                        break
+                    repeated[key] = task
+                if len(repeated) != len(pattern):
+                    break
+                result.update(repeated)
     return result
 
 
@@ -108,6 +125,7 @@ class DeterministicPlanner:
         self.settings = settings or {}
         self.first_row_headings = False
         self._discovery = None
+        self._discovery_source = None
         self.revision = None
         self._guidance = None
         self._advice = None
@@ -122,10 +140,11 @@ class DeterministicPlanner:
         if time.monotonic() - self.started >= limit:
             raise TimeoutError("Deterministic planning reached the captured run deadline.")
 
-    def inventory_requirements(self, template, *, allow_partial=False, for_execution=False):
+    def inventory_requirements(self, template, *, allow_partial=False, for_execution=False, inventory=None):
         self._active()
-        discovery = discover(template)
+        discovery = discover(template, inventory=inventory)
         self._discovery = discovery
+        self._discovery_source = (inventory or {}).get("sha256")
         self.reviewed_scope = copy.deepcopy(discovery.scope)
         atomic_json(self.run_dir / "requirement-manifest.json", discovery.manifest)
         atomic_json(self.run_dir / "deterministic-inventory.json", {
@@ -188,14 +207,27 @@ class DeterministicPlanner:
         """
         self._active()
         if manifest is None:
-            manifest, discovered_scope, issues = self.inventory_requirements(template, allow_partial=True, for_execution=True)
+            manifest, discovered_scope, issues = self.inventory_requirements(
+                template, allow_partial=True, for_execution=True, inventory=inventory)
             if scope is None:
                 scope = discovered_scope
         else:
             validate_requirement_manifest(manifest, template)
             issues = manifest["issues"]
-            self._discovery = None
             scope = copy.deepcopy(scope or {})
+            # A hybrid review can add requirements. Retain the local parse
+            # only for unchanged requirements in this exact input and scope.
+            previous = self._discovery
+            if (previous is not None and previous.scope == scope and self._discovery_source
+                    and self._discovery_source == inventory.get("sha256")
+                    and previous.manifest["template_sha256"] == template["sha256"]):
+                old = {(r["sheet"], r["target"]): r for r in previous.manifest["requirements"]}
+                retained = {key: previous.intents[key] for r in manifest["requirements"]
+                            if (key := (r["sheet"], r["target"])) in previous.intents and old.get(key) == r}
+                self._discovery = copy.copy(previous)
+                self._discovery.intents = retained
+            else:
+                self._discovery = None
             atomic_json(self.run_dir / "requirement-manifest.json", manifest)
         scope = copy.deepcopy(scope or {})
         self.active_manifest_sha256 = manifest["sha256"]
@@ -239,6 +271,9 @@ class DeterministicPlanner:
                 plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification, "task_id": owner["id"],
                                       "reason": ("First table row directly below its cited output heading."
                                                  if key in prepared else "Current requirement has an accountable deterministic task.")})
+                if key in prepared and coordinate_to_tuple(key[1])[0] > coordinate_to_tuple(owner["target"])[0]:
+                    plan["cells"][-1].update(prepared_table_tail=True,
+                                            reason="Repeated blank row beneath the cited output headings.")
             else:
                 classification = "unresolved" if key in unknown else "static" if cell.get("value") not in (None, "") else "blank"
                 plan["cells"].append({"sheet": key[0], "cell": key[1], "kind": classification,

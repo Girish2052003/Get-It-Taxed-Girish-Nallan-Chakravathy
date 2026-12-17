@@ -62,6 +62,8 @@ class SourceBinder:
         self.advice = advice or {}
         self.cancel = cancel
         self.receipts = []
+        self._receipt_keys = set()
+        self._indexed_table = None
         self.rankings = {}
         self.intelligence_decisions = []
         for action in self.advice.get("actions", []):
@@ -86,12 +88,20 @@ class SourceBinder:
                 raise RuleError("contradictory", "Conflicting current field aliases for " + key)
         explicit = field_key(logical) in canonical
         logical = canonical.get(field_key(logical), logical)
-        exact = [field for field in table["columns"] if normalized(field) == normalized(logical)]
+        # Index a current physical schema once, preserving all collisions.
+        # Keep only the active table so catalog size does not dictate memory.
+        if self._indexed_table is not table:
+            self._literal, self._keys = defaultdict(list), defaultdict(list)
+            for field in table["columns"]:
+                self._literal[normalized(field)].append(field)
+                self._keys[field_key(field)].append(field)
+            self._indexed_table = table
+        exact = self._literal.get(normalized(logical))
         if not exact:
-            exact = [field for field in table["columns"] if field_key(field) == field_key(logical)]
+            exact = self._keys.get(field_key(logical), [])
         basis, memory = "current_explicit_alias" if explicit else "current_exact_heading", None
         if not exact and not explicit:
-            headers = {field_key(field) for field in table["columns"]}
+            headers = self._keys.keys()
             choices = []
             for label in self.labels:
                 matching = (label["mapping_kind"] == "scope" and label["logical"] == dimension if dimension else
@@ -114,7 +124,11 @@ class SourceBinder:
             receipt["candidate_rank"] = self.rankings[table["id"]]
             receipt["intelligence_decisions"] = copy.deepcopy(self.intelligence_decisions)
             receipt["candidate_scope"] = "advice ranked inspection only; all compatible current populations checked"
-        if receipt not in self.receipts:
+        if not self.receipts:
+            self._receipt_keys.clear()
+        key = (table["id"], original, exact[0], basis, receipt.get("memory_id"), receipt.get("memory_version"))
+        if key not in self._receipt_keys:
+            self._receipt_keys.add(key)
             self.receipts.append(receipt)
         return exact[0]
 
@@ -318,6 +332,14 @@ class SourceBinder:
             table_id, error = related_failures[0]
             raise RuleError(error.category, "A possible source partition remains unresolved: " + str(error), candidates=[table_id])
         if len(candidates) > 1:
+            if intent.get("inferred_layout"):
+                pages = defaultdict(set)
+                for table, _ in candidates:
+                    pages[table.get("path")].add(table.get("sheet"))
+                if any(len(sheets) > 1 for sheets in pages.values()):
+                    raise RuleError("ambiguous", "Several sheets in the same file match these headings. "
+                                    "Name the source sheet or specify a combined population.",
+                                    candidates=[table["id"] for table, _ in candidates])
             families = {schema_family_id(table) for table, _ in candidates}
             native_names = {table.get("metadata", {}).get("native_name") for table, _ in candidates}
             if len(families) > 1 and not (title or normalized(intent.get("source", "")) in GENERIC_SOURCE):

@@ -37,6 +37,7 @@ ABBREVIATIONS = {"qty": "quantity", "qnt": "quantity", "amt": "amount", "dt": "d
 
 def field_key(value):
     text = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(value))
+    text = re.sub(r"(?<=\w)_(?=\w)", " ", text)
     return " ".join(ABBREVIATIONS.get(word, word) for word in re.findall(r"\w+|[%$€£₹]", normalized(text)))
 
 

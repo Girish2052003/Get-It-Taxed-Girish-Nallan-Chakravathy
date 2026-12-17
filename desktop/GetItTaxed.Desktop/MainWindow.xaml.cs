@@ -56,6 +56,8 @@ public partial class MainWindow : Window
         BuildAuditDiscovery(AuditDiscoveryHost, TemplatePath);
         foreach (var input in new[] { TemplatePath, SourcePath, PlanPath, extraSourceFolders })
             input.TextChanged += (_, _) => { FirstRowHeadings.IsChecked = false; UpdateHeadingChoice(); };
+        LocalPreviewChoice.Checked += (_, _) => UpdateHeadingChoice();
+        LocalPreviewChoice.Unchecked += (_, _) => UpdateHeadingChoice();
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         InitializeGuide();

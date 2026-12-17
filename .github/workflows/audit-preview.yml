@@ -1,0 +1,63 @@
+name: Test the portable Windows audit preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[audit preview]')
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          architecture: x64
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check Windows dependencies
+        shell: pwsh
+        run: |
+          ./packaging/check-crt.ps1 -Architecture x64 -EvidencePath artifacts/crt-preflight.json
+          python scripts/windows_runtime.py requirements --architecture x64 --requirements engine/requirements.txt --output artifacts/windows-build-requirements.txt
+          if ($LASTEXITCODE) { throw 'Dependency selection failed' }
+          python -m pip install -r artifacts/windows-build-requirements.txt -r engine/requirements-dev.txt
+      - name: Exercise Excel, AI interruptions, local MCP and desktop activity
+        shell: pwsh
+        env:
+          PYTHONPATH: engine
+        run: |
+          python -B -m unittest -v engine.tests.test_early_excel engine.tests.test_fast_planning engine.tests.test_hybrid_preservation engine.tests.test_inferred_heading_tables engine.tests.test_delivery_evidence engine.tests.test_mcp engine.tests.test_assistant_connection engine.tests.test_audit_activity engine.tests.test_source_cell_decoding
+      - name: Package the portable preview and verify its manifest and sample audit
+        shell: pwsh
+        run: ./packaging/build.ps1 -Architecture x64 -SkipInstaller
+      - name: Check the real desktop controls and the plugin with the bundled interpreter
+        shell: pwsh
+        run: |
+          $desktopData = Join-Path $PWD 'artifacts/preview-demo'
+          $demo = Start-Process -FilePath 'artifacts/package/GetItTaxed.Launcher.exe' -ArgumentList @('--integration-test', $desktopData) -PassThru
+          if (-not $demo.WaitForExit(240000)) { $demo.Kill(); throw 'Desktop integration timed out' }
+          if ($demo.ExitCode -ne 0) {
+            Get-Content "$desktopData/desktop-health-failed.txt" -ErrorAction SilentlyContinue
+            throw 'Desktop audit failed'
+          }
+          python scripts/verify_demo.py $desktopData
+          if ($LASTEXITCODE) { throw 'Desktop Excel verification failed' }
+          & ./artifacts/package/app/engine/python.exe -B scripts/verify_assistant_package.py
+          if ($LASTEXITCODE) { throw 'Bundled plugin verification failed' }
+      - name: Share the tested preview only
+        uses: actions/upload-artifact@v4
+        with:
+          name: GetItTaxed-audit-preview-Windows-x64
+          path: artifacts/GetItTaxed-*-Windows-x64.zip
+          retention-days: 14
+          compression-level: 0
+          if-no-files-found: error

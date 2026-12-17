@@ -25,11 +25,13 @@ from .contracts import (
 )
 from .planning_context import (
     PlanningDocuments,
+    compact_inventory_enabled,
     pack,
     request_bytes,
     wire_size,
 )
-from .planning_capacity import InventoryCapacityPause, InventorySections, profile_signature, same_capacity_profile
+from .planning_capacity import (InventoryCapacityPause, InventorySections, _selected_profile,
+                                profile_signature, same_capacity_profile)
 from .providers import (ModelOutputCapacityExceeded, ModelResponseIncomplete, ProviderBudgetExhausted,
                         ProviderError, ProviderUnavailable, TransportInterrupted)
 from .requirements import (
@@ -109,7 +111,11 @@ def inventory_inputs(documents):
     schema_size = wire_size(_inventory_wire_schema(documents)) + 70
 
     def envelope(batch):
-        return {"phase": "inventory", "workbook": batch, "sheet_index": index}
+        data = {"phase": "inventory", "workbook": batch, "sheet_index": index}
+        if documents.table_encoding:
+            data["record_encoding"] = ("For each table, combine its shared fields with every row in fields order. "
+                                       "Each row is one complete original record. Cite its own ref_id.")
+        return data
 
     def fits(batch):
         body = {"input": {**envelope(batch), "inventory_origin": "blind_verifier"},
@@ -309,6 +315,15 @@ class PlanningBudgetInsufficient(PlanningPaused):
 
     def __init__(self, details):
         self.details = details
+        if details.get("minimum_inventory_requests", 0) <= details.get("remaining_model_requests", 0):
+            super().__init__(
+                f"Checking the remaining workbook pages needs at least {details['minimum_inventory_reserved_tokens']:,} "
+                f"reserved tokens, but this run has {details['remaining_reserved_tokens']:,} left. "
+                "The app reserves the request and maximum reply, even for short answers. "
+                "Use a separate local audit, or adjust the output and run limits for a new audit. "
+                "Review, retrieval and repairs can require more. Your saved progress and spending limits are unchanged."
+            )
+            return
         super().__init__(
             f"The remaining inventory requires at least {details['minimum_inventory_requests']} model requests, "
             f"but only {details['remaining_model_requests']} remain in this run's request budget. "
@@ -435,6 +450,55 @@ class TemplatePlanner:
     def _inventory_request_schema(self):
         return _inventory_wire_schema(self.documents)
 
+    def _batch_required_pages(self, role, body, prompt, schema_bytes, pending):
+        """Fit mandatory reads together, without extending the user's context.
+
+        Include only pages that both passes already have to see. With unknown
+        model capacity share one retrieval page allowance. A declared larger
+        context also has to fit the application's full request ceiling.
+        """
+        page = body["retrieved"]
+        if (page["document"], page["page"]) != pending[0]:
+            return ()
+        profile = _selected_profile(getattr(self.gateway, "settings", {}), role)
+        facts = profile.get("capabilities", {})
+        limits = []
+        for field in ("max_input_tokens", "max_context_tokens"):
+            capacity = facts.get(field)
+            if type(capacity) is int and capacity > 0:
+                limits.append(capacity if field == "max_input_tokens" else
+                              capacity - profile.get("max_output_tokens", 8192))
+        if limits:
+            # A live endpoint can have a smaller active context than the
+            # saved profile. Its measured limit can tighten but never enlarge
+            # the allowance of the current model after a switch.
+            limits.extend(self.measured_input_limits.get(role, ()))
+        overhead = len(prompt.encode("utf-8")) + schema_bytes + wire_size(body)
+        free = request_bytes(self.documents.limit) - overhead
+        if limits:
+            # Use a conservative byte allowance, not a model-specific token
+            # ratio. Do not rely on a configured capacity for custom wrappers.
+            free = min(free, min(limits) - overhead - schema_bytes - wire_size(profile.get("extra_body", {})))
+        if not limits or profile.get("protocol") == "json_http":
+            free = min(free, self.documents.limit - wire_size(page))
+        extra = {"additional_required_pages": [],
+                 "read_instructions": ("Read retrieved and every additional_required_pages entry in order. "
+                                       "required_pages_remaining counts only pages beyond this request.")}
+        free -= wire_size(extra)
+        for name, number in pending[1:]:
+            if free <= 0:
+                break
+            item = self.documents.read(name, number)
+            free -= wire_size(item) + 2
+            if free < 0:
+                break
+            extra["additional_required_pages"].append(item)
+        if extra["additional_required_pages"]:
+            count = len(extra["additional_required_pages"])
+            body.update(extra, required_pages_remaining=len(pending) - count - 1)
+            return pending[1:count + 1]
+        return ()
+
     def _ask(self, role, system, data, schema, state):
         from .providers import _validate_shape
         # The gateway supports an object schema subset. Enforce the selected branch
@@ -497,6 +561,10 @@ class TemplatePlanner:
             if pending:
                 prompt += " Read every required page before your final decision. Carry relevant source identities and unresolved questions forward in retrieval notes; the notes never replace original citations."
             schema_bytes = wire_size(wire_schema) + 70
+            extra = ()
+            if (payload.get("phase") == "plan" and getattr(self.documents, "compact_inventory", False)
+                    and len(pending) > 1 and current):
+                extra = self._batch_required_pages(role, body, prompt, schema_bytes, pending)
             if len(prompt.encode("utf-8")) + wire_size(body) + schema_bytes > request_bytes(self.documents.limit):
                 if payload.get("phase") == "inventory":
                     raise PlanningPaused(
@@ -506,6 +574,7 @@ class TemplatePlanner:
             result = self.gateway.request_json(role, prompt, body, wire_schema)
             if current:
                 delivered.add((current["document"],current["page"]))
+                delivered.update(extra)
                 cursor["delivered"] = sorted(delivered)
             if "deterministic" in result and deterministic_query is not None:
                 from .modes.tools import DETERMINISTIC_TOOL_SCHEMA
@@ -615,7 +684,10 @@ class TemplatePlanner:
     def _checked_request(self, identity, system, data, schema, checker=None, *, max_attempts=4,
                          proposal_role="planner", review_role="verifier", section_checker=None):
         digest = self._request_fingerprint(system, data, schema)
-        state = self.state.setdefault(identity, {"attempts": 0, "fingerprint": digest})
+        initial = {"attempts": 0, "fingerprint": digest}
+        if getattr(getattr(self, "documents", None), "compact_inventory", False):
+            initial["compact_inventory"] = True
+        state = self.state.setdefault(identity, initial)
         if state["fingerprint"] != digest:
             raise PlanningContractIncompatible(identity, state["fingerprint"], digest)
         guided = self._form(data)
@@ -666,14 +738,22 @@ class TemplatePlanner:
                     state["attempt_start_calls"] = started_calls
             atomic_json(self.state_path, self.state)
             label = f"Interpreting {identity}"
+            progress = {}
             if inventory_pass:
+                page = int(identity.rsplit(":", 1)[-1])
+                progress = {"phase": "planning", "page": page, "pages": len(self._inventory_requests) // 2}
                 action = ("Reading workbook requirements" if review_role else
                           "Checking workbook requirements independently")
                 label = f"{action}, page {identity.rsplit(':', 1)[-1]} of {len(self._inventory_requests) // 2}"
                 if split:
                     label += f", section {len(sections.parts) - sections.remaining() + 1} of {len(sections.parts)}"
             attempt = state["attempts"] + state.get("interrupt_retries", 0)
-            self.emit({"message": f"{label} (attempt {attempt} of {max_attempts})", "completed": 0, "total": 0})
+            progress.update(attempt=attempt, max_attempts=max_attempts)
+            settings = getattr(self.gateway, "settings", {})
+            profile = _selected_profile(settings, review_role if state.get("proposal") else proposal_role)
+            if profile:
+                progress["timeout_seconds"] = profile.get("timeout_seconds", 120)
+            self.emit({**progress, "message": f"{label} (attempt {attempt} of {max_attempts})", "completed": 0, "total": 0})
             checkpoint_stage = "proposal"
             try:
                 # Preserve the original checkpoint diagnostic even when the
@@ -718,6 +798,12 @@ class TemplatePlanner:
                     atomic_json(self.state_path, self.state)
                 if review_role is not None:
                     checkpoint_stage = "review"
+                    if inventory_pass:
+                        reviewer = _selected_profile(settings, review_role)
+                        if reviewer:
+                            progress["timeout_seconds"] = reviewer.get("timeout_seconds", 120)
+                        self.emit({**progress, "message": f"Verifying workbook requirements, page {page} of "
+                                   f"{progress['pages']} (attempt {attempt} of {max_attempts})"})
                     if form is not None:
                         if comparison:
                             comparison.check_retained(state.get("interpretation"), state["decisions"])
@@ -740,6 +826,7 @@ class TemplatePlanner:
                 state.pop("waiting_reason", None)
                 state.pop("waiting_details", None)
                 state.pop("waiting_category", None)
+                state.pop("timeout_request", None)
                 if split and proposal is None:
                     atomic_json(self.state_path, self.state)
                     sections = InventorySections(identity, state, data)
@@ -777,8 +864,24 @@ class TemplatePlanner:
                 kind = exc.details["interruption"]
                 state.update(waiting_category=exc.category, waiting_reason=str(exc),
                              waiting_details={**exc.details, "stage": checkpoint_stage})
-                if state["attempts"] + retries >= max_attempts or (kind == "unreadable" and retries):
+                # Split an interrupted inventory if possible. Where a split is
+                # unsafe (notably a pending review), retry one identical timeout
+                # before pausing. Changed requests still have the original shared
+                # limit. Do not retain prompts or provider credentials here.
+                prior = state.pop("timeout_request", None)
+                repeated = False
+                if kind == "timeout":
+                    role = review_role if checkpoint_stage == "review" else proposal_role
+                    timeout = _selected_profile(settings, role).get("timeout_seconds", 120)
+                    signature = fingerprint([checkpoint_stage, active, state["attempts"], state.get("proposal"),
+                                             state.get(role + "_retrieval"), profile_signature(settings, role), timeout])
+                    state["timeout_request"] = signature
+                    repeated = prior == signature
+                if repeated or state["attempts"] + retries >= max_attempts or (kind == "unreadable" and retries):
                     atomic_json(self.state_path, self.state)
+                    if repeated:
+                        raise PlanningPaused(f"{exc} The same step timed out twice. Automatic retries stopped. "
+                                             "The app saved the last completed step and retained all usage charges.") from None
                     raise PlanningPaused(f"{exc} Automatic retries stopped. Requests already sent may be billed.") from None
                 smaller = (inventory_pass and checkpoint_stage == "proposal" and
                            kind in {"timeout", "disconnected"} and sections.split() is None)
@@ -790,7 +893,8 @@ class TemplatePlanner:
                 action = ("Reading the remaining page in smaller sections" if smaller else
                           "Retrying only the independent check" if checkpoint_stage == "review" else
                           "Retrying the interrupted step")
-                self.emit({"message": f"{exc} {action}. Automatic retry {retries + 1} of {max_attempts - 1}. "
+                self.emit({**progress, "interrupted": "timeout" if kind == "timeout" else "transfer",
+                           "message": f"{exc} {action}. Automatic retry {retries + 1} of {max_attempts - 1}. "
                                       "The original usage limits still apply."})
                 if self.cancel is not None and self.cancel.wait(2 ** retries):
                     _cancelled(self.cancel)
@@ -844,7 +948,23 @@ class TemplatePlanner:
     def _prepare(self, template, inventory):
         self._decision_forms = {}
         self._decision_layout = None
-        self.documents = PlanningDocuments(template, inventory, planning_page_bytes(getattr(self.gateway, "settings", {})))
+        settings = getattr(self.gateway, "settings", {})
+        compact = compact_inventory_enabled(settings)
+        # Preserve the measured layout and any pre-upgrade checkpoint. A
+        # different encoding must never give old tasks a fresh repair budget.
+        selection = self.run_dir / "planning-page-selection.json"
+        self.measured_input_limits = {}
+        if selection.is_file():
+            retained = json.loads(selection.read_text(encoding="utf-8"))
+            compact = retained.get("compact_inventory") is True
+            for measured in retained.get("checked_requests", []):
+                if type(measured.get("input_capacity")) is int:
+                    self.measured_input_limits.setdefault(measured["role"], set()).add(measured["input_capacity"])
+        elif self.state:
+            compact = all(isinstance(record, dict) and record.get("compact_inventory") is True
+                          for record in self.state.values())
+        self.documents = PlanningDocuments(template, inventory, planning_page_bytes(settings),
+                                           lazy_table_details=True, compact_inventory=compact)
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
 
@@ -856,11 +976,19 @@ class TemplatePlanner:
                   if type(value) is int and value >= 0]
         if not limits or budget is None or not callable(getattr(budget, "snapshot", None)):
             return
-        used = budget.snapshot().get("calls")
+        snapshot = budget.snapshot()
+        used = snapshot.get("calls")
         if type(used) is not int or used < 0:
             return
-        minimum = 0
-        for identity, language, data, _, reviewer in requests:
+        minimum = token_floor = 0
+        token_limit = getattr(budget, "max_tokens", None)
+        spent = snapshot.get("reserved_tokens")
+        # A single page can use guided repair forms with a different prompt.
+        # For a multi-page inventory each required call reserves its profile's
+        # maximum output plus the prompt. Never subtract reported usage or
+        # assume a response length, valid proposal, or a successful retry.
+        check_tokens = (len(requests) > 2 and type(token_limit) is int and type(spent) is int)
+        for identity, language, data, role, reviewer in requests:
             state = self.state.get(identity, {})
             digest = self._request_fingerprint(language, data, INVENTORY_SCHEMA)
             if state and state.get("fingerprint") != digest:
@@ -870,17 +998,46 @@ class TemplatePlanner:
             # A retained valid proposal only needs its pending review. Reading
             # more pages or correcting a new rejection can cost additional calls.
             remaining = InventorySections(identity, state, data).remaining()
-            minimum += remaining * (1 + int(reviewer is not None)) - int(state.get("proposal") is not None)
+            proposals = remaining - int(state.get("proposal") is not None)
+            reviews = remaining if reviewer else 0
+            minimum += proposals + reviews
+            if check_tokens:
+                token_floor += self._inventory_reservation_floor(
+                    settings, role, reviewer, language, data, proposals, reviews, bool(state.get("inventory_sections")))
         limit = min(limits)
         details = {"minimum_inventory_requests": minimum, "remaining_model_requests": max(0, limit - used),
                    "configured_max_model_requests": limit, "used_model_requests": used,
                    "planning_page_bytes": self.documents.limit}
+        if check_tokens:
+            details.update(minimum_inventory_reserved_tokens=token_floor,
+                           remaining_reserved_tokens=max(0, token_limit - spent))
         atomic_json(self.run_dir / "inventory-capacity.json", {
             "version": 1, "template_sha256": self.input_identity[0], **details,
             "estimate": "lower_bound_for_remaining_inventory_only",
             "later_planning_retrieval_and_repairs_included": False})
-        if minimum > limit - used:
+        if minimum > limit - used or (check_tokens and token_floor > token_limit - spent):
             raise PlanningBudgetInsufficient(details)
+
+    @staticmethod
+    def _inventory_reservation_floor(settings, role, reviewer, language, data, proposals, reviews, split):
+        from .prompt_encoding import prompt_json
+        floor = 0
+        for selected, count in ((role, proposals), (reviewer, reviews)):
+            if not count:
+                continue
+            profile = _selected_profile(settings, selected)
+            if not profile:
+                continue
+            floor += count * int(profile.get("max_output_tokens", 8192))
+            # Every native inventory dispatch transmits the complete inventory
+            # language, in the system prompt or in the review contract. Native
+            # escaping can only increase this byte count. Leave out unknown
+            # proposal, schema, framing and split-section bytes.
+            if profile.get("protocol") != "json_http":
+                floor += count * len((SECURITY + language + READ_LANGUAGE).encode("utf-8"))
+                if not split:
+                    floor += count * len(prompt_json(data).encode("utf-8"))
+        return floor
 
     def inventory_requirements(self, template, *, allow_partial=False, for_execution=False):
         """Read the current workbook before proposing any executable task.

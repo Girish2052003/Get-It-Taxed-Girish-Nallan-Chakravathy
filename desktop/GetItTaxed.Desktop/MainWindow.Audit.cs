@@ -56,6 +56,7 @@ public partial class MainWindow
     {
         bool enabled = ready && !closing && !memoryBusy;
         StartAuditButton.IsEnabled = CanRunIdleOperation;
+        LocalAssistantButton.IsEnabled = ready && !closing && !assistantOpen;
         StartDemoButton.IsEnabled = CanRunIdleOperation;
         bool modelSampleReady = HasSavedAuditRoles();
         StartModelSampleButton.IsEnabled = CanRunIdleOperation && modelSampleReady;
@@ -76,20 +77,37 @@ public partial class MainWindow
         ResumeAuditButton.Content = activeStatus == "verified" ? "Recheck audit" : "Resume audit";
         ResumeAuditButton.ToolTip = "Recheck saved results with the current verifier. Earlier reports remain historical until the checks finish; original attempts and spent budgets are retained.";
         RetainedModelsButton.IsEnabled = activeMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(activeRun);
-        LocalCopyButton.Visibility = CanOfferLocalCopy(activeRun) ? Visibility.Visible : Visibility.Collapsed;
-        LocalCopyButton.IsEnabled = activeMutable && CanRunIdleOperation && CanOfferLocalCopy(activeRun);
+        bool switchToLocal = CanStopForLocalCopy(activeRun);
+        LocalCopyButton.Visibility = CanOfferLocalCopy(activeRun) || switchToLocal ? Visibility.Visible : Visibility.Collapsed;
+        LocalCopyButton.Content = switchToLocal ? "Stop AI and run locally…" : "Run a separate local audit";
+        LocalCopyButton.ToolTip = "Check your files again using local rules. Earlier requests may still be billed. The first audit stays in history.";
+        LocalCopyButton.IsEnabled = activeMutable && (switchToLocal || CanRunIdleOperation && CanOfferLocalCopy(activeRun));
+        CancelAuditButton.Visibility = IsActiveStatus(activeStatus) ? Visibility.Visible : Visibility.Collapsed;
+        ResumeAuditButton.Visibility = CanResumeStatus(activeStatus) ? Visibility.Visible : Visibility.Collapsed;
+        RetainedModelsButton.Visibility = AuditModelRouting.IsPaused(activeRun) ? Visibility.Visible : Visibility.Collapsed;
+        OpenActiveOutputButton.Visibility = OpenActiveOutputButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+        RunLimitsButton.Visibility = ShowLimitAdvice(activeRun) ? Visibility.Visible : Visibility.Collapsed;
 
         string historyId = historyRun.Text("run_id");
-        bool historyMutable = enabled && historyId.Length > 0 && !changingRuns.Contains(historyId);
+        bool previewChild = historyRun.Text("preview_of").Length > 0;
+        bool historyMutable = enabled && historyId.Length > 0 && !previewChild && !changingRuns.Contains(historyId);
         string historyStatus = historyRun.Text("status");
         HistoryCancelButton.IsEnabled = historyMutable && RunIsBusy(historyRun);
         HistoryResumeButton.IsEnabled = historyMutable && CanRunIdleOperation && CanResumeStatus(historyStatus);
         HistoryResumeButton.Content = historyStatus == "verified" ? "Recheck audit" : "Resume audit";
         HistoryResumeButton.ToolTip = ResumeAuditButton.ToolTip;
         HistoryModelsButton.IsEnabled = historyMutable && CanRunIdleOperation && AuditModelRouting.IsPaused(historyRun);
+        HistoryCancelButton.Visibility = !previewChild && IsActiveStatus(historyStatus) ? Visibility.Visible : Visibility.Collapsed;
+        HistoryResumeButton.Visibility = !previewChild && CanResumeStatus(historyStatus) ? Visibility.Visible : Visibility.Collapsed;
+        HistoryModelsButton.Visibility = !previewChild && AuditModelRouting.IsPaused(historyRun) ? Visibility.Visible : Visibility.Collapsed;
+        HistoryLocalCopyButton.Visibility = CanOfferLocalCopy(historyRun) ? Visibility.Visible : Visibility.Collapsed;
+        HistoryLocalCopyButton.IsEnabled = historyMutable && CanRunIdleOperation && HistorySelectionReady;
+        HistoryLimitsButton.Visibility = ShowLimitAdvice(historyRun) ? Visibility.Visible : Visibility.Collapsed;
         RefreshHistoryActions();
         SetResultAction(ActiveResult, activeRun);
         SetResultAction(HistoryResult, historyRun);
+        SetPreviewAction(PreviewResult, activeRun);
+        SetPreviewAction(HistoryPreviewResult, historyRun);
     }
 
     private async void BrowseTemplate_Click(object sender, RoutedEventArgs args) =>
@@ -158,9 +176,27 @@ public partial class MainWindow
 
     private void UpdateHeadingChoice()
     {
-        bool available = SelectedAuditMode is "deterministic" or "hybrid" && string.IsNullOrWhiteSpace(PlanPath.Text);
+        bool ordinary = string.IsNullOrWhiteSpace(PlanPath.Text);
+        bool preview = SelectedAuditMode == "agentic" && ordinary;
+        PreviewChoice.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+        bool available = ordinary && (SelectedAuditMode is "deterministic" or "hybrid" ||
+            preview && LocalPreviewChoice.IsChecked == true);
         if (!available) FirstRowHeadings.IsChecked = false;
+        FirstRowHeadings.Content = preview ? "For the local copy, row 1 has column names in every plain source sheet"
+            : "Row 1 has column names in every plain source sheet for this audit";
         FirstRowHeadings.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void AddLocalOptions(JsonObject request, bool preview, bool headings)
+    {
+        if (request.ContainsKey("plan_path")) return;
+        if (request.Text("execution_mode") == "agentic")
+        {
+            if (!preview) return;
+            request["local_preview"] = true;
+            if (headings) request["preview_first_row_headings"] = true;
+        }
+        else if (headings) request["first_row_headings"] = true;
     }
 
     private Task StartAuditAsync()
@@ -172,12 +208,13 @@ public partial class MainWindow
         string roots = WsText(extraSourceFolders);
         string mode = SelectedAuditMode;
         bool headings = FirstRowHeadings.IsChecked is true;
+        bool preview = LocalPreviewChoice.IsChecked is true;
         return StartRunAsync("audit.start", async () =>
         {
             var preference = await SelectedAuditPreferencesAsync(mode, !string.IsNullOrWhiteSpace(plan));
             var request = await Task.Run(() => BuildAuditParameters(template, source, output, plan, mode, roots));
             if (preference is not null) request["preference_scope"] = preference;
-            if (headings) request["first_row_headings"] = true;
+            AddLocalOptions(request, preview, headings);
             return request;
         });
     }
@@ -211,17 +248,24 @@ public partial class MainWindow
         return parameters;
     }
 
-    private static bool CanOfferLocalCopy(JsonObject? run) =>
-        run.Text("status") == "waiting" && run.Text("execution_mode") is "agentic" or "hybrid" &&
-        !run.Flag("invocation_active") && !run.Flag("model_acceptance") && !run.Flag("demonstration")
-        && run.Flag("guided_output");
+    private static bool IsLocalCopyCandidate(JsonObject? run) =>
+        run.Text("execution_mode") is "agentic" or "hybrid" && run.Flag("guided_output") &&
+        !run.Flag("model_acceptance") && !run.Flag("demonstration") && !run.Flag("configuration_update_pending") &&
+        !HasLocalWorkbook(run);
+
+    private static bool CanOfferLocalCopy(JsonObject? run) => IsLocalCopyCandidate(run)
+        && !RunIsBusy(run) && run.Text("status") is "waiting" or "failed" or "cancelled" or "interrupted";
+
+    private static bool CanStopForLocalCopy(JsonObject? run) => IsLocalCopyCandidate(run)
+        && run.Text("status") == "planning" && run.Text("local_preview_status") != "running"
+        && (!run.Flag("local_preview") || run.Text("local_preview_status").Length > 0);
 
     private static JsonObject LocalCopyRequest(JsonObject run)
     {
         string destination = run.Text("guided_root");
         if (destination.Length == 0) destination = run.Text("output_dir");
         string? output = Path.GetDirectoryName(destination);
-        if (!CanOfferLocalCopy(run) || string.IsNullOrWhiteSpace(output) ||
+        if (!(CanOfferLocalCopy(run) || CanStopForLocalCopy(run)) || string.IsNullOrWhiteSpace(output) ||
             string.IsNullOrWhiteSpace(run.Text("template_path")) || string.IsNullOrWhiteSpace(run.Text("source_path")))
             throw new UserInputException("Choose the template and folders again to start a new local audit.");
         var request = new JsonObject
@@ -230,26 +274,66 @@ public partial class MainWindow
             ["template_path"] = run.Text("template_path"), ["source_path"] = run.Text("source_path"),
             ["output_dir"] = output, ["extra_source_paths"] = run["extra_source_paths"]?.DeepClone() ?? new JsonArray()
         };
-        if (run.Flag("first_row_headings")) request["first_row_headings"] = true;
+        if (run.Flag("first_row_headings") || run.Flag("preview_first_row_headings")) request["first_row_headings"] = true;
         return request;
     }
 
     private async void LocalCopy_Click(object sender, RoutedEventArgs args) =>
-        await ExecuteUiAsync(async () =>
+        await ExecuteUiAsync(() => StartLocalCopyAsync(sender == HistoryLocalCopyButton), (Button)sender);
+
+    private async Task StartLocalCopyAsync(bool history)
+    {
+        string? id = history ? SelectedHistoryId : activeRunId;
+        var client = engine;
+        bool stop = !history && CanStopForLocalCopy(activeRun);
+        if (!stop) RequireIdleOperation();
+        if (id is null || !changingRuns.Add(id)) return;
+        bool IsCurrent() => !closing && ReferenceEquals(client, engine) && (history ? SelectedHistoryId : activeRunId) == id;
+        RefreshAvailability();
+        JsonObject request;
+        try
         {
-            RequireIdleOperation();
-            string? id = activeRunId;
-            if (id is null) return;
             var snapshot = await RequestAsync("audit.status", RunParams(id));
-            if (id != activeRunId || snapshot.Text("run_id") != id) return;
-            var request = LocalCopyRequest(snapshot);
-            if (MessageBox.Show(this, $"Read {PathName(request.Text("template_path"))} and its source folders again? " +
-                "This starts a new audit with Local rules and today's files. The app will use your current local settings, without AI or an imported plan. " +
-                "The paused audit and its costs stay in Audit history.\n\nSave results in " + request.Text("output_dir"),
+            if (!IsCurrent() || snapshot.Text("run_id") != id ||
+                !(stop ? CanStopForLocalCopy(snapshot) : CanOfferLocalCopy(snapshot))) return;
+            request = LocalCopyRequest(snapshot);
+            string heading = request.Flag("first_row_headings") ? " Proceed only if row 1 still contains headings on every plain sheet." : "";
+            if (MessageBox.Show(this, (stop ? "Stop AI planning and start a separate local audit? " : "Start a separate local audit? ") +
+                $"The app will read {PathName(request.Text("template_path"))} and the source folders again with today's local settings, without AI or an imported plan." +
+                heading + "\n\nThe first audit stays in history. Requests already sent may still be billed.\n\nSave results in " + request.Text("output_dir"),
                 "Run a separate local audit", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-                != MessageBoxResult.Yes) return;
-            await StartRunAsync("audit.start", () => Task.FromResult(request), localCopy: true);
-        }, LocalCopyButton);
+                != MessageBoxResult.Yes || !IsCurrent()) return;
+            if (stop)
+            {
+                // A reply or local result can arrive while the user is deciding.
+                snapshot = await RequestAsync("audit.status", RunParams(id));
+                if (!IsCurrent() || snapshot.Text("run_id") != id || !CanStopForLocalCopy(snapshot) ||
+                    !JsonNode.DeepEquals(request, LocalCopyRequest(snapshot)))
+                    throw new UserInputException("The audit advanced. Check the current results before stopping it.");
+                await RequestAsync("audit.cancel", RunParams(id));
+                ShowNotice("Stopping AI. Local checks will start when the first audit has saved its progress.");
+                long deadline = Environment.TickCount64 + 30000;
+                do
+                {
+                    await Task.Delay(350);
+                    if (!IsCurrent()) return;
+                    snapshot = await RequestAsync("audit.status", RunParams(id));
+                    if (!IsCurrent() || snapshot.Text("run_id") != id) return;
+                } while (RunIsBusy(snapshot) && Environment.TickCount64 < deadline);
+                activeRequestRevision++;
+                activeRun = snapshot;
+                RenderActiveRun();
+                if (historyRun.Text("run_id") == id) await LoadHistoryDetailsAsync(id);
+                if (!IsCurrent() || snapshot.Text("status") != "cancelled" || !CanOfferLocalCopy(snapshot) ||
+                    !JsonNode.DeepEquals(request, LocalCopyRequest(snapshot)))
+                    throw new UserInputException("The app did not confirm a clean stop. Check the audit status before starting another run.");
+            }
+        }
+        finally { changingRuns.Remove(id); RefreshAvailability(); }
+        if (!IsCurrent()) return;
+        if (history) await NavigateBehaviorPageAsync("Audit");
+        await StartRunAsync("audit.start", () => Task.FromResult(request), localCopy: true);
+    }
 
     private async Task StartRunAsync(string method, Func<Task<JsonObject>>? getParameters = null, bool localCopy = false)
     {
@@ -366,6 +450,11 @@ public partial class MainWindow
                 activeRun ??= RunParams(runId);
                 activeRun.Remove("result_workbook");
                 activeRun.Remove("result_dir");
+                activeRun.Remove("result_kind");
+                activeRun.Remove("filled_cells");
+                activeRun.Remove("pause");
+                activeRun.Remove("issues");
+                activeRun.Remove("message");
                 activeRun.Remove("summary");
                 activeRun["status"] = "queued";
                 activeRun["invocation_active"] = true;
@@ -479,7 +568,7 @@ public partial class MainWindow
                 {
                     activeRun["status"] = "cancelled";
                 }
-                activeRun.Remove("progress");
+                if (!signal.Data.ContainsKey("progress")) activeRun.Remove("progress");
                 // A report-completed event can precede optional learning and
                 // process cleanup. Only audit.status releases invocation ownership.
                 activeRun["invocation_active"] = true;
@@ -502,7 +591,7 @@ public partial class MainWindow
         JsonNode? summary = activeRun?["summary"];
         ActiveRunTitle.Text = activeRun.Flag("model_acceptance") ? "Configured-model sample" :
             activeRun.Flag("demonstration") ? "Offline sample audit" : "Current run";
-        ActiveRunStatus.Text = AuditModeLabel(activeRun) + " · " + JsonFields.Label(status);
+        ActiveRunStatus.Text = AuditModeLabel(activeRun) + " · " + StatusLabel(activeRun);
         if (activeRun.Flag("invocation_active") && !IsActiveStatus(status)) ActiveRunStatus.Text += " · finishing background work";
         string message = progress.Text("message", activeRun.Text("message"));
         if (string.IsNullOrWhiteSpace(message))
@@ -522,20 +611,35 @@ public partial class MainWindow
         {
             message = "Both saved branch reports match the independently expected synthetic results.";
         }
-        ActiveRunMessage.Text = status == "waiting" && message.Contains("capacity", StringComparison.OrdinalIgnoreCase)
-            ? "The AI ran out of room for its reply. Your progress is saved. Choose a larger reply limit or another model before resuming."
-            : message;
+        var guidance = StopGuidance(activeRun);
+        if (guidance.Detail.Length > 0) message = guidance.Detail;
+        if (ReviewOnly(activeRun))
+            message = "No filled template was produced. Check the source files and instructions listed in the review workbook.";
+        ActiveRunMessage.Text = message;
+        PreviewInfo.Text = PreviewMessage(activeRun);
+        PreviewBanner.Visibility = PreviewInfo.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool active = IsActiveStatus(status);
         int total = progress.Number("tasks_total", progress.Number("total"));
         int completed = Math.Clamp(progress.Number("tasks_done", progress.Number("completed")), 0, Math.Max(total, 0));
-        ActiveRunProgress.IsIndeterminate = IsActiveStatus(status) && total <= 0;
-        ActiveRunProgress.Maximum = Math.Max(total, 1);
-        ActiveRunProgress.Value = total > 0 ? completed : status is "verified" or "partial" ? 1 : 0;
+        int pages = status == "planning" ? progress.Number("pages") : 0;
+        int page = progress.Number("page");
+        bool pageKnown = page > 0 && page <= pages;
+        // A page is a position in the checklist, never a count of approved cells.
+        int maximum = !active ? summary.Number("required_cells") : pageKnown ? pages : total;
+        int value = !active ? ReviewOnly(activeRun) ? 0 : summary.Number("verified_cells") : pageKnown ? page - 1 : completed;
+        ActiveRunProgress.Visibility = active || maximum > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ActiveRunProgress.IsIndeterminate = active && maximum <= 0;
+        ActiveRunProgress.Maximum = Math.Max(maximum, 1);
+        ActiveRunProgress.Value = Math.Clamp(value, 0, Math.Max(0, maximum));
         string scope = string.Join(" · ", new[] { progress.Text("company"), progress.Text("branch") }
             .Where(value => value.Length > 0));
-        string counts = !IsActiveStatus(status) ? FormatCounts(summary) :
+        string counts = !active ? ResultCounts(activeRun) :
+            pageKnown ? $"Template page {page:N0} of {pages:N0}  ·  AI figures pending verification" :
             total > 0 ? $"{completed:N0} of {total:N0}  ·  {100.0 * completed / total:0}% of this step" : "";
-        if (!IsActiveStatus(status)) scope = "";
-        ActiveRunCount.Text = string.Join("  ·  ", new[] { scope, counts }.Where(value => value.Length > 0));
+        if (!active) scope = "";
+        string deadline = active && progress.Number("timeout_seconds") > 0
+            ? $"Request timeout {progress.Number("timeout_seconds"):N0} s" : "";
+        ActiveRunCount.Text = string.Join("  ·  ", new[] { scope, counts, deadline }.Where(value => value.Length > 0));
         RenderRunActivity(status, message, completed, total);
         RefreshAuditAvailability();
     }
@@ -605,8 +709,12 @@ public partial class MainWindow
         {
             templateName = "Sample · " + templateName;
         }
+        else if (run.Text("preview_of").Length > 0)
+        {
+            templateName = "Local copy · " + templateName;
+        }
         return new HistoryRow(run.Text("run_id"), templateName, created,
-            JsonFields.Label(run.Text("status")),
+            StatusLabel(run),
             summary.NumberText("verified_cells", "—"), summary.NumberText("unresolved_cells", "—"), AuditModeLabel(run));
     }
 
@@ -652,16 +760,25 @@ public partial class MainWindow
         string previousReport = CorrectionRunId == runId ? CorrectionReportPath : "";
         historyRun = record;
         RunDetailsCard.Visibility = Visibility.Visible;
-        HistoryDetailsTitle.Text = $"{PathName(record.Text("template_path"))} · {JsonFields.Label(record.Text("status"))}";
+        HistoryDetailsTitle.Text = $"{PathName(record.Text("template_path"))} · {StatusLabel(record)}";
+        var guidance = StopGuidance(record);
         HistoryDetailsSummary.Text = string.Join(Environment.NewLine, new[]
         {
             record.Flag("model_acceptance") ? "Configured-model acceptance sample using synthetic data." :
                 record.Flag("demonstration") ? "Offline sample audit using synthetic data." : "",
             AuditModeLabel(record),
-            FormatCounts(record["summary"]),
-            record["progress"].Text("message", record.Text("message")),
+            record.Text("preview_of").Length > 0 ? "Local copy prepared before AI checks. Manage the AI audit separately in History." : "",
+            ResultCounts(record),
+            PreviewMessage(record),
+            guidance.Title,
+            guidance.Detail.Length > 0 ? guidance.Detail : record["progress"].Text("message", record.Text("message")),
             PlanningSelectionMessage(record).Trim(),
-            record.Text("result_workbook").Length > 0 ? "Open the workbook and check the Audit status tab." : "",
+            record.Text("result_workbook").Length == 0 ? "" : ResultKind(record) switch
+            {
+                "review" => "No filled template was produced. Open the review list to check missing evidence.",
+                "summary" => "Open the branch summary to find each branch’s results and unresolved items.",
+                _ => "Open the workbook and check the Audit status tab."
+            },
         }.Where(line => !string.IsNullOrWhiteSpace(line)));
 
         var reports = record["reports"].Entries().Select(item => item.TextValue(item.Text("path")))
@@ -699,6 +816,13 @@ public partial class MainWindow
             correctionConfirmed.IsChecked = false;
         }
         await RefreshCorrectionsAsync();
+    }
+
+    private static string ResultCounts(JsonObject? run)
+    {
+        string counts = FormatCounts(run?["summary"]);
+        if (run?["filled_cells"] is null || run.Text("status") is not ("partial" or "verified")) return counts;
+        return $"{Metric(run, "filled_cells")} filled" + (counts.Length > 0 ? "  ·  " + counts : "");
     }
 
     private static string FormatCounts(JsonNode? summary)

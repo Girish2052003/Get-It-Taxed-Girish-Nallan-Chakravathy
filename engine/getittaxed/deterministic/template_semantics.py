@@ -216,11 +216,21 @@ def _period_disagreement(windows):
     return message + "Align the reporting dates before calculating any totals."
 
 
-def _scope(template, original, entries):
+def _scope(template, original, entries, inferred_headings=(), covers=()):
     values, consumed, issues = defaultdict(list), set(), []
     mastheads, controls, requested_headings, editorial = _scope_layout(entries)
+    requested_headings.update(inferred_headings)
     consumed.update(editorial)
+    for cover in covers:
+        ref = cover["label"]
+        consumed.add((ref["sheet"], ref["cell"]))
+        if cover["role"] == "report_period":
+            # Use the normal parser, conflict checks, and exact citations.
+            values["period"].append((ref["text"].strip(), [ref]))
+    covered = {(cover["label"]["sheet"], cover["label"]["cell"]) for cover in covers}
     for title, dates in mastheads:
+        if (title["sheet"], title["cell"]) in covered:
+            continue
         values["company"].append((title["text"].strip(), [title]))
         values["period"].append((dates["text"].strip(), [dates]))
         consumed.update((item["sheet"], item["cell"]) for item in (title, dates))
@@ -275,6 +285,8 @@ def _scope(template, original, entries):
                 value = []
         values[key].append((value, refs))
     scope = {"metadata": {"requirement_refs": [], "period_refs": []}}
+    if covers:
+        scope["metadata"]["report_context"] = covers
     declarations = [(label, value, refs) for label, items in values.items() if label in PERIOD_OPTIONS
                     for value, refs in items]
     try:
@@ -368,6 +380,8 @@ def _adjacent_target(ref, sheet, original):
 
 def _table_columns(ref, sheet, original, intent, target=None):
     rows = defaultdict(list)
+    requested = intent.get("requested_fields", [])
+    requested_keys = {field_key(value) for value in requested}
     anchor = coordinate_to_tuple(ref["cell"])[0] if "cell" in ref else 0
     target_row, target_col = coordinate_to_tuple(target) if target else (None, None)
     for cell in sheet.get("cells", []):
@@ -378,17 +392,16 @@ def _table_columns(ref, sheet, original, intent, target=None):
             continue
         if target_col is not None and col < target_col:
             continue
-        if MATERIAL.search(cell["value"]) or len(cell["value"]) > 180:
+        if (len(cell["value"]) > 180 or
+                MATERIAL.search(cell["value"]) and field_key(cell["value"]) not in requested_keys):
             continue
         rows[row].append((col, cell))
-    requested = intent.get("requested_fields", [])
     for row in sorted(rows):
         found = sorted(rows[row], key=lambda item: item[0])
         minimum = 1 if target and len(requested) == 1 else 2
         if len(found) < minimum or len({normalized(cell["value"]) for _, cell in found}) != len(found):
             continue
         if requested:
-            requested_keys = {field_key(value) for value in requested}
             try:
                 logical = {field_key(heading_definition(cell["value"])[0]) for _, cell in found}
             except RuleError:
@@ -575,11 +588,155 @@ def _unbound_listing_captions(entries, claimed):
                 yield ref
 
 
-def discover(template):
+_COVER_TITLE = re.compile(r"(?:(?:audit|detail|data|activity|detail records) )?report|"
+                          r"(?:audit |data |record |activity )?details|(?:detail )?(?:records|register|listing|table)")
+
+
+def _cover_label(items, bands, columns):
+    """Keep structural captions distinct from selections and calculations."""
+    if len(items) != 1:
+        return None
+    col, ref, cell = items[0]
+    if cell.get("formula") or not isinstance(cell.get("value"), str) or col != columns[0][0]:
+        return None
+    text = normalized(ref["text"])
+    row, _ = coordinate_to_tuple(ref["cell"])
+    band = any(left == col and top == row and right >= columns[-1][0] for left, top, right, _ in bands)
+    # A section identifier has no subject or selection of its own. Additional
+    # prose must itself be a recognized title in a spanning merged band.
+    section = re.fullmatch(r"(?:section|annex(?:ure)?|appendix|schedule|part)(?:\s+|\s*[:–—#-]\s*)"
+                           r"(?:[a-z]|\d+(?:\.\d+)*|[ivxlcdm]{1,6})(?:\s*[:–—-]\s*(.+))?", text)
+    if section and not section[1]:
+        return {"role": "section_label", "label": ref}
+    if not band:
+        return None
+    title = section[1] if section else text
+    if _COVER_TITLE.fullmatch(title):
+        return {"role": "report_title", "label": ref}
+    # Require the entire date phrase to be accounted for. A date mentioned
+    # inside a filter, note, or comparison cannot establish a report period.
+    dated = re.fullmatch(r"(?:(?:audit )?report(?: for |\s*[:–—-]\s*)|"
+                         r"(?:(?:report|reporting|audit) )?period(?: |\s*[:–—-]\s*))(.+)", title)
+    expression = dated[1] if dated else title
+    period = parse_period(expression)
+    if (period["status"] != "unrecognized" and normalized(period["evidence"]) == expression
+            and (dated or re.search(r"\b(?:to|through)\b|[–—]", expression))):
+        return {"role": "report_period", "label": ref}
+    return None
+
+
+def _heading_tables(sheets, entries, inventory):
+    """Find empty, uncaptained reports using the current source schemas.
+
+    A match only establishes a candidate operation. Normal population, scope,
+    header authorisation, missing-field and independent verification gates apply.
+    """
+    schemas = {tuple(table["columns"]) for table in (inventory or {}).get("tables", [])
+               if table.get("metadata", {}).get("record_type", "table") == "table"}
+    if not schemas:
+        return
+    names = [{field_key(field) for field in columns} for columns in schemas]
+    available = set().union(*names)
+    by_sheet = defaultdict(lambda: defaultdict(list))
+    directed = set()
+    for ref, cell in entries:
+        if "cell" in ref:
+            row, col = coordinate_to_tuple(ref["cell"])
+            by_sheet[ref["sheet"]][row].append((col, ref, cell))
+        if cell.get("formula"):
+            continue
+        text = normalized(ref["text"])
+        if "!" in text or MATERIAL.search(text) or re.search(r"\b(?:only|never|leave blank|do not)\b", text):
+            if "!" not in text and (_COVER_TITLE.fullmatch(text) or field_key(ref["text"]) in available):
+                continue
+            for name in sheets:
+                token = normalized(name)
+                if (name != ref["sheet"] and (re.search(r"(?<!\w)" + re.escape(token) + r"(?!\w)", text)
+                                               or "'" + token.replace("'", "''") + "'!" in text)):
+                    directed.add(name)
+    for name, sheet in sheets.items():
+        rows = by_sheet[name]
+        if (not rows or name in directed or sheet.get("state", "visible") != "visible"
+                or sheet.get("instructions") or sheet.get("data_validations")):
+            continue
+        row = max(rows)
+        if len(rows[row]) < 2 or any(cell.get("formula") or not isinstance(cell.get("value"), str)
+                                    for _, _, cell in rows[row]):
+            continue
+        bands = [range_boundaries(area) for area in sheet.get("merged_ranges", [])]
+        if row >= 1048576 or any(bottom >= row for _, _, _, bottom in bands):
+            continue
+        columns = sorted((col, ref) for col, ref, _ in rows[row])
+        covers = [_cover_label(items, bands, columns) for r, items in rows.items()
+                  if r != row and not _scope_row(items)]
+        if not all(covers):
+            continue
+        labels = [ref["text"].strip() for _, ref in columns]
+        keys = {field_key(label) for label in labels}
+        if len(keys) != len(labels) or "" in keys:
+            continue
+        if any(len(label) > 180 or normalized(label) in OUTPUT_MARKERS
+               or re.search(r"[;:=!<>\n\r]|\b(?:manual|reserved|leave blank|do not|never|where|exclude|filter|only)\b", label, re.I)
+               or MATERIAL.search(label) and field_key(label) not in available for label in labels):
+            continue
+        # A two-cell setting is still a setting even if its value happens to
+        # have the same spelling as a source field.
+        controls = any(normalized(label) in SCOPE_LABELS for label in labels)
+        measures = {}
+        try:
+            for label in labels:
+                if field_key(label) not in available and re.match(r"(?:" + AGG_PATTERN + r")(?:\s+of\s+|\s*\()", label, re.I):
+                    measures[label] = aggregate(label)
+        except RuleError:
+            continue
+        group_by = []
+        if measures:
+            group_by = [label for label in labels if label not in measures]
+            if (not group_by or labels[:len(group_by)] != group_by or not all(measures.values())):
+                continue
+            needed = {field_key(field) for field in group_by}
+            needed.update(field_key(spec["field"]) for spec in measures.values() if spec.get("field"))
+            if not any(needed <= schema for schema in names):
+                continue
+        elif controls and (len(labels) < 3 or not any(keys <= schema for schema in names)):
+            continue
+        elif not any(len(schema & keys) >= 2 for schema in names):
+            continue
+        start = columns[0][0]
+        refs = [ref for _, ref in columns]
+        requirement = {"sheet": name, "target": f"{get_column_letter(start)}{row+1}", "metric": "table",
+                       "description": "Inferred from current output headings and matching source fields.",
+                       "refs": refs, "output_columns": [
+                           {"heading": ref["text"].strip(), "role": "value", "refs": [ref], "column_offset": col - start}
+                           for col, ref in columns]}
+        intent = {"kind": "table", "group_by": group_by, "inferred_layout": True,
+                  "coverage": [{"text": ref["text"], "kind": "output_heading", "status": "inferred"} for ref in refs]}
+        if not measures and not any((keys & available) <= schema for schema in names):
+            intent["error"] = {"category": "ambiguous",
+                               "reason": "The requested headings span different source tables without a declared join."}
+        yield requirement, intent, [{**cover, "target": requirement["target"],
+                                     "supported_by": [refs[0], refs[-1]]} for cover in covers]
+
+
+def _scope_row(items):
+    if len(items) > 2 or any(cell.get("formula") for _, _, cell in items):
+        return False
+    ordered = sorted(items)
+    label = ordered[0][1]["text"]
+    if len(items) == 1:
+        key, sep, value = label.partition(":")
+        return bool(sep and value.strip() and normalized(key) in SCOPE_LABELS)
+    return normalized(label) in SCOPE_LABELS and ordered[1][0] == ordered[0][0] + 1
+
+
+def discover(template, *, inventory=None):
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
     entries = list(records(template))
-    scope, consumed, issues = _scope(template, original, entries)
+    inferred = list(_heading_tables(sheets, entries, inventory))
+    scope, consumed, issues = _scope(template, original, entries,
+                                     ((ref["sheet"], ref["cell"]) for req, _, _ in inferred for ref in req["refs"]),
+                                     [cover for _, _, covers in inferred for cover in covers])
     intents, requirements, used_labels = {}, [], set(consumed)
     unlocated = defaultdict(list)
     possible_labels = []
@@ -595,6 +752,13 @@ def discover(template):
         used_labels.update((item["sheet"], item["cell"]) for col in requirement["output_columns"] for item in col["refs"])
         if review:
             issues.append(review)
+    layouts = {}
+    for requirement, intent, _ in inferred:
+        keys = {(item["sheet"], item["cell"]) for item in requirement["refs"]}
+        if keys & used_labels:
+            continue
+        layouts[requirement["sheet"], requirement["target"]] = (requirement, intent)
+        used_labels.update(keys)
     for ref, cell in entries:
         key = (ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
         if key in consumed or key in used_labels or cell.get("formula"):
@@ -639,6 +803,23 @@ def discover(template):
             error = exc
         if target is None and (intent or {}).get("kind") == "table":
             target, columns = _table_columns(ref, sheets[ref["sheet"]], original, intent)
+            # A separate instructions sheet may name every output field
+            # without giving coordinates. A unique complete layout binds the
+            # original caption, including all of its predicates, before any
+            # default detail projection is considered.
+            if target is None and layouts and intent.get("requested_fields"):
+                requested = sorted(field_key(field) for field in intent["requested_fields"])
+                matches = [place for place, (layout, _) in layouts.items()
+                           if sorted(field_key(col["heading"]) for col in layout["output_columns"]) == requested]
+                if len(matches) == 1:
+                    target_sheet, target = matches[0]
+                    columns = layouts[matches[0]][0]["output_columns"]
+                    if not intent.get("source"):
+                        intent["inferred_layout"] = True
+                elif matches:
+                    for place in matches:
+                        layouts[place][1]["error"] = {"category": "ambiguous",
+                            "reason": "A table instruction matches multiple output sheets without naming its destination."}
         elif target and (intent or {}).get("kind") == "table":
             target, columns = _table_columns({**ref, "sheet": target_sheet}, sheets[target_sheet], original, intent, target)
         else:
@@ -652,6 +833,17 @@ def discover(template):
                     unlocated[target_sheet, target].append(([ref, *associated], error))
                     continue
         if target is None:
+            if layouts and (error or intent.get("kind") == "table"):
+                # Never replace an unparsed instruction that names the output
+                # fields with a successful, unfiltered detail listing.
+                words = " " + field_key(text) + " "
+                qualified = re.search(r"\b(?:only|where|exclude|filter|never|do not)\b", text, re.I)
+                for layout, proposal in layouts.values():
+                    hits = sum(" " + field_key(col["heading"]) + " " in words
+                               for col in layout["output_columns"])
+                    if hits >= 2 or hits and qualified:
+                        proposal.setdefault("error", {"category": "ambiguous",
+                            "reason": "An unplaced instruction mentions these headings. Its selection must be resolved first."})
             issue = {"category": error.category if error else "ambiguous",
                      "reason": str(error) if error else "The instruction has no uniquely evidenced output location.",
                      "sheet": ref["sheet"], **({"cell": ref["cell"]} if "cell" in ref else {"instruction_id": ref["instruction_id"]})}
@@ -680,6 +872,10 @@ def discover(template):
             intent = {"error": {"category": "contradictory", "reason": "Multiple different current instructions claim the same output."}}
         intents[target_key] = intent
         requirements.append(req)
+    for place, (requirement, intent) in layouts.items():
+        if place not in intents:
+            requirements.append(requirement)
+            intents[place] = intent
     # Resolve collisions only after scanning every sheet, so moving a caption
     # before or after a conflicting declaration cannot change the decision.
     for (sheet, target), proposals in unlocated.items():

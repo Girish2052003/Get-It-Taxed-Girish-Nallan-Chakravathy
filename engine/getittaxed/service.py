@@ -624,6 +624,13 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
         if not result.get("writes") and not empty_table_result(result) and task_id not in partial_ids:
             reject(task_id, "verification_failed", "A table without writes lacks an independently verified empty-result receipt.")
             continue
+        # A preformatted row beyond the verified population contains no stale
+        # value to clear. Preserve it without counting it as a verified result.
+        if (cell.get("prepared_table_tail") is True and key not in required_targets
+                and originals.get(key, {}).get("kind") == "blank" and originals[key].get("value") is None):
+            classifications[key] = {"sheet": key[0], "cell": key[1], "kind": "blank",
+                                    "reason": "No source row needed this prepared position."}
+            continue
         result["writes"].append({"sheet": key[0], "cell": key[1], "kind": "value", "value": None})
         owners[key] = task_id
         cleared.add(key)
@@ -1047,6 +1054,11 @@ class Application:
             record["preference_scope"] = preference_scope
         if review_context is not None:
             record["review_context"] = copy.deepcopy(review_context)
+        if authored_requirements is None:
+            from .local_preview import configure
+            configure(record, params)
+        elif params.get("local_preview") or params.get("preview_first_row_headings"):
+            raise ValueError("An authored test cannot request an additional local preview.")
         atomic_json(directory / "run.json", record)
         # This internal argument is used by the bundled demonstration and
         # explicitly authored integration fixtures, never accepted over JSON RPC.
@@ -1276,7 +1288,10 @@ class Application:
             if self.active or self.reconfiguring or self.intelligence_busy:
                 raise ValueError("An audit is already active. Its branches and tasks execute concurrently; finish it before starting another run.")
         record = self.record(run_id)
-        had_previous_reports = bool(record.get("reports") or record.get("historical_reports"))
+        if record.get("preview_of"):
+            raise ValueError("This local copy belongs to an AI audit. Resume the original audit or start a new local audit.")
+        had_previous_reports = bool(record.get("reports") or record.get("historical_reports")
+                                    or record.get("result_dir") or record.get("retire_results"))
         if had_previous_reports:
             record = self._hold_previous_reports(run_id, refresh=False)
         launching = False
@@ -1309,22 +1324,26 @@ class Application:
     def _hold_previous_reports(self, run_id, *, refresh=True):
         """Keep old files as history until the current invocation readmits them."""
         record = self.record(run_id)
-        if not record.get("reports"):
+        # A failed branch can leave just the guided review workbook. Retire
+        # it too, or the next checked delivery would find Results occupied.
+        if not record.get("reports") and not record.get("result_dir"):
             return self._refresh_withheld_report_notice(run_id) if refresh else record
         historical = {item["path"]: item for item in record.get("historical_reports", [])}
-        for path in record["reports"]:
+        for path in record.get("reports", []):
             historical[path] = {"path": path, "previous_status": record["status"],
                 "current_acceptance": "withheld",
                 "reason": "This file belongs to an earlier publication. It is not a current accepted output unless the current checks readmit it."}
         record = self._update(run_id, status="queued", reports=[], historical_reports=list(historical.values()),
-                            summary={}, completed_branches=[], result_dir=None, result_workbook=None, filled_templates=[],
+                            summary={}, completed_branches=[], result_dir=None, result_workbook=None, result_kind=None,
+                            filled_templates=[], filled_cells=0, result_sha256={},
                             retire_results=bool(record.get("result_dir")),
                             progress={"message": "Rechecking retained evidence. Earlier report files remain historical until current verification completes."})
         return self._refresh_withheld_report_notice(run_id) if refresh else record
 
     def _refresh_withheld_report_notice(self, run_id):
         record = self.record(run_id)
-        if record.get("reports") or not record.get("historical_reports"):
+        if (record.get("reports") or record.get("result_dir")
+                or not (record.get("historical_reports") or record.get("retire_results"))):
             return record
         payload = {key: record[key] for key in ("run_id", "status", "output_dir", "historical_reports",
                    "source_path", "template_path", "snapshot_path", "progress")}
@@ -1359,6 +1378,10 @@ class Application:
             issues.append({"category": "report_status_unavailable", "reason":
                 "Earlier reports are withheld. The output folder's previous status page could not be refreshed: "
                 + outcome.get("reason", "The notice writer stopped unexpectedly.")})
+        # A later status refresh cannot rename a replacement folder. Keep the
+        # pending flag on failure so a subsequent resume can retry the move.
+        if outcome.get("ok") and record.get("retire_results"):
+            return self._update(run_id, issues=issues, retire_results=False)
         return self._update(run_id, issues=issues) if issues != record.get("issues", []) else record
 
     def _require_retained_population_compatible(self, run_id, record):
@@ -1593,6 +1616,11 @@ class Application:
                     current_commitment["intelligence_namespace_available"] = record["intelligence_namespace_available"]
             if record.get("first_row_headings") is True:
                 current_commitment["first_row_headings"] = True
+            if record.get("local_preview") is True:
+                current_commitment["local_preview"] = True
+                current_commitment["preview_first_row_headings"] = record.get("preview_first_row_headings") is True
+            if commitment and commitment.get("local_preview") != current_commitment.get("local_preview"):
+                raise PlanError("The original local preview choice changed. Start a new audit.")
             if commitment and commitment.get("first_row_headings") != current_commitment.get("first_row_headings"):
                 raise PlanError("The heading choice has changed. Start a new audit to change the source layout.")
             if commitment and any(commitment.get(key) != value for key, value in current_commitment.items()):
@@ -1621,6 +1649,18 @@ class Application:
             def recheck_output():
                 if _output_identity(output) != output_identity:
                     raise PlanError("The audit output directory changed during the invocation.")
+
+            if execution_mode == "agentic" and record.get("local_preview") is True:
+                from .local_preview import prepare
+                record = prepare(self, record, cancel)
+                if cancel.is_set():
+                    self._update(run_id, status="cancelled", progress={"message": "Stopped before further AI requests."})
+                    self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
+                    return
+                checked = record.get("local_preview_cells", 0)
+                self._progress(run_id, {"phase": "planning", "message":
+                    f"Local copy ready with {checked:,} verified cells. Starting independent AI checks." if checked
+                    else "Local checks did not produce a filled copy. Starting independent AI checks."})
 
             # Choose the initial evidence layout before any planning identity
             # exists. Model changes and resume reuse the committed choice; they
@@ -1946,10 +1986,10 @@ class Application:
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
             if status == "partial" and record.get("guided_output") and delivery:
-                filled = summary["verified_cells"]
+                filled = delivery.get("filled_cells", summary["verified_cells"])
                 message = (f"Open the Audit status tab to jump to {filled:,} verified cells. "
                            f"{summary['unresolved_cells']:,} still need review." if filled else
-                           "No figures were verified. Review the Audit status tab before using this workbook.")
+                           "No figures were verified. Open the review workbook to see what needs attention.")
                 if inventory.get("errors"):
                     message += " Check the source folder. " + str(inventory["errors"][0]["message"])[:260]
             if (status == "partial" and execution_mode in {"deterministic", "hybrid"} and
@@ -1987,9 +2027,13 @@ class Application:
             if isinstance(exc, (PlanningContractIncompatible, PlanningBudgetInsufficient, ProviderBudgetExhausted,
                                 RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, ModelResponseIncomplete)):
                 issue.update(category=exc.category, **exc.details)
+            message = "Planning is paused. Completed checkpoints are retained. " + str(exc)
+            if issue["category"] in {"model_budget_exhausted", "planning_budget_insufficient"}:
+                message += " Resuming does not reset this limit. Start a new audit to change the budget."
+            if self.record(run_id).get("local_preview_workbook"):
+                message += " Your separate local Excel results are ready."
             self._update(run_id, status="cancelled" if cancel.is_set() else "waiting",
-                         issues=[issue],
-                         progress={"message": "Planning is paused. Completed checkpoints are retained. " + str(exc)})
+                         issues=[issue], progress={"message": message})
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except Exception as exc:
             self._update(run_id, status="cancelled" if cancel.is_set() else "failed", issues=[{"category": "processing_failure", "reason": str(exc)}], progress={"message": str(exc)})
@@ -2196,6 +2240,10 @@ class Application:
             finally:
                 with self.lock:
                     self.intelligence_busy = False
+        if method in {"assistant.connect", "assistant.disconnect", "assistant.status"}:
+            from .assistant_connection import dispatch
+            with self.lock:
+                return dispatch(self.data_dir, method, params)
         if method == "workspace.discover":
             from .workspace_discovery import discover
             return discover(params)
@@ -2506,7 +2554,7 @@ def _serve_transport(data_dir, protocol_input):
                 request = json.loads(line, object_pairs_hook=unique_fields)
                 if not isinstance(request, dict) or not isinstance(request.get("id"), str):
                     raise ValueError("Invalid application request.")
-                if request["method"].startswith(("corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
+                if request["method"].startswith(("assistant.", "corrections.", "intelligence.alia.", "intelligence.behavior.", "intelligence.provisioning.")) or request["method"] == "intelligence.label_candidates" or request["method"] in {"guide.ask", "audit.review", "workspace.clarify", "workspace.bind_snapshot", "audit.export", "audit.consolidation.options", "audit.consolidate", "workspace.ocr.inspect", "workspace.ocr.confirm", "workspace.discover", "workspace.run", "workspace.save", "workspace.reset", "workspace.settings", "models.list", "models.test", "models.catalog", "models.capabilities", "models.local.recommendations", "hardware.discover", "credentials.unlock", "updates.check", "updates.download", "updates.inspect", "acceptance.compare", "acceptance.history", "acceptance.review", "audit.reconfigure", "memory.import_history", "memory.export", "memory.backup", "memory.import", "memory.approve", "memory.delete", "memory.feedback", "intelligence.train", "intelligence.evaluate", "intelligence.promote", "intelligence.rollback", "intelligence.export", "intelligence.import", "intelligence.forget", "intelligence.feedback", "intelligence.demo", "intelligence.runtime.import", "intelligence.runtime.status", "intelligence.recommendations", "intelligence.preference", "intelligence.status", "intelligence.algorithms"}:
                     slow_requests.submit(respond, request)
                 else:
                     respond(request)

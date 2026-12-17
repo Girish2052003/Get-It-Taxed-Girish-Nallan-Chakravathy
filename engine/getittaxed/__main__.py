@@ -21,17 +21,29 @@ def default_data_dir():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="GetItTaxed")
-    parser.add_argument("command", choices=["host", "demo", "run", "inspect", "self-test"])
+    parser.add_argument("command", choices=["host", "demo", "run", "inspect", "self-test", "mcp"])
     parser.add_argument("--data-dir", default=default_data_dir())
     parser.add_argument("--template")
     parser.add_argument("--source")
     parser.add_argument("--output")
     parser.add_argument("--plan")
+    parser.add_argument("--share-results", action="store_true",
+                        help="Allow the MCP client to read generated Excel files from this session.")
+    parser.add_argument("--first-row-headings", action="store_true",
+                        help="Confirm row 1 contains column names on every ordinary source sheet for MCP.")
     parser.add_argument("--mode", choices=["deterministic", "hybrid", "agentic"], action="append",
                         help="Override the saved default for this run only.")
     args = parser.parse_args(argv)
     if args.mode and (len(args.mode) != 1 or args.command != "run"):
         parser.error("--mode may be supplied once for run.")
+    if args.command == "mcp":
+        if not all((args.template, args.source, args.output)) or args.plan is not None:
+            parser.error("mcp requires --template, --source and --output. Imported plans are unavailable.")
+        from .mcp import serve
+        return serve(args.template, args.source, args.output, args.data_dir,
+                     args.share_results, args.first_row_headings)
+    if args.share_results or args.first_row_headings:
+        parser.error("--share-results and --first-row-headings apply to mcp only.")
     if args.command == "host":
         from .service import serve
         serve(args.data_dir)

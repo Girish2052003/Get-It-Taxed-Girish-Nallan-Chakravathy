@@ -14,6 +14,8 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 
 **Upgrading after a missed archive?** Start a fresh template audit. The original run keeps its saved file list. In each branch workbook, **Audit status** now links directly to the first verified cell on each tab. [Help with an empty report or paused AI](docs/FIRST-START.md#when-a-report-looks-empty)
 
+**Testing the next Windows build?** The [0.8.3 preview guide](docs/RELEASE-083.md) covers early Excel results and faster planning. [Connect ChatGPT Desktop](docs/LOCAL-ASSISTANT.md) explains the optional local plugin. These features require the preview build.
+
 ## Find your way around
 
 | You want to | Choose |

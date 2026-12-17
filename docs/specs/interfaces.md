@@ -420,3 +420,13 @@ An archive member identity keeps its slash-separated name. The packaged decoder 
 A planning interruption saves its stage and retry count before another call. Each automatic retry consumes one of the remaining repair opportunities, in addition to the ordinary run reservations. Only an interrupted original inventory proposal with separable evidence can be subdivided on timeout or a dropped transfer. A saved proposal can resume at review. Access errors, explicit service refusal (HTTP 500 or 503), rate limits and Retry-After pause before another request. A rejected inventory can carry bounded guidance to omit empty optional fields, retain documented scope and cite numeric filters. The model must submit a corrected proposal that passes all the original checks. A separate local run reads current files with local defaults after confirmation and preserves the paused run's identity and budget.
 
 The delivery copy opens on its appended status tab when a workbook view is present. It links visible tabs to verified positions, counts cells needing review and compares delivered worksheet data against the checked report. The authoritative report is kept in Details.
+
+## 0.8.3 local checks and assistant
+
+For new guided AI-led runs, audit.start accepts optional boolean local_preview and preview_first_row_headings. Only the local child uses that heading choice. Its own output folder, run ID and ledger are distinct. It reuses the captured inventory and the template digest. The AI plan cannot consume the preview as verified input. Resume the parent. Delete the child first, or clear both together.
+
+Audit status includes local_preview_run_id, local_preview_status, local_preview_cells, local_preview_dir and local_preview_workbook when available. Guided delivery distinguishes result_kind values template, summary and review. filled_cells excludes blank writes. result_sha256 maps each delivered filename to its digest.
+
+The local desktop service accepts assistant.status, assistant.connect and assistant.disconnect. Connection requires three absolute local paths, first_row_headings and share_results booleans and confirmed set to true. Disconnect requires only confirmed set to true. Each replacement withdraws prior approval. The ZIP launcher reads approval from the default private profile and checks for revocation before and after each request.
+
+The stdio MCP transport offers get_it_taxed_info, get_it_taxed_start, get_it_taxed_status, get_it_taxed_results, get_it_taxed_diagnostics and get_it_taxed_cancel. Explicit sharing adds get_it_taxed_read for bounded chunks from a named session result. Tool arguments cannot select paths, change credentials, modify source files or make GitHub writes. See [the setup guide](../LOCAL-ASSISTANT.md).

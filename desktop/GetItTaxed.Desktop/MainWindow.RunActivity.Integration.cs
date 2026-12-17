@@ -52,8 +52,85 @@ public partial class MainWindow
                 && local.Text("output_dir") == @"C:\Example\Results" && local["extra_source_paths"]?.AsArray().Count == 1
                 && !local.ContainsKey("plan_path") && activeRun.Text("execution_mode") == "agentic",
                 "An independent local audit needs the original folders and must leave the paused AI run intact.");
+            var agentic = new JsonObject { ["execution_mode"] = "agentic" };
+            var imported = new JsonObject { ["execution_mode"] = "agentic", ["plan_path"] = "saved.json" };
+            var hybrid = new JsonObject { ["execution_mode"] = "hybrid" };
+            var disabled = new JsonObject { ["execution_mode"] = "agentic" };
+            foreach (var request in new[] { agentic, imported, hybrid }) AddLocalOptions(request, true, true);
+            AddLocalOptions(disabled, false, true);
+            BindingRequire(agentic.Flag("local_preview") && agentic.Flag("preview_first_row_headings") &&
+                !agentic.ContainsKey("first_row_headings") && imported.Count == 2 && disabled.Count == 1 &&
+                hybrid.Flag("first_row_headings") && !hybrid.ContainsKey("local_preview"),
+                "The local preview changed an imported, disabled or hybrid request.");
+            activeRun["status"] = "planning";
+            activeRun["progress"] = JsonNode.Parse("""
+                {"page":2,"pages":6,"timeout_seconds":120,"interrupted":"timeout","message":"Retrying this check"}
+                """);
+            activeRun["usage"] = JsonNode.Parse("""
+                {"requests":16,"request_limit":20,"reserved":990,"token_limit":1000}
+                """);
+            RenderActiveRun();
+            BindingRequire(CanStopForLocalCopy(activeRun) && RunNext.Text.Contains("timed out") &&
+                ActiveRunCount.Text.Contains("page 2 of 6") && ActiveRunCount.Text.Contains("120") &&
+                RunAllowance.Text.Contains("16 of 20") && ActiveRunProgress.Value < ActiveRunProgress.Maximum,
+                "Planning needs a visible timeout, budget, page position and local alternative.");
+            activeRun["local_preview_status"] = "running";
+            BindingRequire(!CanStopForLocalCopy(activeRun), "A local preview was offered a duplicate run.");
+            activeRun["local_preview_status"] = "partial";
+            activeRun["local_preview_cells"] = 24;
+            activeRun["local_preview_dir"] = @"C:\Example\Results\local\Results";
+            activeRun["local_preview_workbook"] = @"C:\Example\Results\local\Results\Checked.xlsx";
+            RenderActiveRun();
+            BindingRequire(PreviewResult.Visibility == Visibility.Visible && PreviewInfo.Text.Contains("24") &&
+                LocalCopyButton.Visibility == Visibility.Collapsed && ActiveResult.Visibility == Visibility.Collapsed,
+                "Checked local values should remain accessible during AI work.");
+            var unsafePath = activeRun.DeepClone().AsObject();
+            unsafePath["local_preview_workbook"] = @"C:\Example\Results\local\Results\..\Other.xlsx";
+            BindingRequire(!HasLocalWorkbook(unsafePath), "A preview outside the approved folder was offered.");
+            unsafePath["local_preview_workbook"] = @"C:\Outside\local\Results\Other.xlsx";
+            unsafePath["local_preview_dir"] = @"C:\Outside\local\Results";
+            BindingRequire(!HasLocalWorkbook(unsafePath), "A preview outside the selected output root was offered.");
+            activeRun["guided_root"] = @"C:\Example\Results\paused";
+            activeRun["output_dir"] = @"C:\Example\Results\paused\Details";
+            activeRun["status"] = "waiting";
+            activeRun["pause"] = JsonNode.Parse("""
+                {"category":"model_budget_exhausted","max_calls":20,"used_calls":16,
+                 "max_reserved_tokens":1000,"reserved_tokens":990,"requested_reserved_tokens":32}
+                """);
+            RenderActiveRun();
+            BindingRequire(PreviewResult.Visibility == Visibility.Visible && !RunUsage.Text.Contains("tasks 4") &&
+                RunLimitsButton.Visibility == Visibility.Visible && RunNext.Text.Contains("Token limit") &&
+                ActiveRunMessage.Text.Contains("32") && ActiveRunMessage.Text.Contains("10 remain"),
+                "A budget pause lost its reason, the local copy or its next step.");
+            activeRun["status"] = "partial";
+            activeRun["result_dir"] = @"C:\Example\Results\paused\Results";
+            activeRun["result_workbook"] = @"C:\Example\Results\paused\Results\Review.xlsx";
+            activeRun["result_kind"] = "review";
+            activeRun["filled_cells"] = 0;
+            activeRun["summary"] = JsonNode.Parse("""{"verified_cells":0,"required_cells":3}""");
+            RenderActiveRun();
+            BindingRequire(ActiveResult.Visibility == Visibility.Visible && Equals(ActiveResult.Content, "Open review list") &&
+                ActiveRunProgress.Value == 0 && RunNext.Text.Contains("No verified values") &&
+                RunLimitsButton.Visibility == Visibility.Collapsed, "An empty review was presented as a completed template.");
+            string source = activeRun.Text("source_path"), output = @"C:\Example\Results";
+            var selection = AssistantSelection(activeRun.Text("template_path"), source, output, "", "");
+            var grant = AssistantGrant(selection, true, false);
+            BindingRequire(grant.Count == 6 && grant.Flag("confirmed") && grant.Flag("first_row_headings") &&
+                !grant.Flag("share_results") && grant.Text("source_path") == source && selection.Count == 3 &&
+                IsAssistantPackage(System.IO.Path.Combine(EngineClient.DataDirectory, "assistant", "Plugins", "Example.zip")) &&
+                !IsAssistantPackage(@"C:\Outside\Example.zip"),
+                "The local assistant must be limited to the approved files and the private plugin folder.");
+            foreach (var (plan, extra) in new[] { ("existing.json", ""), ("", @"C:\Example\Extra") })
+            {
+                bool refused = false;
+                try { AssistantSelection(activeRun.Text("template_path"), source, output, plan, extra); }
+                catch (UserInputException) { refused = true; }
+                BindingRequire(refused, "Assistant setup silently dropped a chosen input.");
+            }
             return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
-                ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true };
+                ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
+                ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
+                ["assistant_selection_boundaries"] = true };
         }
         finally
         {

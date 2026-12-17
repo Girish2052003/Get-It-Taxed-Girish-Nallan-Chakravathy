@@ -26,20 +26,30 @@ public partial class MainWindow
     private static void SetResultAction(Button button, JsonObject? run)
     {
         bool available = !RunIsBusy(run) && run.Text("status") is "verified" or "partial"
-            && run.Text("result_workbook").Length > 0;
+            && IsWorkbookInFolder(run.Text("result_workbook"), run.Text("result_dir"));
         button.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        button.Content = run.Text("status") == "partial" ? "Open partial results" : "Open Excel results";
+        button.Content = ResultKind(run) switch
+        {
+            "review" => "Open review list",
+            "summary" => "Open branch summary",
+            _ => run.Text("status") == "partial" ? "Open partial results" : "Open Excel results"
+        };
     }
 
     private async void OpenExcelResults_Click(object sender, RoutedEventArgs args) =>
         await ExecuteUiAsync(() =>
         {
-            var run = sender == HistoryResult ? historyRun : activeRun;
-            string file = run.Text("result_workbook");
-            if (RunIsBusy(run) || run.Text("status") is not ("verified" or "partial")
-                || !Path.IsPathFullyQualified(file) || Path.GetExtension(file).ToLowerInvariant() is not (".xlsx" or ".xlsm")
-                || !string.Equals(Path.GetDirectoryName(file), run.Text("result_dir"), StringComparison.OrdinalIgnoreCase))
+            bool history = sender == HistoryResult || sender == HistoryPreviewResult;
+            bool preview = sender == PreviewResult || sender == HistoryPreviewResult;
+            var run = history ? historyRun : activeRun;
+            if (history && !HistorySelectionReady) throw new UserInputException("Wait for this audit to load.");
+            string file = run.Text(preview ? "local_preview_workbook" : "result_workbook");
+            if (preview ? !HasLocalWorkbook(run) : RunIsBusy(run) || run.Text("status") is not ("verified" or "partial")
+                || !IsWorkbookInFolder(file, run.Text("result_dir")))
                 throw new UserInputException("Choose a finished audit with Excel results.");
+            if (File.Exists(file) && (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint) ||
+                File.GetAttributes(Path.GetDirectoryName(file)!).HasFlag(FileAttributes.ReparsePoint)))
+                throw new UserInputException("The workbook location has changed. Check the original output folder.");
             OpenLocalItem(file, directory: false);
             return Task.CompletedTask;
         });
@@ -97,7 +107,7 @@ public partial class MainWindow
     private void RunHelp_Click(object sender, RoutedEventArgs args)
     {
         if (!guideOpen) GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        bool capacity = ActiveRunMessage.Text.Contains("ran out of room", StringComparison.OrdinalIgnoreCase);
+        bool capacity = ShowLimitAdvice(activeRun) || ActiveRunMessage.Text.Contains("ran out of room", StringComparison.OrdinalIgnoreCase);
         ShowTopic(Topics.Single(t => t.Title == (capacity ? "Thinking and cost" : "Review reports")), 0);
         GuidePanel.BringIntoView();
     }
@@ -138,7 +148,7 @@ public partial class MainWindow
             firstCount = done;
             firstElapsed = elapsed;
             lastPhase = status;
-            AddActivity(NextPhase(status));
+            AddActivity(RunHeading(activeRun));
         }
         if (message != lastActivity) { AddActivity(message); lastActivity = message; }
         JsonNode? usage = activeRun["usage"];
@@ -164,8 +174,8 @@ public partial class MainWindow
             if (FollowActivity.IsChecked == true) RunActivity.ScrollToEnd();
             else RunActivity.ScrollToVerticalOffset(offset);
         }
-        RunNext.Text = NextPhase(status);
-        RunHelp.Visibility = status is "waiting" or "failed" or "partial" ? Visibility.Visible : Visibility.Collapsed;
+        RunNext.Text = RunHeading(activeRun);
+        RunHelp.Visibility = status is "waiting" or "failed" or "partial" || ReviewOnly(activeRun) ? Visibility.Visible : Visibility.Collapsed;
         ReviewRun.Visibility = !RunIsBusy(activeRun) && status is "partial" or "waiting" or "failed" or "verified"
             ? Visibility.Visible : Visibility.Collapsed;
         int usual = activeRun.Number("typical_seconds");
@@ -193,18 +203,20 @@ public partial class MainWindow
             : usage?["requests"] is null ? "No AI requests recorded yet"
             : $"{Metric(usage, "requests")} AI requests  ·  Reported tokens  ·  In {Metric(usage, "input_tokens")}  ·  Out {Metric(usage, "output_tokens")}  ·  Reasoning {Metric(usage, "reasoning_tokens")}";
         if (active) RunTiming.Text += $"  ·  Updated {DateTime.Now:T}";
-        if (latestReply.Length > 0 && activeRun.Text("execution_mode") != "deterministic")
+        if (active && latestReply.Length > 0 && activeRun.Text("execution_mode") != "deterministic")
             RunUsage.Text += Environment.NewLine + latestReply;
+        RunAllowance.Text = usage?["request_limit"] is null ? "" :
+            $"AI budget  ·  {Metric(usage, "requests")} of {Metric(usage, "request_limit")} requests  ·  {Metric(usage, "reserved")} of {Metric(usage, "token_limit")} tokens reserved";
+        RunAllowance.Visibility = RunAllowance.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         RequestDetails.Text = (usage?["requests"] is null ? "" :
-            $"{Metric(usage, "reserved")} of {Metric(usage, "token_limit")} tokens reserved  ·  Request limit {Metric(usage, "request_limit")}.\n" +
-            "Reservations protect your budget. A dash means usage was not reported. Reasoning may be included in output.") +
+            "Each request reserves space for the prompt and the maximum reply. Reported usage can be lower. A dash means usage was not reported. Reasoning may be included in output.") +
             PlanningSelectionMessage(activeRun);
         if (!RunIsBusy(activeRun) && announceFinish)
         {
             announceFinish = false;
             if (!installationProbe && !closing)
             {
-                ShowNotice(RunNext.Text + "   " + FormatCounts(activeRun["summary"]), error: status != "verified", applicationWide: true);
+                ShowNotice(RunNext.Text + "   " + ResultCounts(activeRun), error: status != "verified" || ReviewOnly(activeRun), applicationWide: true);
                 if (!IsActive) System.Media.SystemSounds.Asterisk.Play();
             }
         }

@@ -10,9 +10,59 @@ from pathlib import Path
 
 from ..config import ConfigurationError, atomic_json
 from ..contracts import PlanError, fingerprint
-from ..planning import (TemplatePlanner, PLAN_LANGUAGE, SHEET_SCHEMA,
-    attach_formula_dependencies, structural_plan_check, validate_requirement_mapping)
-from ..providers import ProviderError, ProviderUnavailable
+from ..planning import (TemplatePlanner, PLAN_LANGUAGE, SHEET_SCHEMA, PlanningContractIncompatible,
+    RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, attach_formula_dependencies,
+    merge_scopes, structural_plan_check, validate_requirement_mapping)
+from ..providers import ModelResponseIncomplete, ProviderError, ProviderUnavailable
+from ..requirements import reconciled_inventory, validate_requirement_manifest
+
+
+def _checked_scope(scope, proposed_scope, issues):
+    merged_scope, conflicts = merge_scopes([scope, proposed_scope])
+    # Combining two different explicit lists as though they were pages of the
+    # same list could broaden the user's existing selection.
+    for key in ("branches", "aliases", "companies"):
+        if scope.get(key) and proposed_scope.get(key) and scope[key] != proposed_scope[key]:
+            conflicts.append({"category": "scope_ambiguous", "reason":
+                              f"The local and reviewed {key} selections differ."})
+    if merged_scope.get("company") and merged_scope.get("companies"):
+        conflicts.append({"category": "scope_ambiguous", "reason":
+                          "A single company conflicts with a list of companies."})
+    conflicts.extend(i for i in issues if i.get("category") == "scope_ambiguous")
+    if conflicts:
+        raise ScopeDeclarationsAmbiguous(conflicts)
+    return scope if merged_scope == merge_scopes([scope])[0] else merged_scope
+
+
+def _combine_reviews(template, local, scope, result):
+    """AI can add discoveries. Silence about a local requirement cannot erase it."""
+    reviewed, proposed_scope, issues = result
+    validate_requirement_manifest(reviewed, template)
+    if issues != reviewed["issues"]:
+        raise PlanError("The reviewed issues differ from the saved requirement inventory.")
+    merged_scope = _checked_scope(scope, proposed_scope, [*local["issues"], *issues])
+    incomplete = [i for i in issues if i.get("category") in
+                  {"inventory_page_unresolved", "requirement_inventory_incomplete"}]
+    if incomplete:
+        if merged_scope != scope:
+            raise ScopeDeclarationsAmbiguous([{"category": "scope_ambiguous", "reason":
+                "The unfinished AI review found scope information outside the local interpretation."}])
+        raise RequirementInventoryIncomplete(incomplete)
+    # A new reading must actually cite the disputed instruction. Keeping an
+    # ignored issue prevents a partly understood workbook appearing complete.
+    original = {req["id"]: req for req in local["requirements"]}
+    citations = {(ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
+                 for req in reviewed["requirements"] if original.get(req["id"]) != req
+                 for ref in req["refs"]}
+    retained = list(issues)
+    for issue in local["issues"]:
+        location = issue.get("sheet"), issue.get("cell") or issue.get("instruction_id")
+        if (issue.get("category") not in {"ambiguous", "unsupported"} or not location[1]
+                or location not in citations) and issue not in retained:
+            retained.append(issue)
+    requirements = [*local["requirements"], *reviewed["requirements"]]
+    combined = reconciled_inventory(template, requirements, retained)
+    return combined, merged_scope, combined["issues"]
 
 
 def _partial_projection(task):
@@ -61,6 +111,7 @@ class HybridPlanner:
                                                   memory_store=memory_store, settings=self.settings)
         self.agent = None
         self.decisions = []
+        self._prepared_inputs = None
 
     def _available(self):
         roles = self.settings.get("roles", {})
@@ -72,7 +123,12 @@ class HybridPlanner:
         if self.agent is None:
             self.agent = TemplatePlanner(self.gateway, self.run_dir, self.emit, self.cancel,
                                           memory_store=self.memory_store)
-        self.agent._prepare(template, inventory)
+        # PlanningDocuments includes every worksheet and source family. Build
+        # it once per invocation rather than once per unresolved output.
+        if (self._prepared_inputs is None or self._prepared_inputs[0] is not template
+                or self._prepared_inputs[1] is not inventory):
+            self.agent._prepare(template, inventory)
+            self._prepared_inputs = template, inventory
         return self.agent
 
     def _decision(self, phase, status, reason, *, requirements=()):
@@ -90,6 +146,10 @@ class HybridPlanner:
         try:
             result = self._agent(template, {}).inventory_requirements(
                 template, allow_partial=allow_partial, for_execution=for_execution)
+            result = _combine_reviews(template, manifest, scope, result)
+            atomic_json(self.run_dir / "requirement-manifest.json", result[0])
+        except (ScopeDeclarationsAmbiguous, RequirementInventoryIncomplete, PlanningContractIncompatible):
+            raise
         except (ProviderError, ConfigurationError, PlanError) as error:
             self._decision("inventory", "deferred", "AI could not finish reviewing the unclear inventory: " + str(error))
             atomic_json(self.run_dir / "requirement-manifest.json", manifest)
@@ -98,17 +158,35 @@ class HybridPlanner:
         return result
 
     def build(self, template, inventory):
+        self._prepared_inputs = None
         plan = self.deterministic.build(template, inventory)
         manifest = plan["requirement_manifest"]
+        deferred = False
+        local_only = False
         # Inventory ambiguity is a separate capability request. It must not be
         # mistaken for evidence that an unrecognized cell can be ignored.
         if manifest.get("issues") and self._available():
             try:
                 agent = self._agent(template, inventory)
-                reviewed, scope, issues = agent.inventory_requirements(template, allow_partial=True, for_execution=True)
-                plan = self.deterministic.build_from_inventory(template, inventory, reviewed, scope, issues)
-                manifest = plan["requirement_manifest"]
+                result = agent.inventory_requirements(template, allow_partial=True, for_execution=True)
+                reviewed, scope, issues = _combine_reviews(template, manifest, plan["scope"], result)
+                if reviewed != manifest or scope != plan["scope"]:
+                    plan = self.deterministic.build_from_inventory(template, inventory, reviewed, scope, issues)
+                    manifest = plan["requirement_manifest"]
+                else:
+                    atomic_json(self.run_dir / "requirement-manifest.json", manifest)
+            except (ScopeDeclarationsAmbiguous, PlanningContractIncompatible):
+                raise
             except (ProviderError, ConfigurationError, PlanError) as error:
+                # No supplemental declaration is admissible from an unfinished
+                # inventory. Keep the original local manifest and its issues.
+                # Never override a conflict detected on an already reviewed page.
+                observed = getattr(self.agent, "reviewed_inventory", {})
+                proposed, conflicts = merge_scopes(observed.get("scopes", []))
+                if _checked_scope(plan["scope"], proposed, conflicts) != plan["scope"]:
+                    raise ScopeDeclarationsAmbiguous([{"category": "scope_ambiguous", "reason":
+                        "The unfinished AI review found scope information outside the local interpretation."}]) from error
+                local_only = True
                 self._decision("inventory", "deferred", "Unclear template instructions still need review: " + str(error))
                 atomic_json(self.run_dir / "requirement-manifest.json", manifest)
             else:
@@ -123,14 +201,17 @@ class HybridPlanner:
             key = requirement["sheet"], requirement["target"]
             if key in unresolved:
                 assigned_by_target.setdefault(key, []).append(requirement)
+        skipped = []
         for target, assigned in assigned_by_target.items():
             if self.cancel is not None and self.cancel.is_set():
                 break
             ids = [requirement["id"] for requirement in assigned]
-            if not self._available() or not scoped:
-                reason = ("AI assistance is unavailable; completed local work is retained." if scoped
-                          else "Resolve the conflicting audit scope before requesting financial assistance.")
-                self._decision("requirement", "deferred", reason, requirements=ids)
+            identity = "hybrid:requirement:" + fingerprint([target, ids])
+            # Recheck prior approvals without spending another request. A
+            # provider outage must not cause another timeout for every cell.
+            if (local_only or not self._available() or not scoped
+                    or deferred and not (self.agent and self.agent.state.get(identity, {}).get("accepted"))):
+                skipped.extend(ids)
                 continue
             agent = self._agent(template, inventory)
             from .tools import compiler_tool
@@ -170,11 +251,14 @@ class HybridPlanner:
                     if cell.get("kind") in {"output", "formula", "observation", "unresolved"} and cell.get("task_id") not in owners:
                         raise PlanError("Hybrid assistance claimed an unrelated output owner.")
                 return candidate
-            identity = "hybrid:requirement:" + fingerprint([target, ids])
             try:
                 proposal = agent._checked_request(identity, PLAN_LANGUAGE, data, SHEET_SCHEMA, checked)
                 partial = checked(proposal)
+            except (ScopeDeclarationsAmbiguous, RequirementInventoryIncomplete, PlanningContractIncompatible):
+                raise
             except (ProviderError, ConfigurationError, PlanError) as error:
+                if isinstance(error, ProviderUnavailable) and not isinstance(error, ModelResponseIncomplete):
+                    deferred = True
                 self._decision("requirement", "deferred", "This requirement remains unresolved: " + str(error), requirements=ids)
                 continue
             old_ids = {task["id"] for task in plan["tasks"] if (task["sheet"], task["target"]) == target}
@@ -189,6 +273,10 @@ class HybridPlanner:
                               {"interpretation_unresolved", "unsupported", "unsupported_operation", "ambiguous", "missing"}]
             plan["issues"].extend(partial["issues"])
             self._decision("requirement", "reviewed", "AI proposed this requirement and an independent reviewer accepted its meaning; financial checks run next.", requirements=ids)
+        if skipped:
+            reason = ("AI assistance is unavailable; completed local work is retained." if scoped
+                      else "Resolve the conflicting audit scope before requesting financial assistance.")
+            self._decision("requirement", "deferred", reason, requirements=skipped)
         attach_formula_dependencies(plan, template)
         self.deterministic.repair_dependencies(plan, template, inventory)
         validate_requirement_mapping(plan, manifest, template)

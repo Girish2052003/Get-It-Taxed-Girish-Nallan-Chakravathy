@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 16
+COMPILER_CONTRACT = 17
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -585,7 +585,8 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
     # All source dimensions are already applied at their own source leaves.
     from ..relation_schema import relation_specs
     leaves = [node for node in relation_specs(relation) if node.get("type") == "source"]
-    selected_tables = [table for table in inventory.get("tables", []) if table["id"] in {leaf["table_id"] for leaf in leaves}]
+    selected_ids = {leaf["table_id"] for leaf in leaves}
+    selected_tables = [table for table in inventory.get("tables", []) if table["id"] in selected_ids]
     for population in {*intent.get("scope_fields_by_source", {}), *intent.get("date_basis_by_source", {}),
                        *intent.get("source_selections", {}), *intent.get("date_format_by_source", {})}:
         if not any(binder._label(table, population) for table in selected_tables):
@@ -798,7 +799,7 @@ def _queries(requirement, intent, template, inventory, scope, guidance, advice, 
             operation["ranking"] = dict(intent["ranking"])
             order_by[0]["value_type"] = "decimal"
     validate_query_schema(operation, inventory)
-    return operation, [item for item in binder.receipts if item["table_id"] in {leaf["table_id"] for leaf in leaves}]
+    return operation, [item for item in binder.receipts if item["table_id"] in selected_ids]
 
 
 def _partial_queries(requirement, intent, template, inventory, scope, guidance, advice, cancel):
