@@ -169,14 +169,17 @@ class PairedModels(unittest.TestCase):
         self.transport(handle)
         for action, args in (
                 ("install", {}), ("download", {"url": url, "sha256": digest}),
-                ("install", {}), ("import", {"path": str(archive), "sha256": digest})):
+                ("import", {"path": str(archive), "sha256": digest}),
+                ("download", {"url": url, "sha256": digest})):
             self.job("models.local.runtime." + action, **args)
             runtime = self.call("models.local.snapshot")["runtime"]
             self.assertEqual(runtime["archive_sha256"], digest)
             self.assertEqual((Path(runtime["directory"]) / executable).read_bytes(), header)
             self.assertTrue(runtime["publisher_checksum_supplied"])
+            self.assertEqual(runtime["origin"], "official Ollama release")
+            self.assertEqual(runtime["archive_url"], url)
             self.assertIsNone(self.app.local_models.process)
-        self.assertEqual(calls, [_OFFICIAL_RELEASE_URL, url, url, _OFFICIAL_RELEASE_URL, url])
+        self.assertEqual(calls, [_OFFICIAL_RELEASE_URL, url, url, url])
 
     def test_simulated_discover_install_and_catalog_download(self):
         content, source = data_pack()

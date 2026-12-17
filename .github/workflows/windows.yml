@@ -206,6 +206,9 @@ jobs:
         if any(pack.get('algorithms') == ['sentence_transformer'] for pack in native['packs']):
             subprocess.run([sys.executable, 'scripts/verify_pretrained_provisioning.py', '--native-catalogue', str(paths[0]),
                             '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(output)], check=True)
+            paired = directory / ('paired-asset-evaluation-' + os.environ['NATIVE_PLATFORM'] + '.json')
+            subprocess.run([sys.executable, 'scripts/verify_paired_native_assets.py', '--native-catalogue', str(paths[0]),
+                            '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(paired)], check=True)
         else:
             output.write_text(json.dumps({'status': 'unavailable', 'passed': None, 'runtime': os.environ['NATIVE_PLATFORM'],
                 'reason': 'No sentence encoder CPU pack was qualified for this exact native process runtime.'}, indent=2) + '\n')
@@ -362,7 +365,7 @@ jobs:
         GETITTAXED_TEST_GITHUB_TOKEN: ${{ github.token }}
       shell: pwsh
       run: |
-        python scripts/verify_managed_runtime.py --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
+        python scripts/verify_managed_runtime.py --paired-control --data-dir artifacts/managed-runtime-check --evidence artifacts/managed-runtime-validation.json
         if ($LASTEXITCODE -ne 0) { throw 'Official native runtime lifecycle acceptance failed.' }
     - name: Preserve native model evidence before packaging
       if: always()
@@ -581,6 +584,10 @@ jobs:
     - uses: actions/download-artifact@v4
       with:
         pattern: '*-regression-log-*'
+        path: incoming
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Native-model-evidence-*
         path: incoming
     - name: Require this workflow's installed programs, selection cases and physical measurements
       env:

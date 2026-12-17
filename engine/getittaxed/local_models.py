@@ -800,6 +800,20 @@ class LocalModelManager:
                        "architecture": architecture["architecture"], "platform": architecture["platform"], "architecture_validation": architecture,
                        "preparation": preparation}
             with self.lock:
+                # Keep the publisher proof across a verified, byte-identical
+                # reinstall. Otherwise the next approved repair loses its URL
+                # and requires a redundant online installation. Always use
+                # the newly measured files, platform and extraction results.
+                prior = self.state.get("runtime") or {}
+                if (expected == digest == prior.get("archive_sha256")
+                        and prior.get("origin") == "official Ollama release"
+                        and prior.get("publisher_checksum_supplied") is True
+                        and prior.get("platform") == runtime["platform"]
+                        and str(prior.get("archive_url", "")).startswith(
+                            "https://github.com/ollama/ollama/releases/download/")):
+                    for key in ("origin", "archive_url", "release_tag", "release_lookup"):
+                        if key in prior:
+                            runtime[key] = copy.deepcopy(prior[key])
                 self.state["runtime"] = runtime
                 self._save()
             return {"runtime": runtime}

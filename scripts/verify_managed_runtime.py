@@ -45,7 +45,7 @@ def controller_execution(observed, allow_wow64=False):
     raise RuntimeError("This gate requires a measured native Windows x64/ARM64 controller or explicitly allowed x86-on-x64 controller; the inference server must still execute natively.")
 
 
-def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None, allow_wow64_controller=False):
+def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release_metadata_token=None, allow_wow64_controller=False, paired_control=False):
     data_dir, evidence = Path(data_dir).resolve(), Path(evidence).resolve()
     if evidence.is_relative_to(data_dir) or data_dir.exists():
         raise ValueError("Choose a new isolated runtime directory and an evidence path outside it.")
@@ -330,6 +330,13 @@ def verify(data_dir, evidence, timeout_seconds=1800, model_file=None, *, release
         if owned_servers[-1].poll() is None or manager.process is not None or not closed_port():
             raise AssertionError("Application shutdown did not terminate the restarted server and close its port.")
         checked("Application shutdown terminated every observed owned process and closed its loopback port")
+        if paired_control:
+            from scripts.paired_ollama import verify_paired
+            extra = receipt["paired_control"] = {"passed": False}
+            verify_paired(data_dir, model_path, port, runtime["archive_sha256"], remaining, extra)
+            receipt["total_inference_requests"] = receipt["inference_requests"] + extra["inference_responses"]
+            checked("Paired control postconditions verified on native Ollama",
+                    operations=len(extra["verified"]), additional_inferences=extra["inference_responses"])
         receipt["passed"] = True
     except Exception as exc:
         receipt["error"] = str(exc)
@@ -400,14 +407,19 @@ def main():
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     parser.add_argument("--model-file", type=Path, help="Optional cache of the exact official test GGUF; checksum and length are still verified.")
     parser.add_argument("--allow-wow64-controller", action="store_true", help="Test an x86 control process on x64 Windows while still requiring native x64 inference processes")
+    parser.add_argument("--paired-control", action="store_true",
+                        help="Also test paired Control calls with the same disposable native Windows runtime.")
     args = parser.parse_args()
+    if args.paired_control and args.allow_wow64_controller:
+        parser.error("Paired control requires a native 64-bit Windows controller.")
     if not 120 <= args.timeout_seconds <= 3600:
         parser.error("The native runtime acceptance budget must be between 120 and 3600 seconds.")
     # Read-only workflow token, removed before any runtime or verifier child.
     # Ordinary application startup never reads this test-harness variable.
     metadata_token = os.environ.pop("GETITTAXED_TEST_GITHUB_TOKEN", None) or None
     receipt = verify(args.data_dir, args.evidence, args.timeout_seconds, args.model_file,
-                     release_metadata_token=metadata_token, allow_wow64_controller=args.allow_wow64_controller)
+                     release_metadata_token=metadata_token, allow_wow64_controller=args.allow_wow64_controller,
+                     paired_control=args.paired_control)
     print(json.dumps(receipt), flush=True)
     return 0 if receipt["passed"] else 1
 

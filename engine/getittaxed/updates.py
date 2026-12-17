@@ -123,6 +123,10 @@ def _safe_member(name):
 class UpdateManager:
     allow_legacy_feed = True
 
+    def _client(self, **kwargs):
+        """Create a fresh TLS client. Trust is never supplied by a control request."""
+        return httpx.Client(**kwargs)
+
     def __init__(self, data_dir, settings, *, active=lambda: False, install_root=None, inspection_platform=None):
         self.data_dir = Path(data_dir).resolve()
         self.settings = settings
@@ -184,7 +188,7 @@ class UpdateManager:
             return {"available": False, "message": "No update feed configured. Signed offline packages can be imported."}
         check_endpoint(address, self.settings, ai=False)
         try:
-            with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
+            with self._client(timeout=30, follow_redirects=False, trust_env=False) as client:
                 with self._get(client, address) as response:
                     content = bytearray()
                     for chunk in response.iter_bytes():
@@ -261,7 +265,7 @@ class UpdateManager:
             # commitment and an HTTP validator belong in this local receipt.
             etag = previous.get("etag") if isinstance(previous.get("etag"), str) else None
             atomic_json(metadata, {"commitment": commitment, "etag": etag})
-            with httpx.Client(timeout=httpx.Timeout(120, connect=30), follow_redirects=False, trust_env=False) as client:
+            with self._client(timeout=httpx.Timeout(120, connect=30), follow_redirects=False, trust_env=False) as client:
                 for attempt in range(3):
                     offset = temporary.stat().st_size if temporary.is_file() else 0
                     headers = {"Accept-Encoding": "identity"}

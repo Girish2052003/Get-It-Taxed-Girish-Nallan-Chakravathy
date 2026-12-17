@@ -32,6 +32,12 @@ PUBLISHED_CATALOGUE = "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nall
 
 
 class MLProvisioner:
+    _catalogue_url = PUBLISHED_CATALOGUE
+
+    def _client(self, **kwargs):
+        """Create a fresh TLS client. Trust is never supplied by a control request."""
+        return httpx.Client(**kwargs)
+
     def __init__(self, service, settings_getter, active_audit=lambda: False, *, ownership_factory=None):
         self.service, self.settings_getter, self.active_audit = service, settings_getter, active_audit
         self.model_assets = ModelAssets(service.store.data_dir)
@@ -106,7 +112,7 @@ class MLProvisioner:
                                           "Runs locally on the CPU within the saved learning time and memory limits. Pack size, native platform and interpreter compatibility are checked before use.")
         return {"groups": list(groups.values()), "hardware": measured, "runtime": platform,
                 "catalogue_sha256": digest(sources),
-                "network_used": False, "downloads_started": 0, "published_catalogue_url": PUBLISHED_CATALOGUE,
+                "network_used": False, "downloads_started": 0, "published_catalogue_url": self._catalogue_url,
                 "summary": "Choose an optional capability if it helps your work. The bundled algorithms remain usable offline. Import a compatible library/model or explicitly authorize a reviewed catalogue download."}
 
     @staticmethod
@@ -198,7 +204,7 @@ class MLProvisioner:
 
     def _discover(self, url):
         self._url(url)
-        with httpx.Client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
+        with self._client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
             for _ in range(6):
                 self._check()
                 if self.settings_getter().get("network_mode") != "online":
@@ -256,7 +262,7 @@ class MLProvisioner:
         if type(budget) is not int or not 1 <= budget <= MAX_ARCHIVE_BYTES:
             raise ValueError("The authorized download needs a valid byte budget.")
         total, content_digest = 0, hashlib.sha256()
-        with httpx.Client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
+        with self._client(timeout=httpx.Timeout(30, connect=10), trust_env=False, follow_redirects=False) as client:
             for _ in range(6):
                 self._check()
                 if self.settings_getter().get("network_mode") != "online":
@@ -325,7 +331,7 @@ class MLProvisioner:
                     if source.get("bytes") is not None:
                         byte_budget = min(byte_budget, source["bytes"]) if byte_budget is not None else source["bytes"]
                 if action == "discover":
-                    params["url"] = self._url(params.get("url") or PUBLISHED_CATALOGUE)
+                    params["url"] = self._url(params.get("url") or self._catalogue_url)
                     if self.settings_getter().get("network_mode") != "online":
                         raise ValueError("Online mode is required to find published packs. Offline import remains available.")
                 if action in {"download", "model_download"}:

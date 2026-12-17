@@ -27,7 +27,7 @@ from getittaxed.updates import canonical, sha256_file
 from scripts.measure_control_coverage import verified
 
 
-class PairedUpdates(unittest.TestCase):
+class PairedUpdateFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -143,6 +143,8 @@ class PairedUpdates(unittest.TestCase):
                       "activation_executable": str(self.launcher)}}, self.events)
         self.assertEqual(self.control._history()[-1]["event"], "completed")
 
+
+class PairedUpdates(PairedUpdateFixture):
     def test_signed_loopback_check_download_inspect_and_stage_after_local_review(self):
         _, visits = self.loopback()
         release = self.call("updates.check")

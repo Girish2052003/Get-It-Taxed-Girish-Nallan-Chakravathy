@@ -36,8 +36,14 @@ def review(matrix, source, live=None):
         reasons.append("Independent same-period financial acceptance is missing.")
     for target in sorted(TARGETS):
         row = matrix["control_coverage"][target]
-        if (row["discovered"] != row["registered"] or row["registered"] != row["route"] + row["desktop_only"]
-                or not 0 < row["route"] == row["discoverable"] == row["checked"]):
+        native = matrix.get("native_control", {}).get(target, {})
+        extra = set(native.get("additional", []))
+        checked = row["checked"] + len(extra)
+        if (native.get("pending") or checked != native.get("combined_checked", checked)
+                or not extra <= set(native.get("native_checks", []))
+                or len(extra) != len(native.get("additional", []))
+                or row["discovered"] != row["registered"] or row["registered"] != row["route"] + row["desktop_only"]
+                or not 0 < row["route"] == row["discoverable"] == checked):
             reasons.append(target + " has incomplete independent operation coverage.")
         trial = evidence.get("chatgpt_desktop", {}).get(target, {})
         if (trial.get("client") != "ChatGPT Desktop" or trial.get("simulated") is not False

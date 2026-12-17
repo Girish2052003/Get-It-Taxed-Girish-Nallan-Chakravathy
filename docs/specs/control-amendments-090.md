@@ -23,6 +23,12 @@ The Windows workflow collects the same measurements during each full suite. The 
 
 Report total discovered and registered operations, paired discovery, callable routes, positive results, independently checked effects, simulated replies, denials, previews and missing trials. Count each operation once within each column. A pending job, accepted command or returned error is insufficient proof of the requested effect. Inspect the final job, visible page, saved setting or output bytes. A restricted operation must state whether the reason is an application control, an operating system requirement or an external dependency. Maintain the per-operation report alongside both Windows results, automatic update and persistence results, dynamic feature results, live trial, remaining limitations and release verdict.
 
+### Additional checks with real transports and native processes
+
+The paired loopback tests use a short-lived certificate for a private HTTPS server. They transfer an authenticated update and a data-only library, compare installed bytes, reject changed content and cancel a pending import. They leave the computer’s trust settings unchanged. A passing test here covers staging. It cannot confirm delivery through the public channel.
+
+On both Windows targets the native model job reuses its verified Ollama runtime and the checksum-pinned test weights. It checks Control calls against the running server, loaded model digest, saved roles, answer, activity log, process identity and shutdown. Where a native encoder qualifies, the optional library job also compares a paired ALIA evaluation against its ledger and separate worker. The installed assessment records these checks separately and counts the union of verified operation names only once. The test service uses an isolated profile. Its evidence cannot confirm a ChatGPT Desktop session or production financial quality.
+
 ## Authorization and local boundaries
 
 A new pairing authorizes routine work with the current installation and sharing of eligible private results. Earlier connections keep their narrower policy. Commands cannot issue new credentials, modify their own authority or pass secrets through chat. The approved service can choose a workspace, request an authorized file set for the desktop session, query or repair its registration, export a private recovery copy, stop or disconnect. A disconnect can return only the final two-field acknowledgement. The next request must fail. Emergency stop requests cancellation and cannot undo already completed work.

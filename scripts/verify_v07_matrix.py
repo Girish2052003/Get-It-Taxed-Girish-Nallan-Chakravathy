@@ -387,6 +387,40 @@ def check_update(platform, data):
     return {"same_version_test": True, "publisher_upgrade_tested": False, "launcher_sha256":digest(data["launcher_sha256"])}
 
 
+def native_control_evidence(read, sha, run, platform, ml, suite):
+    """Add independent native postconditions without double-counting the platform suite."""
+    from paired_ollama import REQUIRED, TEST_MODEL
+    runtime = read("Native-model-evidence-" + platform, "managed-runtime-validation.json")
+    fields(runtime, passed=True, platform=platform, controller_execution_mode="native",
+           isolated_runtime_removed=True, owned_servers_exited=True, owned_runners_exited=True)
+    paired = runtime["paired_control"]
+    fields(paired, platform=platform, passed=True, commit=sha, run=run, stage="complete",
+           inference_responses=2, chatgpt_ui_tested=False, financial_acceptance=False)
+    observed = paired["verified"]
+    demand(set(observed) == REQUIRED and REQUIRED <= set(paired["calls"]) and all(observed.values()),
+           "Missing native model control checks")
+    fields(observed["models.local.import"], blob_sha256=TEST_MODEL["sha256"])
+    fields(observed["models.test"], schema_accepted=True,
+           loaded_model_digest=observed["models.local.import"]["model_digest"])
+    fields(observed["models.local.stop"], port_closed=True)
+    digest(observed["guide.ask"]["response_sha256"])
+    verified = set(observed)
+    if platform in ml["encoder_platforms"]:
+        asset = read("ML-receipts-" + platform, "paired-asset-evaluation-" + platform + ".json")
+        fields(asset, source_commit=sha, run=run, passed=True, offline=True, worker_isolated=True,
+               ledger_match=True, runtime=platform, operation="intelligence.alia.asset.evaluate")
+        demand(asset["archive_sha256"] in ml["platforms"][platform]["archive_sha256"].values(),
+               "Unrecognized native library")
+        fields(asset["qualification"], passed=True, probes=3, correct=3, financial_authority=False,
+               semantic_quality_established=False, asset_sha256=ml["model_content_sha256"])
+        verified.add(asset["operation"])
+    eligible = {name for name, row in suite["operations"].items() if row["visibility"]["paired"]}
+    checked = {name for name, row in suite["operations"].items() if row["checked"]}
+    demand(verified <= eligible and checked <= eligible, "Native trial names an unavailable operation")
+    return {"native_checks":sorted(verified), "additional":sorted(verified - checked),
+            "combined_checked":len(verified | checked), "pending":sorted(eligible - verified - checked)}
+
+
 def review(directory, sha, run):
     current = capture()
     demand(current["git_head"]==sha and re.fullmatch("[0-9a-f]{40}", sha), "Unexpected candidate")
@@ -418,11 +452,12 @@ def review(directory, sha, run):
     from verify_platform_suites import compare_suites
     outcomes = compare_suites(read,suite,current)
     from measure_control_coverage import validate_receipt
-    controls = {}
+    controls, native_control = {}, {}
     for platform in sorted(PLATFORMS):
         folder = "Windows-regression-log-" + platform.removeprefix("win-")
-        controls[platform] = validate_receipt(read(folder, "control-coverage.json"),
-                                              read(folder, "platform-tests.json"), sha, run, platform)
+        measured = read(folder, "control-coverage.json")
+        controls[platform] = validate_receipt(measured, read(folder, "platform-tests.json"), sha, run, platform)
+        native_control[platform] = native_control_evidence(read, sha, run, platform, ml, measured)
     native, portables = {}, {}
     for p in sorted(PLATFORMS):
         windows = p.startswith("win-")
@@ -437,7 +472,7 @@ def review(directory, sha, run):
     (_, master, _), (_, additions, observations) = admit(report)
     return {"schema":1,"commit":sha,"source_sha256":current["bundle_sha256"],"run":int(run),
             "version": CANDIDATE, "input_sha256":commitments, "native":native, "installers":installers,
-            "platform_test_inventory":outcomes, "control_coverage":controls, "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
+            "platform_test_inventory":outcomes, "control_coverage":controls, "native_control":native_control, "qualified_adapters":ml, "chronological_synthetic_comparison":learning, "cold_and_repeat_seconds":timings, "additional_scoped_passes":observations,
             "master_summary":master,"amendment_summary":additions, "publication_allowed":False,
             "limits":["Only accepted with original same-run hosted artifacts and verified workflow provenance.",
                       "OS input events and pressure in the three-mode visual tests are simulated.",

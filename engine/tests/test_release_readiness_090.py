@@ -40,6 +40,17 @@ class ReleaseReadiness(unittest.TestCase):
         with self.assertRaises(ValueError):
             review(self.matrix, self.source, dict(self.trial, run=13))
 
+    def test_native_checks_require_distinct_supported_postconditions(self):
+        target = "win-x64"
+        self.matrix["control_coverage"][target]["checked"] -= 1
+        trial = dict(native_checks=["guide.ask"], additional=["guide.ask"], combined_checked=3, pending=[])
+        self.matrix["native_control"] = {target:trial}
+        self.assertTrue(review(self.matrix, self.source, self.trial)["ready"])
+        for change in (dict(additional=["guide.ask", "guide.ask"]), dict(pending=["guide.ask"]),
+                       dict(additional=["models.test"]), dict(combined_checked=2)):
+            self.matrix["native_control"][target] = {**trial, **change}
+            self.assertFalse(review(self.matrix, self.source, self.trial)["ready"])
+
     def test_assessment_is_bound_to_draft_and_each_publication_step_is_gated(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
