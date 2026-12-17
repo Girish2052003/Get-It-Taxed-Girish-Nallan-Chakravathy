@@ -4,8 +4,8 @@ from verify_windows_083 import ENGINE, NATIVE, main, require, review_installed
 
 TARGETS = {"win-x64", "win-arm64"}
 CASES = {"x64-native", "arm64-native", "arm64-compatible-x64"}
-CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 3, "control_authorization": 8,
-           "automatic_updates": 9, "windows_64_delivery": 2}
+CONTROL = {"control_catalog": 8, "full_control": 9, "control_pipe": 4, "control_authorization": 8,
+           "automatic_updates": 9, "windows_64_delivery": 2, "feedback_connections": 5}
 CHECKS = {**ENGINE, **CONTROL}
 
 INSTALLED = {

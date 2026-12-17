@@ -60,6 +60,36 @@ class DesktopPipeChecks(unittest.TestCase):
             serve_connection(self.data,initial["id"],io.BytesIO(),io.BytesIO())
         self.assertTrue(request(replacement,"info",{})["share_results"])
 
+    def test_live_discovery_and_permission_filtering_for_every_registered_operation(self):
+        from getittaxed.control_catalog import OPERATIONS
+        from getittaxed.mcp_workspace import ToolError
+        for sharing in (False, True):
+            self.options["share_results"] = sharing
+            grant = self.pair()
+            expected = {name for name, op in OPERATIONS.items()
+                        if op.effect != "local" and (sharing or not op.private)}
+            self.assertEqual(request(grant, "info", {})["operation_count"], len(expected))
+            seen = []
+            offset = 0
+            while offset is not None:
+                page = request(grant, "search", {"offset": offset})
+                self.assertEqual(page["total"], len(expected))
+                seen.extend(op["name"] for op in page["operations"])
+                offset = page["next_offset"]
+                if offset is not None:
+                    self.assertEqual(offset, len(seen))
+                    self.assertLess(offset, len(expected))
+            self.assertEqual(seen, sorted(expected))
+            for name, op in OPERATIONS.items():
+                with self.subTest(operation=name, sharing=sharing):
+                    if name in expected:
+                        spec = request(grant, "describe", {"operation": name})
+                        self.assertEqual(spec["inputSchema"], op.schema)
+                        self.assertEqual(spec["effect"], op.effect)
+                    else:
+                        with self.assertRaisesRegex(ToolError, "unavailable"):
+                            request(grant, "describe", {"operation": name})
+
     def test_change_of_learning_owner_retires_grant_and_blocks_replay(self):
         first = self.pair()
         selection = self.data / "assistant" / "selection.json"

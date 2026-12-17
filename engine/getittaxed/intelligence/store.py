@@ -160,6 +160,7 @@ class LearningStore:
         # live configuration and privacy decisions still read the database.
         self._observed_asset_paths = set()
         self._asset_paths_lock = threading.Lock()
+        self._feedback = threading.local()
         self.data_dir = Path(data_dir).resolve()
         self.root = self.data_dir / "intelligence"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -224,16 +225,38 @@ class LearningStore:
             pass
 
     @contextmanager
-    def db(self):
-        connection = sqlite3.connect(self.path, timeout=5)
+    def feedback_connections(self):
+        """Retain at most one idle handle for this thread, store and batch."""
+        previous = getattr(self._feedback, "idle", None)
+        self._feedback.idle = idle = []
         try:
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA journal_mode=WAL")
+            yield
+        finally:
+            self._feedback.idle = previous
+            if idle:
+                idle.pop().close()
+
+    @contextmanager
+    def db(self):
+        # A checked-out connection is never eligible for a nested call, even
+        # before its first write. Each operation still commits or rolls back
+        # independently. No privacy, evidence or namespace decision is cached.
+        idle = getattr(self._feedback, "idle", None)
+        connection = idle.pop() if idle else None
+        try:
+            if connection is None:
+                connection = sqlite3.connect(self.path, timeout=5)
+                connection.row_factory = sqlite3.Row
+                connection.execute("PRAGMA busy_timeout=5000")
+                connection.execute("PRAGMA journal_mode=WAL")
             with connection:
                 yield connection
+            if idle is not None and not idle and not connection.in_transaction:
+                idle.append(connection)
+                connection = None
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def config(self):
         with self.db() as db:

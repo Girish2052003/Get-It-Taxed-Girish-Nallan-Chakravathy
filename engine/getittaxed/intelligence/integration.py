@@ -7,7 +7,7 @@ money, verification, routing and attempt budgets remain owned by the core.
 from __future__ import annotations
 
 from collections import defaultdict
-from contextlib import closing
+from contextlib import closing, nullcontext
 from decimal import Decimal, InvalidOperation
 from datetime import datetime
 import json
@@ -234,12 +234,15 @@ def approved_memory_feedback(service, entries):
 
 def _feedback_batch(service, requests, *, defer_training=False):
     """Record every label, considering training once per capability/company."""
+    from .store import LearningStore
     last = {(capability, options.get("company", ""), options.get("branch", "")): index
             for index, (capability, features, label, options) in enumerate(requests)}
-    return [_optional(service.record_feedback, capability, features, label, **options,
-                      **({"defer_training": True} if defer_training else {}),
-                      auto_train=index == last[(capability, options.get("company", ""), options.get("branch", ""))])
-            for index, (capability, features, label, options) in enumerate(requests)]
+    store = getattr(service, "store", None)
+    with store.feedback_connections() if isinstance(store, LearningStore) else nullcontext():
+        return [_optional(service.record_feedback, capability, features, label, **options,
+                          **({"defer_training": True} if defer_training else {}),
+                          auto_train=index == last[(capability, options.get("company", ""), options.get("branch", ""))])
+                for index, (capability, features, label, options) in enumerate(requests)]
 
 
 def invalidate_memory_feedback(service, evidence_ids):
