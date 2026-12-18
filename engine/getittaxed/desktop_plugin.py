@@ -132,18 +132,41 @@ def on_startup(app):
     return values["handoff"]
 
 
-def mark_seen(data_dir, grant):
-    """A completed call is evidence of client activity, never of the client's identity."""
+def _record_time(data_dir, grant, filename, field):
     if grant.get("autonomous") is not True:
         return
     from .assistant_connection import _selection
     path = _selection(data_dir)
     with _TIME_LOCK:
-        if json.loads(_read_checked(path))["id"] != grant["id"]:
+        if json.loads(_read_checked(path), object_pairs_hook=unique_fields) != grant:
             return
-        atomic_json(path.parent / "connection.json", {
-            "id": grant["id"], "version": __version__, "last_seen_utc": datetime.now(timezone.utc).isoformat(),
+        atomic_json(path.parent / filename, {
+            "id": grant["id"], "version": __version__, field: datetime.now(timezone.utc).isoformat(),
             "binding_sha256": _source_digest(bound_files(grant["id"]))})
+
+
+def mark_seen(data_dir, grant):
+    """Only a successful desktop pipe call can advance this receipt."""
+    _record_time(data_dir, grant, "connection.json", "last_seen_utc")
+
+
+def mark_contact(data_dir, grant):
+    """A valid local MCP exchange does not imply a tool reached the PC."""
+    _record_time(data_dir, grant, "mcp-contact.json", "last_contact_utc")
+
+
+def _activity(path, grant, binding, field, now, lifetime):
+    try:
+        receipt = json.loads(_read_checked(path), object_pairs_hook=unique_fields)
+        if (isinstance(receipt, dict) and receipt["id"] == grant["id"] and receipt["version"] == __version__
+                and receipt.get("binding_sha256") == binding):
+            observed = datetime.fromisoformat(receipt[field])
+            age = (now - observed).total_seconds()
+            if age >= 0:
+                return observed.astimezone(timezone.utc).isoformat(), age < lifetime
+    except BAD_SOURCE + (OverflowError, RecursionError):
+        pass
+    return "", False
 
 
 def status(path, grant):
@@ -152,21 +175,17 @@ def status(path, grant):
         details = personal_marketplace.inspect_marketplace(Path.home(), files)
     except BAD_SOURCE:
         details = {"marketplace": False}
-    seen = ""
-    state, message = "prepared", "Approve the plugin in ChatGPT Desktop and ask it to check the app version."
-    try:
-        receipt = json.loads(_read_checked(path.parent / "connection.json"))
-        if (isinstance(receipt, dict) and receipt["id"] == grant["id"] and receipt["version"] == __version__
-                and receipt.get("binding_sha256") == _source_digest(files)):
-            observed = datetime.fromisoformat(receipt["last_seen_utc"])
-            age = (datetime.now(timezone.utc) - observed).total_seconds()
-            if age >= 0:
-                seen = observed.isoformat()
-                state = "active" if age <= 120 else "idle"
-                message = ("A local plugin call succeeded recently." if state == "active" else
-                           "No recent tool calls. Ask the plugin to check the version in a new local chat.")
-    except BAD_SOURCE:
-        pass
+    now = datetime.now(timezone.utc)
+    binding = _source_digest(files)
+    contact, recent_contact = _activity(path.parent / "mcp-contact.json", grant, binding, "last_contact_utc", now, 90)
+    seen, recent_tool = _activity(path.parent / "connection.json", grant, binding, "last_seen_utc", now, 120)
+    state, message = "prepared", "Enable the local plugin in Codex and ask it to check the app version."
+    if seen:
+        state = "active" if recent_tool else "idle"
+        message = ("A local plugin call succeeded recently." if recent_tool else
+                   "No recent tool calls. Ask the plugin to check the version in a new local chat.")
+    elif recent_contact:
+        message = "Local plugin contact detected. Ask the plugin to check this PC's version to verify tool access."
     if not details["marketplace"]:
         state = "repair"
         message = ("The personal plugin entry needs attention. Try Repair connection or Export plugin ZIP. "
@@ -175,10 +194,10 @@ def status(path, grant):
     cache = (personal_marketplace.inspect_cache(Path.home(), files) if details["marketplace"]
              else {"state": "unverified", "copies": []})
     guidance = {
-        "stale": "ChatGPT has an older or incomplete copy. Open the personal plugin, refresh or reinstall it, then start a new chat.",
-        "multiple": "Several copies were found. Keep the current personal plugin in ChatGPT and start a new chat.",
-        "unverified": "Could not verify the local ChatGPT copy. Check the plugin in ChatGPT Desktop.",
-        "missing": "Open the personal plugin in ChatGPT Desktop to install or enable it.",
+        "stale": "Codex has an older or incomplete copy. Open the personal plugin, refresh or reinstall it, then start a new chat.",
+        "multiple": "Several copies were found. Keep the current personal plugin in Codex and start a new chat.",
+        "unverified": "Could not verify the local copy. Check the plugin in Codex.",
+        "missing": "Open the personal plugin in Codex to install or enable it.",
         "current": "The cached source matches this installation. A successful tool call confirms access.",
     }
     try:
@@ -197,10 +216,11 @@ def status(path, grant):
                  "maintenance": maintenance if maintenance in ("not_authorized", "current", "registration_missing",
                      "withdrawn", "registered", "recovered", "duplicates_removed", "refreshed", "restored") else "unknown"}
     return {**details, "config_sha256": _hash(files["mcp.json"]) if details["marketplace"] else "",
-            "source_sha256": _source_digest(files), "lifecycle": lifecycle,
+            "source_sha256": binding, "lifecycle": lifecycle,
             "cache_state": cache["state"], "refresh_required": cache["state"] in ("stale", "multiple"),
             "cache_message": guidance[cache["state"]] if details["marketplace"] else "",
-            "state": state, "last_seen_utc": seen, "message": message,
+            "last_contact_utc": contact, "plugin_contact_recent": recent_contact,
+            "state": state, "last_seen_utc": seen, "tool_success_recent": recent_tool, "message": message,
             "plugin_version": json.loads(files["plugin.json"])["version"], "version": __version__}
 
 

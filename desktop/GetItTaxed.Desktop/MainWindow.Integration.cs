@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace GetItTaxed.Desktop;
 
@@ -29,6 +30,8 @@ public partial class MainWindow
         try
         {
             LoadSettings(original);
+            await TaskbarShortcut.VerifyWindowAsync(this);
+            evidence["taskbar_minimize_restore"] = true;
             evidence["live_activity"] = await ExerciseRunCardAsync(original);
             evidence["provider_workflow"] = await ExerciseProviderWorkflowAsync();
             autoCatalogue!.IsChecked = false; autoCapabilities!.IsChecked = false;
@@ -183,6 +186,8 @@ public partial class MainWindow
             UpdatesNavigation.IsChecked = true;
             BindingRequire(!NoticeBar.IsVisible, "A dismissed warning reappeared on navigation.");
             evidence["page_notices_and_application_alerts"] = true;
+            ExerciseBackNavigation();
+            evidence["page_back_navigation"] = true;
             BindingRequire(AutomaticUpdateCheck.IsChecked == true && AutomaticUpdateDownload.IsChecked == true &&
                 !AutomaticUpdateCheck.IsEnabled && !AutomaticUpdateDownload.IsEnabled,
                 "The installed app must display mandatory signed update checks and automatic installation.");
@@ -210,6 +215,10 @@ public partial class MainWindow
                 ShowPublisherCheck();
                 BindingRequire(UpdateCurtain.IsVisible && !VisualShell.IsEnabled && RequiredUpdateProgress.IsIndeterminate,
                     "The startup check left the audit window interactive.");
+                int beforeBack = backPages.Count;
+                BindingRequire(!PageBack.IsEnabled && !GoBack() && currentPage == "Updates" && backPages.Count == beforeBack,
+                    "Back bypassed the required update or lost navigation history.");
+                evidence["page_back_update_guard"] = true;
                 ShowRequiredUpdate();
                 await AwaitProbeLayoutAsync();
                 BindingRequire(RequiredUpdateButton.IsVisible && RequiredUpdateButton.IsEnabled &&
@@ -511,6 +520,54 @@ public partial class MainWindow
             byte[] body = Encoding.UTF8.GetBytes("{\"error\":{\"message\":\"Synthetic old request failed\"}}");
             byte[] headers = Encoding.ASCII.GetBytes($"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(headers, timeout.Token); await stream.WriteAsync(body, timeout.Token); await stream.FlushAsync(timeout.Token);
+        }
+    }
+
+    private void ExerciseBackNavigation()
+    {
+        var saved = backPages.ToArray();
+        bool connected = ready;
+        var draft = ProfileName.Text;
+        try
+        {
+            // Use the real page controls without triggering catalogue downloads
+            // or refresh jobs while walking back through every destination.
+            ready = false;
+            backPages.Clear();
+            UpdateBackButton();
+            BindingRequire(currentPage == "Updates" && !PageBack.IsEnabled && !GoBack(),
+                "Back must be disabled until a previous location exists.");
+            var destinations = menuItems.Keys.Where(key => key != currentPage).ToArray();
+            foreach (var key in destinations) menuItems[key].IsChecked = true;
+            menuItems[destinations[^1]].IsChecked = true;
+            BindingRequire(PageBack.IsVisible && PageBack.IsEnabled && backPages.Count == destinations.Length,
+                "Page changes, including repeated selections, did not populate Back correctly.");
+            BindingRequire(IsBackShortcut(Key.Left, ModifierKeys.Alt) && IsBackShortcut(Key.BrowserBack, ModifierKeys.None)
+                && !IsBackShortcut(Key.Left, ModifierKeys.None) && !IsBackShortcut(Key.Z, ModifierKeys.Control),
+                "Back must leave cursor movement and text undo alone.");
+            GuideToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PageBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            BindingRequire(!guideOpen && backPages.Count == destinations.Length,
+                "Closing help with Back lost the previous page.");
+            var mouse = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.XButton1)
+                { RoutedEvent = Mouse.PreviewMouseDownEvent };
+            RaiseEvent(mouse);
+            BindingRequire(mouse.Handled && currentPage == destinations[^2], "The mouse Back button did not return one page.");
+            foreach (var page in destinations.SkipLast(2).Reverse().Append("Updates"))
+            {
+                PageBack.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                BindingRequire(currentPage == page && pages[page].IsVisible && menuItems[page].IsChecked == true,
+                    "Back lost its place in the navigation history.");
+            }
+            BindingRequire(backPages.Count == 0 && !PageBack.IsEnabled && ProfileName.Text == draft,
+                "Back created a navigation loop or changed an open provider draft.");
+        }
+        finally
+        {
+            ready = connected;
+            backPages.Clear();
+            backPages.AddRange(saved);
+            UpdateBackButton();
         }
     }
 

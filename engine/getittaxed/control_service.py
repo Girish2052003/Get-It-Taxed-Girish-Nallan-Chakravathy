@@ -545,6 +545,7 @@ class Control:
                 return {"exported": bool(result.get("package")), **{key: result[key] for key in (
                     "connected", "full_control", "share_results", "version", "plugin_version", "state",
                     "marketplace", "autonomous", "last_seen_utc", "cache_state", "refresh_required",
+                    "last_contact_utc", "plugin_contact_recent", "tool_success_recent",
                     "cache_message", "selection_warning") if key in result}}
         if method == "credentials.unlock":
             # Windows DPAPI is already scoped to the logged-in user. Only a

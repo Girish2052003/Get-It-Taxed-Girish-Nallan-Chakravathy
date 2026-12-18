@@ -2258,19 +2258,20 @@ class Application:
                                   "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
             return {"registered": True}
         if method in {"assistant.chat.start", "assistant.chat.status", "assistant.chat.stop"}:
-            from .chat_bridge import ChatBridge, status
+            from .chat_bridge import ChatBridge, ORIGIN, status, validate_origin
             with self.lock:
                 if method == "assistant.chat.start":
-                    if set(params) != {"confirmed"} or params["confirmed"] is not True:
+                    if set(params) - {"confirmed", "site_origin"} or params.get("confirmed") is not True:
                         raise ValueError("Confirm private sharing with ChatGPT on this desktop.")
+                    origin = validate_origin(params.get("site_origin", ORIGIN))
                     self._stop_chat()
-                    self.chat_bridge, result = ChatBridge.open(self)
+                    self.chat_bridge, result = ChatBridge.open(self, origin)
                     return result
                 if params:
                     raise ValueError("This operation takes no parameters.")
                 if method == "assistant.chat.stop":
                     self._stop_chat()
-                return status(self.chat_bridge)
+                return status(self.chat_bridge, self.data_dir)
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status", "assistant.pair",
                       "assistant.repair", "assistant.export", "assistant.stop"}:
             from .assistant_connection import dispatch

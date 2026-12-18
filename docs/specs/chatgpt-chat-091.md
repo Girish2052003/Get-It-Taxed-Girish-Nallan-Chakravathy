@@ -13,7 +13,7 @@ This contract adds an optional connection for the private **Get It Taxed Chat** 
 
 ## Session boundaries
 
-The [desktop requests](interfaces.md#091-regular-chatgpt) are local only. The desktop opens the exact HTTPS origin `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. Its URL fragment carries an ephemeral loopback port and random bearer secret. The browser removes the fragment and keeps that information in memory. Never paste the link in chat or send it to the queue. The PC endpoint accepts authenticated JSON requests only on `127.0.0.1` with that origin, the exact host and port, and no cookies. It has no public or LAN listener.
+The [desktop requests](interfaces.md#091-regular-chatgpt) are local only. The desktop opens a single confirmed HTTPS origin. It defaults to `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. A different account may select its own [private copy](../../chatgpt/SETUP.md). The app checks and pins the exact host for one session. Its URL fragment carries an ephemeral loopback port and random bearer secret. The browser removes the fragment and keeps that information in memory. Never paste the link in chat or send it to the queue. The PC endpoint accepts authenticated JSON requests only on `127.0.0.1` with that origin, the exact host and port, and no cookies. It has no public or LAN listener.
 
 | POST path | Body | Purpose |
 |---|---|---|

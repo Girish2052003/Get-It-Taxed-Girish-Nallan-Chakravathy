@@ -30,6 +30,17 @@ ALIAS = "GetItTaxed-Setup.exe"
 PATCH = "patch-validation.json"
 SCOPE = ("Windows x64 and ARM64, four installer cases, local control and isolated recovery. "
          "Production signing, live ChatGPT connections and financial acceptance are separate.")
+# Only the replacement 0.9.1 candidate exercises these installed WPF paths.
+# A previous build or a static UI inventory cannot substitute for either host.
+PATCH_CHECKS = (
+    "windows_form_bindings.taskbar_minimize_restore",
+    "windows_form_bindings.page_back_navigation",
+    "windows_form_bindings.page_back_update_guard",
+    "windows_form_bindings.live_activity.assistant_live_evidence",
+    "windows_form_bindings.live_activity.assistant_access_editor",
+    "text_selection.drag_range", "text_selection.reverse_drag", "text_selection.binding_preserved",
+    "text_selection.stale_cleared", "text_selection.native_controls_unchanged",
+)
 EVIDENCE = ("native-architecture", "installed-native-architecture", "update-validation",
             "runtime-preparation", "crt-bundle-validation", "portable-integrity")
 
@@ -97,12 +108,12 @@ def validate(release, report, repository):
         demand(portable == item["portable"], "Native portable differs from its test receipt")
         fields(item["runtime"], passed=True, platform=platform, native_execution=True)
         installed(platform, item["desktop"], item["installed"], portable, {})
-        for checks in INSTALLED.values():
-            for check in checks.split():
-                value = item["desktop"]["windows_form_bindings"]
-                for key in check.split("."):
-                    value = value[key]
-                demand(value is True, "Failed installed desktop check " + check)
+        previous_checks = ("windows_form_bindings." + name for group in INSTALLED.values() for name in group.split())
+        for check in (*previous_checks, *PATCH_CHECKS):
+            value = item["desktop"]
+            for key in check.split("."):
+                value = value.get(key) if isinstance(value, dict) else None
+            demand(value is True, f"Failed installed desktop check {platform} {check}")
         update = check_update(platform, item["update"])
         fields(update, launcher_sha256=portable["launcher_sha256"])
         interactive(item["interactive"], platform, portable)

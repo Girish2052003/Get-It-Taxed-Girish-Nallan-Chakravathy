@@ -1,5 +1,6 @@
 """Real IPv4 loopback, synthetic desktop state and no Internet dependency."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from http.client import HTTPConnection
 import json
 import os
@@ -49,12 +50,12 @@ class ChatBridgeTests(unittest.TestCase):
                             first_row_headings=False, template_path="", source_path="", output_dir="")
         self.selection = _selection(self.app.data_dir)
 
-    def start(self):
-        result = self.app.dispatch("assistant.chat.start", {"confirmed": True})
+    def start(self, **options):
+        result = self.app.dispatch("assistant.chat.start", {"confirmed": True, **options})
         self.assertEqual(set(result), {"active", "url"})
         self.assertTrue(result["active"])
         origin, fragment = result["url"].split("/#bridge=")
-        self.assertEqual(origin, "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site")
+        self.assertEqual(origin, options.get("site_origin", "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site"))
         port, self.secret = fragment.split(".")
         self.port = int(port)
         self.assertEqual(("127.0.0.1", self.port), self.app.chat_bridge.server_address)
@@ -67,6 +68,10 @@ class ChatBridgeTests(unittest.TestCase):
 
     def status(self):
         return self.app.dispatch("assistant.chat.status", {})
+
+    def unverified(self, active):
+        return {"version": __version__, "active": active, "connected": False, "site_origin": chat_bridge.ORIGIN,
+                "last_contact_utc": "", "tool_success_recent": False, "last_verified_utc": ""}
 
     def fetch(self, path="/v1/ping", body=None, *, method="POST", changes=None, extra=()):
         client = HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -95,7 +100,7 @@ class ChatBridgeTests(unittest.TestCase):
         return status, reply
 
     def test_requires_fresh_local_consent_and_an_active_paired_desktop(self):
-        self.assertEqual(self.status(), {"version": __version__, "active": False, "connected": False})
+        self.assertEqual(self.status(), self.unverified(False))
         self.app.dispatch("assistant.pair", self.pairing)
         with self.assertRaises(ValueError):
             self.start()  # A background application instance cannot open a port.
@@ -112,7 +117,7 @@ class ChatBridgeTests(unittest.TestCase):
 
     def test_browser_preflight_and_ping_never_expose_private_fields(self):
         self.connect()
-        self.assertEqual(self.status(), {"version": __version__, "active": True, "connected": False})
+        self.assertEqual(self.status(), self.unverified(True))
         preflight = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Private-Network": "true",
                      "Access-Control-Request-Headers": "authorization, content-type"}
         status, headers, body = self.fetch(method="OPTIONS", changes=preflight)
@@ -126,7 +131,10 @@ class ChatBridgeTests(unittest.TestCase):
         self.assertEqual((status, body), (200, {"version": __version__}))
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(headers["Access-Control-Allow-Origin"], chat_bridge.ORIGIN)
-        self.assertEqual(self.status(), {"version": __version__, "active": True, "connected": True})
+        contact = self.status()
+        self.assertIsNotNone(datetime.fromisoformat(contact["last_contact_utc"]).tzinfo)
+        self.assertEqual(contact, {**self.unverified(True), "connected": True,
+                                   "last_contact_utc": contact["last_contact_utc"]})
         status, info = self.call("info")
         self.assertEqual(status, 200)
         self.assertTrue(info["result"]["autonomous"])
@@ -138,6 +146,92 @@ class ChatBridgeTests(unittest.TestCase):
         for path in self.selection.parent.rglob("*"):
             if path.is_file():
                 self.assertNotIn(self.secret.encode(), path.read_bytes())
+
+    def test_confirmed_origin_is_pinned_for_both_preflight_and_calls_and_saved_only_for_display(self):
+        self.connect()
+        custom = "https://get-it-taxed-chat-12.owner7.chatgpt.site"
+        other = "https://get-it-taxed-chat.other9.chatgpt.site"
+        preference = self.selection.parent / "chat-origin.json"
+        self.start(site_origin=custom)
+        self.assertEqual(json.loads(preference.read_bytes()), {"site_origin": custom})
+        self.assertEqual(self.status()["site_origin"], custom)
+        preflight = {"Access-Control-Request-Method": "POST"}
+        for origin in (chat_bridge.ORIGIN, other):
+            for method, headers in (("OPTIONS", preflight), ("POST", {})):
+                code, received, _ = self.fetch(method=method, changes={**headers, "Origin": origin})
+                self.assertEqual(code, 403)
+                self.assertNotIn("Access-Control-Allow-Origin", received)
+        self.assertFalse(self.status()["connected"])
+        for method, headers, expected in (("OPTIONS", preflight, 204), ("POST", {}, 200)):
+            code, received, _ = self.fetch(method=method, changes={**headers, "Origin": custom})
+            self.assertEqual(code, expected)
+            self.assertEqual(received["Access-Control-Allow-Origin"], custom)
+        preference.write_text(json.dumps({"site_origin": other}))
+        self.assertEqual(self.status()["site_origin"], custom)
+        self.assertEqual(self.fetch(changes={"Origin": other})[0], 403)
+        self.assertEqual(self.fetch(changes={"Origin": custom})[0], 200)
+        self.start(site_origin=other)
+        self.assertEqual(self.app.dispatch("assistant.chat.stop", {})["site_origin"], other)
+        self.assertFalse(self.status()["active"])
+        self.assertEqual(self.status()["site_origin"], other)
+        with self.assertRaises(ValueError):
+            self.app.dispatch("assistant.chat.start", {"site_origin": other})
+        self.assertFalse(self.status()["active"])
+        self.start()  # A saved choice cannot silently change default authority.
+        self.assertEqual(self.status()["site_origin"], chat_bridge.ORIGIN)
+        self.assertEqual(self.fetch(changes={"Origin": other})[0], 403)
+        self.assertEqual(self.fetch()[0], 200)
+
+    def test_reject_ambiguous_origins_and_ignore_damaged_preferences(self):
+        self.connect()
+        default = chat_bridge.ORIGIN
+        prefix = "https://get-it-taxed-chat"
+        for value in (None, True, 1, [], {}, "", " " + default, default + "\n", default + "/",
+                      default + ":443", default + "/path", default + "?q=1", default + "#bridge=1",
+                      default.replace("https:", "http:"), default.upper(), default + ".example.org",
+                      default.replace("https://", "https://user@"), prefix + ".two.labels.chatgpt.site",
+                      prefix + ".INVALID.chatgpt.site", prefix + ".tést.chatgpt.site",
+                      prefix + "-1a.test.chatgpt.site", prefix + "-.test.chatgpt.site",
+                      prefix + ".a-b.chatgpt.site", prefix + "." + "a" * 64 + ".chatgpt.site",
+                      prefix + "-" + "1" * 46 + ".test.chatgpt.site"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.app.dispatch("assistant.chat.start", {"confirmed": True, "site_origin": value})
+        self.assertTrue(self.status()["active"])
+        self.app.dispatch("assistant.chat.stop", {})
+        preference = self.selection.parent / "chat-origin.json"
+        for contents in ("bad", "{}", "[]", '{"site_origin":"http://invalid"}',
+                         '{"site_origin":"https://get-it-taxed-chat.mine.chatgpt.site","extra":0}'):
+            preference.write_text(contents)
+            self.assertEqual(self.status(), self.unverified(False))
+
+    def test_browser_contact_and_success_expire_independently_and_never_report_local_activity(self):
+        self.connect()
+        self.assertFalse(self.call("info", {"invalid": True})[1]["ok"])
+        self.assertTrue(self.status()["connected"])
+        self.assertFalse(self.status()["tool_success_recent"])
+        self.assertFalse(self.status()["last_verified_utc"])
+        self.assertTrue(self.call("query", {"operation": "audit.modes"})[1]["ok"])
+        state = self.status()
+        self.assertTrue(state["tool_success_recent"])
+        self.assertIsNotNone(datetime.fromisoformat(state["last_verified_utc"]).tzinfo)
+        self.assertNotIn(self.secret, json.dumps(state))
+        local = self.app.dispatch("assistant.status", {})
+        self.assertFalse(local["plugin_contact_recent"])
+        self.assertFalse(local["tool_success_recent"])
+        bridge = self.app.chat_bridge
+        bridge.last_contact = (time.monotonic() - 91, state["last_contact_utc"])
+        self.assertFalse(self.status()["connected"])
+        self.assertTrue(self.status()["tool_success_recent"])
+        bridge.last_verified = (time.monotonic() - 121, state["last_verified_utc"])
+        self.assertEqual(self.fetch()[0], 200)
+        self.assertTrue(self.status()["connected"])
+        self.assertFalse(self.status()["tool_success_recent"])
+        self.assertEqual(self.status()["last_verified_utc"], state["last_verified_utc"])
+        self.start()
+        self.assertEqual(self.status(), self.unverified(True))
+        self.assertTrue(self.call("info")[1]["ok"])
+        self.assertTrue(self.status()["tool_success_recent"])
+        self.assertEqual(self.app.dispatch("assistant.chat.stop", {}), self.unverified(False))
 
     def test_denies_foreign_origins_credentials_nonlocal_hosts_and_bad_inputs(self):
         self.connect()

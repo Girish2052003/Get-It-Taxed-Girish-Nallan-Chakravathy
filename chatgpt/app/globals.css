@@ -1,0 +1,48 @@
+*{box-sizing:border-box}
+:root{color:#172043;background:#f3f5fc;font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 18% 0%,#e0e6ff,transparent 58%),radial-gradient(ellipse at 92% 70%,#eae6ff,transparent 45%)}
+main{width:min(960px,92vw);margin:auto;padding:clamp(25px,7vh,84px) 0}
+header,.identity,.diagram,.diagram div,.diagram span,.badge,footer,button,.button,li{display:flex;align-items:center}
+header{gap:10px;font-size:21px;font-weight:720;letter-spacing:-.7px;margin:0 0 29px}
+header span{font-weight:500;color:#697494;margin-left:-4px}
+section{display:grid;grid-template-columns:1fr 1fr;border:1px solid #dfe4f4;border-radius:26px;background:white;box-shadow:0 20px 52px #2b325c0d;overflow:hidden}
+.left,.right{padding:clamp(24px,4.1vw,48px)}
+.right{background:#f9faff;border-left:1px solid #e6e9f4;display:flex;flex-direction:column;justify-content:center}
+.diagram{margin:0 0 28px;color:#444ddb}
+.diagram div{background:#f0f2ff;width:56px;height:56px;border-radius:17px;border:1px solid #dfe3ff;justify-content:center}
+.diagram div svg{width:26px;height:26px}
+.diagram i{width:46px;border-top:2px dashed #b6bced}
+.diagram span{width:38px;height:38px;justify-content:center;background:#f0f2ff;border-radius:50%}
+.diagram.active span{color:white;background:#087858}
+.diagram.active i{border-color:#5bbd9e;border-style:solid}
+.badge{width:fit-content;gap:7px;background:#edf0ff;color:#404db3;font-size:13px;font-weight:650;border-radius:24px;padding:4px 11px}
+.badge b{width:7px;height:7px;border-radius:50%;background:currentColor}
+.linked{color:#086348;background:#e1f8ed}.error{color:#91372d;background:#ffede7}
+h1,h2{line-height:1.16;letter-spacing:-.04em;text-wrap:balance}
+h1{font-size:clamp(30px,3.8vw,40px);margin:14px 0}
+h2{font-size:23px;margin:0 0 1.3em}
+p{margin:0;color:#505a79}
+.identity{gap:7px;font-size:14px;margin-top:24px;color:#485478;overflow-wrap:anywhere}
+.identity svg,footer svg{flex-shrink:0}
+button,.button{font:inherit;font-weight:600;justify-content:center;color:white;gap:8px;cursor:pointer;background:#3947d5;border:1px solid #3947d5;border-radius:12px;width:100%;margin-top:16px;text-decoration:none;padding:12px}
+button:hover,.button:hover{background:#222fad}
+button:disabled{opacity:.7;cursor:progress}
+button.stop{background:white;border-color:#e1cdd4;color:#9e2933}
+button.stop:hover{background:#fff4f3}
+ol{counter-reset:step;list-style:none;padding:0;margin:0}
+li{counter-increment:step;align-items:flex-start;gap:15px;position:relative}
+li+li{margin-top:24px}
+li:before{content:counter(step);line-height:28px;flex-shrink:0;width:28px;color:#3845be;font-size:14px;border:1px solid #d7ddfe;border-radius:50%;text-align:center;background:#f0f2ff;font-weight:650}
+li p{font-size:15px;margin-top:4px}
+em{font-weight:600;font-style:normal}
+.prompt,.activity{padding:14px 16px;border:1px solid #e0e4fa;background:white;border-radius:12px;margin:12px 0;font-size:15px}
+.activity{background:#f5f7ff;color:#4b567a;margin-top:19px}
+.activity strong{display:block;color:#27355d}
+.copy{display:inline-flex;color:#3644c8;border:0;background:transparent;padding:4px 0;font-size:14px;margin:0;width:auto}
+.copy:hover{background:transparent;text-decoration:underline}
+footer{gap:10px;color:#535d7a;font-size:14px;align-items:flex-start;margin:22px 6px}
+footer svg{margin-top:2px}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:740px){main{width:94vw}section{display:block}.right{border:0;border-top:1px solid #e6e9f4}header{margin:0 8px 20px}.diagram{margin-bottom:20px}}
+.accountUrl{display:grid;font-size:14px;overflow-wrap:anywhere;gap:4px;margin-top:16px;color:#444e67}.accountUrl button{justify-self:start}

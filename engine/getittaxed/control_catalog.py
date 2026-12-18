@@ -156,12 +156,12 @@ def _add(name, effect, description, fields="", *, private=True, network=False, c
 _APPROVAL = "template_path source_path output_dir first_row_headings:boolean share_results:boolean confirmed:boolean full_control:boolean?"
 _add("assistant.connect", "local", "Approve access and create the personal plugin on this PC.", _APPROVAL)
 _add("assistant.pair", "local", "Pair this account and grant routine control on this PC.", _APPROVAL)
-_add("assistant.chat.start", "local", "Open a temporary browser connection after local consent.", "confirmed:boolean",
+_add("assistant.chat.start", "local", "Open a temporary browser connection after local consent.", "confirmed:boolean site_origin?",
      returns="active:boolean url")
 _add("assistant.chat.status", "local", "Check the browser connection on this PC.",
-     returns="active:boolean connected:boolean version")
+     returns="active:boolean connected:boolean version site_origin last_contact_utc tool_success_recent:boolean last_verified_utc")
 _add("assistant.chat.stop", "local", "Revoke the browser connection on this PC.",
-     returns="active:boolean connected:boolean version")
+     returns="active:boolean connected:boolean version site_origin last_contact_utc tool_success_recent:boolean last_verified_utc")
 _add("assistant.repair", "write", "Repair the existing local registration without changing permissions.",
      "confirmed:boolean", paired_only=True,
      returns="connected:boolean state version marketplace:boolean exported:boolean")
@@ -171,7 +171,8 @@ _add("assistant.stop", "write", "Disconnect this client and request cancellation
 _add("assistant.export", "write", "Prepare a private recovery ZIP. Retrieve it in the desktop connection panel.", paired_only=True,
      returns="connected:boolean state version marketplace:boolean exported:boolean")
 _add("assistant.status", "read", "Inspect this pairing and last activity without revealing private paths or identifiers.", paired_only=True,
-     returns="connected:boolean state version marketplace:boolean exported:boolean")
+     returns="connected:boolean state version marketplace:boolean exported:boolean cache_state "
+             "plugin_contact_recent:boolean last_contact_utc tool_success_recent:boolean last_seen_utc")
 _add("assistant.disconnect", "write", "Revoke this connection immediately. Reconnect on the desktop.",
      "confirmed:boolean", paired_only=True,
      returns="connected:boolean state")

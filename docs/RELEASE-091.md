@@ -17,6 +17,14 @@ Requests and replies can contain private information. The browser transfers them
 
 [Setup, troubleshooting and emergency stop](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/docs/LOCAL-ASSISTANT.md) · [Installation and recovery](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/docs/FIRST-START.md)
 
+## New in this Windows build
+
+- **Connection status** refreshes automatically while the panel is open. The app shows local plugin setup, recent contact and successful tool use separately. A stopped or expired connection needs a new session.
+- **Set up another account** offers a [private plugin setup message](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/chatgpt/SETUP.md). Copy the message to ChatGPT on that account. Paste only the new site's address into the Windows app. Eligible accounts can use their own plugin in supported ChatGPT and Codex clients. Keep the Windows PC and connected tab running even when chatting from an iPad or phone.
+- **Repair connection** rechecks local registration. **Change audit access** opens a file and folder editor with Save and Cancel.
+- Use **Back**, **Alt+Left** or your mouse Back button. The app keeps the previous page's draft and scroll position. The taskbar button can minimize and restore the app. If an old pin opens a separate icon, unpin it and pin the updated running app.
+- Drag over display text and press **Ctrl+C** or choose **Copy**. Protected fields and button captions are excluded.
+
 ## Update and test scope
 
 The 0.9.1 update uses the signed `stable-v3.json` feed. The previous feed keeps the corrected 0.9.0 transition for older clients. Upgrade checks use the corrected 0.9.0 portable ZIPs after verifying their hashes. Version 0.9.2 is a disposable upgrade and rollback trial only.

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -20,6 +21,19 @@ from plugin_assets import PLUGIN_FILES
 
 
 class InstallerPayloadIntegrityTests(unittest.TestCase):
+    def test_shortcuts_group_the_window_and_keep_the_recovery_launcher(self):
+        root = MODULE.parents[1]
+        source = (root / "desktop/GetItTaxed.Desktop/TaskbarShortcut.cs").read_text(encoding="utf-8")
+        identity = re.search(r'const string Identity = "([^"]+)"', source).group(1)
+        installer_script = (root / "packaging/installer.iss").read_text(encoding="utf-8-sig")
+        icons = installer_script.split("[Icons]", 1)[1].split("[Run]", 1)[0]
+        links = [line for line in icons.splitlines() if line.startswith("Name: ")]
+        for folder in ("group", "autodesktop"):
+            matches = [line for line in links if line.startswith(f'Name: "{{{folder}}}\\Get It Taxed"')]
+            self.assertEqual(len(matches), 1)
+            self.assertIn(f'AppUserModelID: "{identity}"', matches[0])
+            self.assertIn(r'Filename: "{app}\GetItTaxed.Launcher.exe"', matches[0])
+
     @unittest.skipUnless(importlib.util.find_spec("duckdb"), "Actual legacy DuckDB fixture requires the historical 64-bit backend")
     def test_x86_legacy_guard_requires_specific_rejection_and_unchanged_files(self):
         # This checks the native gate's actual legacy fixture and preservation

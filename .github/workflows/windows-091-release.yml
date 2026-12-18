@@ -51,6 +51,21 @@ jobs:
         PYTHONPATH: engine
       run: |
         python -B -m unittest -v engine.tests.test_{chat_bridge,mcp,desktop_plugin,plugin_lifecycle,assistant_connection,control_catalog,control_pipe,control_authorization,measure_control_coverage,candidate_transition,feed_publication_gate,release_sequence,offline_release_signing,published_upgrade_gate,publisher_trust_gates,windows_64_delivery,stage_091}
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - name: Run private queue checks against a synthetic desktop and verify tool schemas
+      env:
+        PYTHONPATH: engine
+        GET_IT_TAXED_SOURCE: ${{ github.workspace }}
+      run: |
+        python -B - <<'PYCODE'
+        import json
+        from pathlib import Path
+        from getittaxed.control_tools import tools
+        assert json.loads(Path("chatgpt/worker/catalog.json").read_bytes()) == list(tools().values())
+        PYCODE
+        node --test chatgpt/relay.test.mjs
   stage:
     needs: [native, prepare-upgrade, regression, supplements]
     if: github.ref == 'refs/heads/main' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'

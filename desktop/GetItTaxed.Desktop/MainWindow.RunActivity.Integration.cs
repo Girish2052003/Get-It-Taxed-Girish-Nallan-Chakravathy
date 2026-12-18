@@ -155,6 +155,7 @@ public partial class MainWindow
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
                 ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true,
                 ["assistant_pairing_actions"] = true, ["assistant_install_url_validation"] = true,
+                ["assistant_live_evidence"] = true, ["assistant_access_editor"] = true,
                 ["assistant_file_free_pairing"] = true };
         }
         finally

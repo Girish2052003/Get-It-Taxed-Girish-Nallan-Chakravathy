@@ -19,8 +19,10 @@ Use [Get It Taxed 0.9.1](FIRST-START.md#install-or-update-091) on 64-bit Windows
 
 This version uses a **private** plugin. It is available only to its owner's ChatGPT account, subject to client, plan and workspace support. Installing Get It Taxed on another PC does not give a different ChatGPT account access.
 
+**Setting up another account, such as a family member's?** Open **Regular ChatGPT → Set up another account → Copy setup message** and paste the message into a chat on that account. Follow the [private setup guide](../chatgpt/SETUP.md). Use **Copy site URL for Windows** on the resulting site. Paste that bare address in the account section. Check the exact site and its owner before confirming. This remembers a site preference. It cannot grant ongoing access by itself. Each user signs in to their own account. A phone or iPad on the same account normally uses the same cloud plugin, subject to client support.
+
 1. On the **Windows PC**, sign in to that account in your default browser. In Get It Taxed, choose **Connect to ChatGPT → Regular ChatGPT → Start ChatGPT session**.
-2. Check the account in the tab that opens. The expected site is `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. Choose **Connect this PC**. If the browser asks for local network access, allow it only on this page so it can reach the app on this PC. Never copy the session link into a chat. If sign-in interrupted setup, finish signing in and choose **Reopen chat tab** in Get It Taxed.
+2. Check the account in the tab that opens. The default publisher site is `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. For another account, match the exact site address you chose in Windows. Choose **Connect this PC**. If the browser asks for local network access, allow it only on this page so it can reach the app on this PC. Never copy the session link into a chat. If sign-in interrupted setup, finish signing in and choose **Reopen chat tab** in Get It Taxed.
 3. Keep the PC awake, the app running and the browser tab open. You can now use a different device for the chat. Open a new regular chat on that same account and workspace. Select **Get It Taxed Chat** from the available plugins. Send this message.
 
 > Use Get It Taxed Chat to check the installed app version and list my audit modes. Call get_it_taxed_info and query audit.modes. Do not start a run or send workbook contents.
@@ -32,7 +34,7 @@ The browser sends commands and replies through an online service to ChatGPT. The
 ## Codex on this PC
 
 1. Under **Codex on this PC**, choose **Open Codex setup**. Review **Get It Taxed** and finish any installation, enablement or permission steps your client displays. If needed, quit and restart Codex. The local plugin needs no browser session or manual ZIP in normal use.
-2. Open a chat in Codex on this computer, choose **Get It Taxed** and send the message below. Return to the app, choose **Refresh status** and look under **Codex on this PC** for **Recent local plugin call verified**.
+2. Open a chat in Codex on this computer, choose **Get It Taxed** and send the message below. The connection panel updates automatically. Under **Codex on this PC**, look for **Tool call verified** and the time.
 
 > Use Get It Taxed to check my version and permissions. List the audit modes. Do not start a run or send any workbook contents.
 
@@ -65,18 +67,20 @@ If you connected without audit files, ask ChatGPT to request **files.select** wi
 
 ## Check or repair the connection
 
-Open **Connect to ChatGPT** and choose **Refresh status**. Check the section for the connection you are using.
+Open **Connect to ChatGPT**. Both sections refresh while the window is open and when you return from setup. **Refresh status** also runs a check on demand. A recent contact time and a successful tool call are different checks. The PC can see clients that contacted it. It cannot inspect the plugin list of every phone, browser or account.
+
+**Change audit access** opens the editor. Browse to your template, source folder and separate output folder, or choose to proceed without files. Use **Save audit access** to apply your choice or **Cancel** to keep the previous one. Reconnect any session that lost access when you changed these settings. **Repair connection** rechecks the local marketplace entry. For the browser, use **Reconnect ChatGPT** after contact is lost.
 
 | What you see | Next step |
 |---|---|
 | **No access granted** | Review permissions before choosing **Allow app access**. |
 | **Chat session off** | Choose **Start ChatGPT session** to open a fresh tab. |
-| **Waiting for the browser tab to reach this PC…** | Check sign-in, keep the tab active and allow local network access for the expected site. If setup was interrupted, choose **Reopen chat tab** and connect again. The earlier link stops working. |
-| **Browser tab reached this PC recently** | The tab contacted this PC within 90 seconds. Try the version and modes request in a regular chat. |
+| **Waiting for the browser tab** | Check sign-in, keep the tab active and allow local network access for the expected site. If setup was interrupted, choose **Reopen chat tab** and connect again. The earlier link stops working. |
+| **Browser connected recently** | The tab contacted this PC within 90 seconds. Try the version and modes request in a regular chat. |
 | Only **Get It Taxed** appears in a regular chat | Check that you have the private plugin owner's account and workspace. Look specifically for **Get It Taxed Chat**. A local repair cannot add it to another account. |
 | **Local files prepared. No verified plugin call yet.** | Finish Codex setup, select the local plugin and ask for the version. |
-| **Recent local plugin call verified** | A local plugin request succeeded within two minutes. Check the returned version. |
-| **Previously used on this PC** | Ask for the version again to check the current connection. |
+| **Tool call verified** | A local plugin request succeeded within two minutes. Check the returned version. |
+| **Last successful call** | Ask for the version again to check the current connection. |
 | **Earlier plugin authorized** | Your original permissions are still in effect. Keep using them or explicitly replace them. |
 | **Local plugin needs repair** | Read the local explanation. Choose **Repair connection**, restart Codex if necessary and try the version check again. |
 

@@ -455,6 +455,6 @@ assistant tools. See the [browser session contract](chatgpt-chat-091.md).
 
 | Request | Successful reply |
 |---|---|
-| `assistant.chat.start {"confirmed":true}` | `{active:true,url}` for the default browser. A new session invalidates the previous link. Never log the URL. |
-| `assistant.chat.status {}` | `{active,connected,version}`. Recent browser contact alone cannot verify a ChatGPT tool call. |
+| `assistant.chat.start {"confirmed":true}` | `{active:true,url}` for the default browser. The optional site_origin must match the confirmed, exact private Get It Taxed Chat site. A new session invalidates the previous link. Never log the URL. |
+| `assistant.chat.status {}` | `{active,connected,version,site_origin,last_contact_utc,last_verified_utc,tool_success_recent}`. Recent browser contact alone cannot verify a ChatGPT tool call. |
 | `assistant.chat.stop {}` | `{active:false,connected:false,version}`. Leave the local plugin grant intact. |

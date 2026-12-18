@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         InitializeGuide();
+        InitializeBackNavigation();
         InitializeAdaptiveVisuals();
         CaptureAssistantSections();
         RefreshAvailability();
@@ -293,6 +294,7 @@ public partial class MainWindow : Window
         {
             return;
         }
+        var previous = TrackPageChange(page);
         foreach (var (name, view) in pages)
         {
             view.Visibility = name == page ? Visibility.Visible : Visibility.Collapsed;
@@ -303,7 +305,13 @@ public partial class MainWindow : Window
         PublishAssistantView();
         if (ready && !applicationNotice) NoticeBar.Visibility = Visibility.Collapsed;
         BehaviorNavigated(page);
-        ContentScroller.ScrollToHome();
+        UpdateBackButton();
+        if (previous is null) ContentScroller.ScrollToHome();
+        else
+        {
+            ContentScroller.ScrollToHorizontalOffset(previous.Left);
+            ContentScroller.ScrollToVerticalOffset(previous.Top);
+        }
         ApplyAdaptiveVisuals(); AnimateNavigation();
         if (page == "History" && ready)
         {

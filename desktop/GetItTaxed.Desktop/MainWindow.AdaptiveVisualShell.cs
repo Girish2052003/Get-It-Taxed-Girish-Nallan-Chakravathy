@@ -266,7 +266,13 @@ public partial class MainWindow
         VisualMenu.HorizontalScrollBarVisibility = docked && (style.Size > 15 || renderedSidebar < 215 ||
             VisualCulture.TwoLetterISOLanguageName is not ("en" or "iv"))
             ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+#if WINDOWS
+        UpdateBackButton();
+        // Keep Back reachable alongside the menu, title and guide at large text sizes.
+        VisualHeader.HorizontalScrollBarVisibility = available < style.Size * 34 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+#else
         VisualHeader.HorizontalScrollBarVisibility = available < style.Size * 16 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+#endif
         VisualAlerts.HorizontalScrollBarVisibility = available < style.Size * 14 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
     }
 

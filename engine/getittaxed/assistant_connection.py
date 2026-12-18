@@ -324,6 +324,16 @@ def serve_connection(data_dir, uid, reader, writer):
                 self.close()
                 raise ValueError("This connection has expired.")
             reply = super().handle(message)
+            if (full and config.get("autonomous") is True and isinstance(reply, dict) and "result" in reply
+                    and message["method"] in {"initialize", "server/discover", "ping", "tools/list", "tools/call"}):
+                # Count real protocol traffic only. Never synthesize a ping or
+                # infer contact from registration, cache files or an open pipe.
+                from .desktop_plugin import BAD_SOURCE, mark_contact
+                try:
+                    mark_contact(data_dir, config)
+                except BAD_SOURCE:
+                    # A lost diagnostic must never invite a replay of a write.
+                    pass
             if not approved():
                 self.close()
                 # Never release any payload from an expired session. Rebuild

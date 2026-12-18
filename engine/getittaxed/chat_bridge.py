@@ -6,10 +6,12 @@ requests. The listener retains only its digest. No remote application RPC.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler
 import json
+import re
 import secrets
 import socket
 from socketserver import TCPServer, ThreadingMixIn
@@ -19,24 +21,59 @@ from uuid import UUID
 
 from . import __version__
 from .assistant_connection import _authorized, _read_selection, _selection
-from .config import unique_fields
+from .config import atomic_json, unique_fields
 from .control_pipe import MAX_REQUEST, MAX_RESPONSE, revocation_receipt
 from .control_service import Control
 from .control_tools import PREFIX, tools
-from .mcp_workspace import ToolError
+from .mcp_workspace import ToolError, _check
 
 ORIGIN = "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site"
+_SITE = re.compile(r"https://get-it-taxed-chat(?:-[0-9]{1,45})?\.[a-z0-9]{1,63}\.chatgpt\.site")
 IDLE = 15 * 60
 LIFETIME = 4 * 60 * 60
 CONNECTED = 90
+VERIFIED = 120
 ACTION_TIMEOUT = 300
 _MAX_ACTIONS = 8192
 _TOOLS = frozenset(PREFIX + name for name in ("info", "search", "describe", "query", "execute", "fragment"))
 
 
-def status(bridge):
+def _stamp():
+    # Carry the time and display value together across request threads. Use
+    # the monotonic clock for expiry even when the PC clock is adjusted.
+    return time.monotonic(), datetime.now(timezone.utc).isoformat()
+
+
+def validate_origin(value):
+    """Accept only a complete canonical HTTPS origin, never a URL or wildcard."""
+    if not isinstance(value, str) or not _SITE.fullmatch(value):
+        raise ValueError("Enter the exact HTTPS origin of your Get It Taxed Chat site without a path or port.")
+    return value
+
+
+def _saved_origin(data_dir):
+    """A display preference only. Starting always requires fresh consent."""
+    from .desktop_plugin import _read_checked, BAD_SOURCE
+    try:
+        raw = _read_checked(data_dir / "assistant" / "chat-origin.json", 512)
+        preference = json.loads(raw, object_pairs_hook=unique_fields)
+        if isinstance(preference, dict) and set(preference) == {"site_origin"}:
+            return validate_origin(preference["site_origin"])
+    except BAD_SOURCE:
+        pass
+    return ORIGIN
+
+
+def status(bridge, data_dir):
     active = bridge is not None and bridge.approved()
-    return {"active": active, "connected": active and time.monotonic() - bridge.last_contact < CONNECTED,
+    contact = bridge.last_contact if active else None
+    success = bridge.last_verified if active else None
+    now = time.monotonic()
+    return {"active": active, "connected": contact is not None and 0 <= now - contact[0] < CONNECTED,
+            "site_origin": bridge.origin if active else _saved_origin(data_dir),
+            "last_contact_utc": contact[1] if contact else "",
+            "tool_success_recent": success is not None and 0 <= now - success[0] < VERIFIED,
+            "last_verified_utc": success[1] if success else "",
             "version": __version__}
 
 
@@ -50,7 +87,8 @@ class ChatBridge(ThreadingMixIn, TCPServer):
     timeout = .5
 
     @classmethod
-    def open(cls, app):
+    def open(cls, app, origin=ORIGIN):
+        validate_origin(origin)
         try:
             raw = _read_selection(_selection(app.data_dir))
             grant = json.loads(raw, object_pairs_hook=unique_fields)
@@ -61,23 +99,27 @@ class ChatBridge(ThreadingMixIn, TCPServer):
         except Exception:
             raise ValueError("Pair this desktop with full app control and private sharing before opening ChatGPT.") from None
         secret = secrets.token_urlsafe(32)
-        bridge = cls(app, grant, _digest(raw), _digest(("Bearer " + secret).encode()))
+        bridge = cls(app, grant, _digest(raw), _digest(("Bearer " + secret).encode()), origin)
         try:
+            preference = app.data_dir / "assistant" / "chat-origin.json"
+            _check(preference, file=True, missing_ok=True)
+            atomic_json(preference, {"site_origin": origin})
             threading.Thread(target=bridge._serve, name="browser-bridge", daemon=True).start()
         except Exception:
             bridge.server_close()
             raise
-        return bridge, {"active": True, "url": f"{ORIGIN}/#bridge={bridge.server_address[1]}.{secret}"}
+        return bridge, {"active": True, "url": f"{origin}/#bridge={bridge.server_address[1]}.{secret}"}
 
-    def __init__(self, app, grant, binding, bearer):
+    def __init__(self, app, grant, binding, bearer, origin):
         self.app, self.root, self.pipe = app, app.data_dir, app.control_pipe
+        self.origin = origin
         self.binding, self.bearer = binding, bearer
         self.stopped = threading.Event()
         self.slots = threading.BoundedSemaphore(8)
         self.action = threading.Lock()
         self.seen = set()
         self.started = self.last_action = time.monotonic()
-        self.last_contact = float("-inf")
+        self.last_contact = self.last_verified = None
         # Never pass the local pipe secret or the pairing ID to the tool layer.
         self.control = Control(app, {key: grant[key] for key in (
             "full_control", "share_results", "autonomous", "confirmed", "template_path", "source_path",
@@ -167,7 +209,8 @@ class ChatBridge(ThreadingMixIn, TCPServer):
                 self.stop()
                 return 410, {"ok": False, "error": "Reconnect from Get It Taxed."}
             self.seen.add(uid)
-            self.last_contact = self.last_action = time.monotonic()
+            self.last_contact = _stamp()
+            self.last_action = time.monotonic()
             # Control.call validates the tool schema, checks authority again
             # after local review and records only ordinary activity metadata.
             try:
@@ -176,7 +219,11 @@ class ChatBridge(ThreadingMixIn, TCPServer):
                 if self.approved():
                     return 200, {"ok": False, "error": str(exc)}
                 result = None
-            if not self.approved() and not revocation_receipt(name, args, result):
+            if self.approved():
+                # This proves execution on this PC. It does not identify a
+                # particular ChatGPT client or confirm delivery to the user.
+                self.last_verified = _stamp()
+            elif not revocation_receipt(name, args, result):
                 return 410, {"ok": False, "error": "Connection expired. Inspect activity before repeating a change."}
             if name == "info":
                 result.pop("selection", None)
@@ -207,7 +254,7 @@ class _Request(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Connection", "close")
         if cors:
-            self.send_header("Access-Control-Allow-Origin", ORIGIN)
+            self.send_header("Access-Control-Allow-Origin", self.server.origin)
             self.send_header("Vary", "Origin")
             if code == 204:
                 self.send_header("Access-Control-Allow-Methods", "POST")
@@ -221,7 +268,7 @@ class _Request(BaseHTTPRequestHandler):
         return (self.path in ("/v1/ping", "/v1/call", "/v1/stop")
                 and self.requestline.split()[1] == self.path
                 and self.headers.get_all("Host") == [self.server.host]
-                and self.headers.get_all("Origin") == [ORIGIN]
+                and self.headers.get_all("Origin") == [self.server.origin]
                 and not any(h in self.headers for h in ("Cookie", "Transfer-Encoding", "Content-Encoding", "Expect")))
 
     def do_OPTIONS(self):
@@ -278,7 +325,7 @@ class _Request(BaseHTTPRequestHandler):
                 self.server.stop()
                 return self._reply(200, {"ok": True}, cors=True)
             if self.path == "/v1/ping":
-                self.server.last_contact = time.monotonic()
+                self.server.last_contact = _stamp()
                 return self._reply(200, {"version": __version__}, cors=True)
 
             def expire_call():

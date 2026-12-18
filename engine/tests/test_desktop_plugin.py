@@ -1,6 +1,7 @@
 """One local decision, no ZIP dependency, verifiable liveness and revocation."""
 from datetime import datetime, timedelta, timezone
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -11,7 +12,7 @@ import zipfile
 
 from getittaxed import desktop_plugin as plugin
 from getittaxed import __version__
-from getittaxed.assistant_connection import _selection
+from getittaxed.assistant_connection import _selection, serve_connection
 from getittaxed.config import atomic_json
 from getittaxed.service import Application
 
@@ -101,6 +102,56 @@ class DesktopPlugin(unittest.TestCase):
         self.assertEqual(state(), "prepared")
         plugin.on_startup(self.app)
         self.assertEqual(grant, json.loads(self.path.read_bytes()))
+
+    def test_matching_local_handshake_is_not_a_completed_tool_call(self):
+        initial = self.pair()
+        grant = json.loads(self.path.read_bytes())
+        self.assertTrue(initial["marketplace"])
+        self.assertFalse(initial["plugin_contact_recent"])
+        self.assertFalse(initial["tool_success_recent"])
+
+        def exchange(request):
+            wire = json.dumps({"jsonrpc": "2.0", "id": 1, **request}).encode() + b"\n"
+            out = io.BytesIO()
+            serve_connection(self.app.data_dir, grant["id"], io.BytesIO(wire), out)
+            return json.loads(out.getvalue())
+
+        def status():
+            return self.app.dispatch("assistant.status", {})
+
+        self.assertIn("error", exchange({"method": "initialize"}))
+        self.assertFalse(status()["last_contact_utc"])
+        self.assertIn("result", exchange({"method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "untrusted-client-identifier", "version": "1"}}}))
+        state = status()
+        self.assertTrue(state["plugin_contact_recent"])
+        self.assertTrue(state["last_contact_utc"])
+        self.assertFalse(state["tool_success_recent"])
+        self.assertFalse(state["last_seen_utc"])
+        self.assertEqual(state["state"], "prepared")
+        contact = self.path.parent / "mcp-contact.json"
+        receipt = json.loads(contact.read_bytes())
+        self.assertNotIn("untrusted-client-identifier", json.dumps(receipt))
+        self.assertNotIn(grant["pipe_secret"], json.dumps(receipt))
+        plugin.mark_seen(self.app.data_dir, grant)
+        self.assertTrue(status()["tool_success_recent"])
+        past = datetime.now(timezone.utc) - timedelta(seconds=91)
+        atomic_json(contact, {**receipt, "last_contact_utc": past.isoformat()})
+        self.assertFalse(status()["plugin_contact_recent"])
+        self.assertTrue(status()["tool_success_recent"])
+        self.assertEqual(status()["last_contact_utc"], past.isoformat())
+        for invalid in ({"id": "stale"}, {"version": "older"}, {"binding_sha256": "wrong"},
+                        {"last_contact_utc": "invalid"}, {"last_contact_utc": "2099-01-01T00:00:00+00:00"}):
+            atomic_json(contact, {**receipt, **invalid})
+            self.assertFalse(status()["last_contact_utc"])
+        self.assertIn("result", exchange({"method": "ping"}))
+        self.assertTrue(status()["plugin_contact_recent"])
+        self.app.dispatch("assistant.disconnect", {"confirmed": True})
+        self.assertFalse(status()["connected"])
+        fresh = self.pair()
+        self.assertFalse(fresh["last_contact_utc"])
+        self.assertFalse(fresh["last_seen_utc"])
 
     def test_emergency_stop_withdraws_even_when_activity_history_damaged(self):
         self.pair()

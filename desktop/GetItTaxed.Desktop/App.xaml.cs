@@ -12,10 +12,12 @@ namespace GetItTaxed.Desktop;
 public partial class App : Application
 {
     private Mutex? instance;
+    private TaskbarShortcut? shortcut;
 
     protected override void OnStartup(StartupEventArgs args)
     {
         base.OnStartup(args);
+        DisplayTextSelection.Install();
         int integrationArgument = Array.IndexOf(args.Args, "--integration-test");
         bool smokeTest = args.Args.Contains("--smoke-test", StringComparer.Ordinal) || integrationArgument >= 0;
         if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
@@ -28,6 +30,9 @@ public partial class App : Application
             Shutdown(1);
             return;
         }
+        // The launcher owns the shortcut, while WPF owns the visible window.
+        // Register their common shell identity before creating the first HWND.
+        TaskbarShortcut.SetIdentity();
         if (!smokeTest)
         {
             string userScope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(EngineClient.DataDirectory)));
@@ -36,11 +41,16 @@ public partial class App : Application
             {
                 instance.Dispose();
                 instance = null;
-                MessageBox.Show("Get It Taxed is already open for this user.", "Get It Taxed",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
+                // Older pins may still relaunch the bootstrap executable.
+                // Never treat an update acknowledgement as a user click.
+                if (Environment.GetEnvironmentVariable("GETITTAXED_UPDATE_TARGET") is null &&
+                    !TaskbarShortcut.TrySignal(userScope))
+                    MessageBox.Show("Get It Taxed is already open for this user.", "Get It Taxed",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown(0);
                 return;
             }
+            shortcut = TaskbarShortcut.Listen(userScope, this);
         }
         var window = new MainWindow(smokeTest);
         MainWindow = window;
@@ -133,6 +143,7 @@ public partial class App : Application
                         throw new InvalidOperationException("The installed desktop audit did not produce two verified branches without repairs.");
                     }
                     evidence["audit"] = run.DeepClone();
+                    evidence["text_selection"] = DisplayTextSelection.Exercise(MainWindow!);
                     if (arguments.Contains("--alia-only", StringComparer.Ordinal))
                         evidence["alia_bindings"] = await ((MainWindow)MainWindow!).ExerciseAliaBindingsAsync(client, run, outputDirectory);
                     else evidence["windows_form_bindings"] = await ((MainWindow)MainWindow!).ExerciseControlBindingsAsync(client, run, outputDirectory);
@@ -176,6 +187,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs args)
     {
+        shortcut?.Dispose();
         instance?.ReleaseMutex();
         instance?.Dispose();
         base.OnExit(args);

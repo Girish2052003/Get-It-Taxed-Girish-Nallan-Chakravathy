@@ -96,6 +96,12 @@ public partial class MainWindow
 
         string tabLink = "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site/#bridge=53211." + new string('A', 43);
         BindingRequire(IsChatSessionLink(tabLink), "A correctly formed browser handoff was rejected.");
+        const string personal = "https://get-it-taxed-chat-2.synthetic123.chatgpt.site";
+        string personalLink = tabLink.Replace(DefaultChatSite, personal);
+        BindingRequire(IsChatSessionLink(personalLink, personal) && !IsChatSessionLink(personalLink) &&
+            !IsChatSessionLink(tabLink, personal) && !IsChatSite(personal + "/") && !IsChatSite(personal + ".example") &&
+            !IsChatSite(personal.Replace("synthetic123", "test.example")) && !IsChatSite(personal + ":443"),
+            "The handoff failed to bind the approved Site exactly.");
         foreach (var invalid in new[] { tabLink.Replace("https:", "http:"), tabLink.Replace(".site/", ".site.example/"),
             tabLink.Replace(".site/", ".site@other/"), tabLink.Replace("#bridge", "?bridge"),
             tabLink.Replace("53211", "65536"), tabLink.Replace("53211", "80"), tabLink[..^1], tabLink + "\n" })
@@ -111,18 +117,29 @@ public partial class MainWindow
             "Pairing must not probe a drive or silently substitute an incomplete selection.");
         var state = new JsonObject { ["connected"] = true, ["state"] = "legacy", ["package"] = "legacy.zip" };
         int opened = 0, exported = 0, stopped = 0, tabs = 0;
+        int reads = 0, repairs = 0, grants = 0, sitePrompts = 0;
+        bool confirmPersonal = false, repairFails = false;
+        string savedOrigin = DefaultChatSite;
+        string browserContact = "", browserCall = "";
+        string Now(int seconds = 1) => DateTimeOffset.UtcNow.AddSeconds(-seconds).ToString("O");
         bool active = false, connected = false, browserFailure = false, statusFailure = false;
         string handoff = tabLink;
         bool includePaths = false;
         TaskCompletionSource<JsonObject>? delayed = null, delayedTab = null;
+        TaskCompletionSource? automaticRefresh = null;
         Task<JsonObject> Send(string method, JsonObject parameters)
         {
             switch (method)
             {
                 case "assistant.chat.start":
-                    BindingRequire(parameters.Count == 1 && parameters.Flag("confirmed") && state.Flag("autonomous"),
+                    string origin = parameters.Text("site_origin", DefaultChatSite);
+                    BindingRequire((origin == DefaultChatSite && parameters.Count == 1 ||
+                        origin == personal && confirmPersonal && parameters.Count == 2) &&
+                        parameters.Flag("confirmed") && state.Flag("autonomous"),
                         "A browser session requires an explicit local approval.");
                     if (delayedTab is not null) return delayedTab.Task;
+                    savedOrigin = origin;
+                    browserContact = browserCall = "";
                     active = true;
                     connected = false;
                     return Task.FromResult(new JsonObject { ["active"] = true, ["url"] = handoff });
@@ -131,12 +148,20 @@ public partial class MainWindow
                     BindingRequire(parameters.Count == 0, "A session check or stop included extra fields.");
                     if (method == "assistant.chat.stop") active = connected = false;
                     else if (statusFailure) throw new InvalidOperationException("Simulated unavailable browser status");
-                    return Task.FromResult(new JsonObject { ["active"] = active, ["connected"] = connected });
+                    return Task.FromResult(new JsonObject { ["active"] = active, ["connected"] = connected,
+                        ["last_contact_utc"] = browserContact, ["tool_success_recent"] = browserCall.Length > 0,
+                        ["last_verified_utc"] = browserCall, ["site_origin"] = savedOrigin });
                 case "assistant.status":
                 case "assistant.export":
                     BindingRequire(parameters.Count == 0, "A read or ZIP export changed authorization.");
+                    if (method == "assistant.status")
+                    {
+                        reads++;
+                        automaticRefresh?.TrySetResult();
+                    }
                     break;
                 case "assistant.pair":
+                    grants++;
                     BindingRequire(parameters.Flag("confirmed") && parameters.Flag("full_control") &&
                         parameters.Flag("share_results") && parameters.Flag("first_row_headings") == includePaths &&
                         parameters.Text("template_path") == (includePaths ? template : "") &&
@@ -148,8 +173,9 @@ public partial class MainWindow
                     if (includePaths) state["selection_warning"] = warning;
                     break;
                 case "assistant.repair":
+                    repairs++;
                     BindingRequire(parameters.Count == 1 && parameters.Flag("confirmed"), "Repair requested new permissions.");
-                    state = Prepared();
+                    if (!repairFails) state = Prepared();
                     break;
                 case "assistant.disconnect":
                 case "assistant.stop":
@@ -168,8 +194,8 @@ public partial class MainWindow
             openTab: value =>
             {
                 if (browserFailure) throw new InvalidOperationException(value);
-                if (value == tabLink) tabs++;
-            });
+                if (value == tabLink || value == personalLink) tabs++;
+            }, confirmSite: origin => { sitePrompts++; return confirmPersonal && origin == personal; });
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         dialog.Loaded += (_, _) => loaded.TrySetResult();
         Task Click(Button button)
@@ -193,16 +219,50 @@ public partial class MainWindow
                 "The user cannot skip an unavailable selection.");
             dialog.WithoutFiles.IsChecked = true;
             await Click(dialog.Connect);
-            BindingRequire(opened == 0 && tabs == 0 && dialog.LocalText.Contains("No verified plugin call") &&
+            BindingRequire(opened == 0 && tabs == 0 && dialog.LocalText.Contains("No verified tool call") &&
                 dialog.ChatText == "Chat session off", "Granting app access launched a client or implied a tool call.");
+            await Click(dialog.ChangeFiles);
+            BindingRequire(dialog.WithoutFiles.IsChecked == true && dialog.CancelFiles.IsVisible &&
+                AutomationProperties.GetName(dialog.Connect) == "Save audit access", "A revoked path was reselected.");
+            dialog.WithoutFiles.IsChecked = false;
+            dialog.TemplateField.Text = template;
+            await Click(dialog.Connect);
+            BindingRequire(grants == 1 && dialog.FeedbackText.Contains("source folder") && dialog.Source.IsVisible,
+                "The editor submitted a partial selection or hid the missing field.");
+            await Click(dialog.CancelFiles);
+            BindingRequire(grants == 1 && !dialog.Connect.IsVisible, "Cancel changed the current grant.");
+            await Click(dialog.ChangeFiles);
+            dialog.WithoutFiles.IsChecked = false;
+            dialog.TemplateField.Text = template;
+            dialog.Source.Text = source;
+            dialog.Output.Text = output;
+            dialog.ColumnHeadings.IsChecked = includePaths = true;
+            await Click(dialog.Connect);
+            BindingRequire(grants == 2 && dialog.SelectionWarning == warning && dialog.ChangeFiles.IsVisible,
+                "Saving changed paths lost the unavailable-file warning.");
+            includePaths = false;
+            await Click(dialog.ChangeFiles);
+            await Click(dialog.Connect);
+            BindingRequire(grants == 3 && dialog.FeedbackText.Contains("without audit files"),
+                "Saving without files failed to replace the grant.");
             await Click(dialog.ChatStart);
             BindingRequire(active && tabs == 1 && dialog.ChatText.StartsWith("Waiting") && !dialog.FeedbackText.Contains("#bridge") &&
                 AutomationProperties.GetName(dialog.ChatStart) == "Reopen chat tab",
                 "A browser launch implied a connection or exposed its credential.");
             connected = true;
+            browserContact = Now();
             await Click(dialog.Refresh);
-            BindingRequire(dialog.ChatText.StartsWith("Browser tab reached") && dialog.LocalText.Contains("No verified plugin call"),
+            BindingRequire(dialog.ChatText.StartsWith("Browser connected") && dialog.ChatText.Contains("No verified tool call") &&
+                dialog.LocalText.Contains("No verified tool call"),
                 "Browser activity was mistaken for a local call.");
+            browserCall = Now();
+            await Click(dialog.Refresh);
+            BindingRequire(dialog.ChatText.Contains("Tool call verified") && !dialog.LocalText.Contains("Tool call verified"),
+                "A successful browser tool was not distinguished from local calls.");
+            browserContact = browserCall = Now(180);
+            await Click(dialog.Refresh);
+            BindingRequire(dialog.ChatText.StartsWith("Offline") && !dialog.ChatText.Contains("Tool call verified") &&
+                AutomationProperties.GetName(dialog.ChatStart) == "Reconnect ChatGPT", "Stale contact still looked live.");
             await Click(dialog.ChatStart);
             BindingRequire(tabs == 2 && dialog.ChatText.StartsWith("Waiting"), "Reopening after sign-in kept stale status.");
             await Click(dialog.ChatStop);
@@ -216,6 +276,22 @@ public partial class MainWindow
             await Click(dialog.ChatStart);
             BindingRequire(!active && !dialog.FeedbackText.Contains("#bridge"), "A shell failure left a live or exposed session.");
             browserFailure = false;
+            dialog.Account.IsExpanded = true;
+            dialog.SiteOrigin.Text = personal;
+            await Click(dialog.Refresh);
+            BindingRequire(dialog.SiteOrigin.Text == personal, "Automatic status refresh erased the pending Site.");
+            await Click(dialog.ChatStart);
+            BindingRequire(sitePrompts == 1 && !active && tabs == 2, "A denied Site started a session.");
+            confirmPersonal = true;
+            await Click(dialog.ChatStart);
+            BindingRequire(sitePrompts == 2 && !active && tabs == 2, "Browser opened for a mismatched account.");
+            handoff = personalLink;
+            await Click(dialog.ChatStart);
+            BindingRequire(sitePrompts == 3 && active && tabs == 3 && savedOrigin == personal,
+                "The independently approved Site did not open.");
+            await Click(dialog.ChatStop);
+            dialog.SiteOrigin.Text = DefaultChatSite;
+            handoff = tabLink;
             statusFailure = true;
             await Click(dialog.Refresh);
             BindingRequire(!dialog.ChatStart.IsEnabled && dialog.Setup.IsEnabled && dialog.Revoke.IsEnabled,
@@ -226,24 +302,52 @@ public partial class MainWindow
             await Click(dialog.Refresh);
             BindingRequire(dialog.Export.IsVisible && !dialog.Setup.IsVisible && !dialog.Connect.IsVisible,
                 "Broken marketplace recovery lost the ZIP fallback or offered an unsafe link.");
+            repairFails = true;
+            int beforeRepair = reads;
             await Click(dialog.Repair);
+            BindingRequire(reads > beforeRepair && !dialog.Setup.IsVisible && dialog.FeedbackText.Contains("could not be verified"),
+                "A failed repair implied success or omitted the follow-up check.");
+            repairFails = false;
+            await Click(dialog.Repair);
+            BindingRequire(repairs == 2 && dialog.FeedbackText.Contains("registration verified") && dialog.Setup.IsVisible,
+                "Repair did not restore and verify the local registration.");
             await Click(dialog.Setup);
             state["state"] = "active";
+            state["cache_state"] = "current";
+            // Let the displayed dialog detect a new installation without clicking Refresh.
+            automaticRefresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await automaticRefresh.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            BindingRequire(dialog.InstallationText.StartsWith("Installed local copy") &&
+                dialog.LocalText.StartsWith("Waiting") && dialog.CheckText.Contains("Automatic refresh"),
+                "Installation alone was mistaken for client activity.");
+            state["plugin_contact_recent"] = true;
+            state["last_contact_utc"] = Now();
             await Click(dialog.Refresh);
-            BindingRequire(!dialog.LocalText.StartsWith("Recent"), "An empty timestamp implied client activity.");
-            state["last_seen_utc"] = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("O");
+            BindingRequire(dialog.LocalText.StartsWith("Local client connected") && dialog.LocalText.Contains("No verified tool call"),
+                "A local handshake implied a successful call.");
+            state["tool_success_recent"] = true;
+            state["last_seen_utc"] = Now();
             await Click(dialog.Refresh);
-            BindingRequire(opened == 1 && dialog.LocalText.StartsWith("Recent local plugin call verified") &&
+            BindingRequire(opened == 1 && dialog.LocalText.Contains("Tool call verified") &&
                 dialog.ChatText == "Chat session off",
                 "A successful plugin call did not update the displayed status.");
+            state["last_contact_utc"] = Now(180);
+            state["last_seen_utc"] = Now(180);
+            await Click(dialog.Refresh);
+            BindingRequire(dialog.LocalText.StartsWith("No recent contact") && !dialog.LocalText.Contains("Tool call verified"),
+                "Old local receipts continued to appear live.");
             delayedTab = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var pendingTab = Click(dialog.ChatStart);
             await Click(dialog.Stop);
             delayedTab.SetResult(new() { ["active"] = true, ["url"] = tabLink });
             await pendingTab;
-            BindingRequire(tabs == 2 && !dialog.ChatStart.IsVisible, "A stale handoff reopened browser access after stop.");
+            BindingRequire(tabs == 3 && !dialog.ChatStart.IsVisible, "A stale handoff reopened browser access after stop.");
             includePaths = true;
             dialog.WithoutFiles.IsChecked = false;
+            dialog.TemplateField.Text = template;
+            dialog.Source.Text = source;
+            dialog.Output.Text = output;
+            dialog.ColumnHeadings.IsChecked = true;
             await Click(dialog.Connect);
             BindingRequire(dialog.SelectionWarning == warning && opened == 1,
                 "The assistant hid a file warning or blocked pairing with a stale selection.");

@@ -73,6 +73,10 @@
             </Grid.RowDefinitions>
             <ScrollViewer x:Name="VisualHeader" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                 <DockPanel Margin="16,10,16,8">
+                    <Button x:Name="PageBack" DockPanel.Dock="Left" Content="←  Back" VerticalAlignment="Center"
+                            Margin="0,0,6,0" IsEnabled="False" Click="PageBack_Click"
+                            AutomationProperties.Name="Back" AutomationProperties.AcceleratorKey="Alt+Left"
+                            ToolTip="Back (Alt+Left)" ToolTipService.ShowOnDisabled="True" />
                     <Button x:Name="VisualToggle" DockPanel.Dock="Left" Content="Menu" VerticalAlignment="Center" />
                     <Button x:Name="GuideToggle" DockPanel.Dock="Right" Content="Help" VerticalAlignment="Center"
                             AutomationProperties.Name="Help for this page" />

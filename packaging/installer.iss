@@ -109,8 +109,8 @@ Filename: "{app}\GetItTaxed.installation.ini"; Section: "Installation"; Key: "Pr
 Filename: "{app}\GetItTaxed.installation.ini"; Section: "Installation"; Key: "Root"; String: "{app}"; Flags: uninsdeleteentry uninsdeletesectionifempty
 
 [Icons]
-Name: "{group}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"
-Name: "{autodesktop}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"; Tasks: desktopicon
+Name: "{group}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"; AppUserModelID: "GetItTaxed.Desktop"
+Name: "{autodesktop}\Get It Taxed"; Filename: "{app}\GetItTaxed.Launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\app\GetItTaxed.Desktop.exe"; AppUserModelID: "GetItTaxed.Desktop"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\GetItTaxed.Launcher.exe"; Description: "Open Get It Taxed"; Flags: nowait postinstall skipifsilent

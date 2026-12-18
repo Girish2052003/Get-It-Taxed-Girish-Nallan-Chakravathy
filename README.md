@@ -8,7 +8,7 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 
 **Using regular ChatGPT?** Version 0.9.1 adds an optional connection for the owner of the private **Get It Taxed Chat** plugin. On your PC, choose **Connect to ChatGPT**, review app access and choose **Start ChatGPT session**. In the browser, check your account and choose **Connect this PC**. Keep the PC awake with the app and tab open. Select **Get It Taxed Chat** in a supported web, desktop or mobile chat on that same account. [Connect and test your first message](docs/LOCAL-ASSISTANT.md)
 
-**Using Codex on this PC?** Keep the local **Get It Taxed** plugin. Its tools run on the Windows PC. A regular chat can display its name without being able to run its tools. Installing the Windows app does not add the private plugin to other ChatGPT accounts.
+**Using Codex on this PC?** Keep the local **Get It Taxed** plugin. Its tools run on the Windows PC. A regular chat can display its name without being able to run its tools. For a new personal account, choose **Regular ChatGPT → Set up another account → Copy setup message**. [Set up a separate private plugin](chatgpt/SETUP.md) once per eligible account. Use the same signed-in account on supported phones, tablets, browsers and desktops.
 
 **Still seeing 0.8.3 after an upgrade?** Finish your audit, back up your data and close the app. Run the installer above in the same program folder. An in-app update from 0.8.3 keeps the old launcher. Open Get It Taxed from its Start menu shortcut and check the version in **Updates**. [Recovery steps](docs/FIRST-START.md#if-the-app-returns-to-083)
 
@@ -19,6 +19,8 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 **Upgrading after a missed archive?** Start a fresh template audit. The original run keeps its saved file list. In each branch workbook, **Audit status** now links directly to the first verified cell on each tab. [Help with an empty report or paused AI](docs/FIRST-START.md#when-a-report-looks-empty)
 
 **Starting a new AI-led audit?** Leave **Prepare local Excel results before asking AI** on. You can open the local workbook while the AI checks continue. To run a local audit from chat, [choose a connection](docs/LOCAL-ASSISTANT.md).
+
+Use **Back**, **Alt+Left** or the mouse Back button to return to a previous page. Drag across displayed text and press **Ctrl+C** to copy. Passwords and protected values are excluded.
 
 ## Find your way around
 

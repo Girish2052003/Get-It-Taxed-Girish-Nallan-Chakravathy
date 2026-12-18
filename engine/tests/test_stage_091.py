@@ -76,7 +76,11 @@ class PatchDelivery(unittest.TestCase):
         put(native / "portable-integrity.json", checked)
         put(native / "update-validation.json", dict(launcher_sha256=checked["launcher_sha256"]))
         put(native / "build-host.json", dict(self.host, arch=arch))
-        put(native / "installed-demo/desktop-integration.json", {})
+        put(native / "installed-demo/desktop-integration.json", {"windows_form_bindings": {
+            "taskbar_minimize_restore": True, "page_back_navigation": True, "page_back_update_guard": True,
+            "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True}},
+            "text_selection": {"drag_range": True, "reverse_drag": True, "binding_preserved": True,
+                               "stale_cleared": True, "native_controls_unchanged": True}})
         put(native / "alia-installed.json", {})
         trial = receipt(platform, "0.9.0", gate.VERSION)
         trial["verified"].update(production_publisher_signature=False, ephemeral_signature=True)
@@ -114,6 +118,27 @@ class PatchDelivery(unittest.TestCase):
             put(path, dict(self.host, **change))
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.stage()
+
+    def test_replacement_requires_installed_ui_checks_on_each_architecture(self):
+        for arch in gate.ARCHES:
+            path = self.incoming / ("Windows-validation-evidence-" + arch) / "installed-demo/desktop-integration.json"
+            original = gate.read(path)
+            for check in gate.PATCH_CHECKS:
+                for failure in (False, None):
+                    desktop = json.loads(json.dumps(original))
+                    item = desktop
+                    *sections, name = check.split(".")
+                    for section in sections:
+                        item = item[section]
+                    if failure is None:
+                        del item[name]
+                    else:
+                        item[name] = failure
+                    put(path, desktop)
+                    with self.subTest(arch=arch, check=check, failure=failure):
+                        with self.assertRaisesRegex(ValueError, "win-" + arch + " " + check):
+                            self.stage()
+            put(path, original)
 
     def test_progress_and_real_rollback_are_required(self):
         probe = self.incoming / "Interactive-update-evidence-arm64/tested/interactive-arm64.json"
