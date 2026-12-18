@@ -93,7 +93,7 @@
                 <StackPanel Margin="18,8,18,20" MaxWidth="1120">
                     <StackPanel x:Name="GuidePanel" Visibility="Collapsed" />
                     <Grid>
-                    <ContentControl x:Name="ConnectionsHost" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
+                    <StackPanel x:Name="ConnectionsHost" Visibility="Collapsed" />
                     <StackPanel x:Name="LearningPage" Visibility="Collapsed">
                         <Expander Header="Activity and privacy" Margin="0,6,0,14" HorizontalContentAlignment="Stretch">
                             <ContentControl x:Name="BehaviorHost" HorizontalContentAlignment="Stretch" />

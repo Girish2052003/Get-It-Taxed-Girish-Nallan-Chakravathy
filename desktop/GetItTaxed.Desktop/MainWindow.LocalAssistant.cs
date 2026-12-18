@@ -175,7 +175,9 @@ public partial class MainWindow
     private void InitializeConnections()
     {
         connections = new ConnectionsView(this, null, false, RequestAssistantAsync, OpenAssistantSetup);
-        ConnectionsHost.Content = connections;
+        // Mount the account in a plain visual panel immediately. A hidden
+        // ContentControl may defer its template until first navigation.
+        ConnectionsHost.Children.Add(connections);
         if (installationProbe) return;
         Activated += async (_, _) =>
         {

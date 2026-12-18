@@ -280,7 +280,10 @@ public partial class MainWindow
         }
         try
         {
-            ConnectionsHost.Content = dialog;
+            BindingRequire(PresentationSource.FromVisual(connections) is not null,
+                "The background connection requires a presentation source before the first visit.");
+            ConnectionsHost.Children.Clear();
+            ConnectionsHost.Children.Add(dialog);
             await OpenConnectionsAsync();
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(15));
             await dialog.CheckAsync();
@@ -527,7 +530,8 @@ public partial class MainWindow
         finally
         {
             dialog.Shutdown();
-            ConnectionsHost.Content = connections;
+            ConnectionsHost.Children.Clear();
+            ConnectionsHost.Children.Add(connections);
             AssistantSummary.Text = previousSummary;
             if (currentPage == "Connections") GoBack();
         }

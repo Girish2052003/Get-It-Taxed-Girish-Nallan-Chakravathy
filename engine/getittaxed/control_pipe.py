@@ -91,6 +91,7 @@ class DesktopPipe:
         self.app = app
         self.lock = threading.RLock()
         self.current = None
+        self.accept_thread = None
         self.binding = None
         self.slots = threading.BoundedSemaphore(6)
 
@@ -99,7 +100,35 @@ class DesktopPipe:
             if self.current is not None:
                 self.binding = None
                 listener, self.current = self.current, None
-                listener.close()
+                worker, self.accept_thread = self.accept_thread, None
+                try:
+                    if os.name == "nt" and worker is not None:
+                        self._wake_windows_accept(listener, worker)
+                finally:
+                    listener.close()
+
+    @staticmethod
+    def _wake_windows_accept(listener, worker):
+        # PipeListener.close only closes queued instances. An instance already
+        # waiting in ConnectNamedPipe would retain the name indefinitely and
+        # block FILE_FLAG_FIRST_PIPE_INSTANCE on a same-process restart.
+        # Wake the pending accept before closing the queue. Open and close
+        # anonymously, with no authentication response or application message.
+        import _winapi
+        security_sqos_anonymous = 0x00100000  # SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS
+        for _ in range(2):  # CPython prepares one spare ahead of each accept.
+            if not worker.is_alive():
+                return
+            try:
+                handle = _winapi.CreateFile(
+                    listener.address, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE,
+                    0, _winapi.NULL, _winapi.OPEN_EXISTING, security_sqos_anonymous, _winapi.NULL)
+            except OSError:
+                break
+            _winapi.CloseHandle(handle)
+        # Withdrawal must still return if another local client stalled during
+        # its handshake. The retired listener cannot dispatch new commands.
+        worker.join(timeout=1)
 
     def refresh(self):
         from .assistant_connection import _selection, _read_selection, _owner
@@ -134,7 +163,8 @@ class DesktopPipe:
             listener = Listener(address, family=family, authkey=key, backlog=6)
             self.current = listener
             self.binding = hashlib.sha256(raw).digest()
-            threading.Thread(target=self._serve, args=(listener, control), daemon=True).start()
+            self.accept_thread = threading.Thread(target=self._serve, args=(listener, control), daemon=True)
+            self.accept_thread.start()
 
     def _serve(self, listener, control):
         from multiprocessing import AuthenticationError

@@ -74,10 +74,14 @@ class ChatBridgeTests(unittest.TestCase):
 
     def restart(self):
         root = self.app.data_dir
+        previous = self.app.control_pipe.accept_thread
         self.app.shutdown()
+        if os.name == "nt":
+            self.assertFalse(previous.is_alive(), "The previous Windows pipe is still waiting for a client.")
         self.app = Application(root)
         self.addCleanup(self.app.shutdown)
         self.app.start_desktop_assistant()
+        self.assertIsNotNone(self.app.control_pipe.current, "The same approval must rebind the local pipe on restart.")
 
     def chat(self, action, **params):
         return self.app.dispatch("assistant.chat." + action, params)
