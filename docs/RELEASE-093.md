@@ -1,0 +1,28 @@
+# Get It Taxed 0.9.3 for Windows
+
+## What changed
+
+- In a supported grid, a total next to a row identifier now uses that identifier as a filter. Previously a row could receive the total for the whole table. A missing or ambiguous match stays visible for review.
+- Local planning can read additional explicit calculations in column headings. The engine checks the original headings, inputs and operations before accepting a result.
+- Large Excel sources show progress while the engine checks formulas and merged cells. The reader skips unnecessary work on empty styled cells while checking their addresses.
+- Automatic planning can pack repeated layout information into fewer pages. A new audit can warn about a clearly insufficient request allowance before reading the entire source folder. The app preserves your limits and the independent review.
+- The cell review includes source evidence for partial tables and failed calculations when available. It keeps missing fields distinct from genuine zeros.
+- Each branch must reconcile its own cell counts and report before the whole audit can be marked verified. The app distinguishes a checked empty selection from a workbook filled with values.
+
+## Check a completed workbook
+
+Use **Deterministic**, **Hybrid** or **Agentic** mode with the original template and its corresponding sources. Keep the originals and open the saved workbook in the results folder. Check the audit status and review the evidence for each target cell. If an input is missing or ambiguous, review unresolved cells before using totals that depend on them.
+
+## Update safely
+
+After the signed release is available, finish active work and open **Updates → Check online → Download and install**. After restart, check that **Updates** shows **0.9.3**. The update path covers the corrected 0.9.0, 0.9.1 and 0.9.2 on Windows x64 and ARM64. For an older launcher, back up your data and use the universal installer on **Automatic**.
+
+## Verification scope
+
+The release checks cover blank and prefilled templates, missing inputs, negative amounts, zeroes and dependent formulas. The bounded check tests 96 synthetic cases across the three modes. A separate randomized check compares saved values with independent calculations and checks how the app handles a provider outage. The local model simulator supplies plans. Private workbooks and live model responses require separate verification.
+
+The [completion check](../scripts/prove_workbook_coverage.py) proves the arithmetic conditions on cell counts. It cannot establish that an instruction was interpreted correctly or that the source contains every transaction.
+
+Native tests exercise both Windows architectures, four installer configurations, restart, rollback and pairing. The disposable 0.9.4 package is confined to the upgrade rehearsal.
+
+[Installation and recovery](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/docs/FIRST-START.md) · [Bounded workbook checks](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/docs/BOUNDED-WORKBOOK-CHECKS.md)

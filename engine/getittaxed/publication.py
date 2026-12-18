@@ -16,6 +16,38 @@ from .contracts import PlanError, valid_partial_result
 from .updates import sha256_file
 
 
+_COUNTS = ("accounted_cells", "preserved_cells", "required_cells",
+           "verified_cells", "no_matching_cells", "unresolved_cells")
+
+
+def coverage_conditions(accounted, preserved, required, verified, no_match, unresolved):
+    """Integer constraints also evaluated on symbolic counts by the release check."""
+    return (accounted == preserved + required, required == verified + no_match + unresolved,
+            required > 0, unresolved == 0)
+
+
+def complete_counts(summary):
+    counts = [summary.get(name) for name in _COUNTS]
+    return (all(type(value) is int and value >= 0 for value in counts)
+            and all(coverage_conditions(*counts)))
+
+
+def complete_reports(branches, expected):
+    """No clean run from an empty, missing, repeated or non-final branch."""
+    if not expected or len(branches) != expected:
+        return False
+    indices, paths = set(), set()
+    for branch in branches:
+        index, report = branch["index"], branch.get("report")
+        if (type(index) is not int or not 0 <= index < expected or index in indices
+                or not report or report in paths or branch["status"] != "verified"
+                or branch["issues"] or not complete_counts(branch["summary"])):
+            return False
+        indices.add(index)
+        paths.add(report)
+    return True
+
+
 def checked_json(descriptor):
     path = Path(descriptor["path"])
     if sha256_file(path) != descriptor["sha256"]:

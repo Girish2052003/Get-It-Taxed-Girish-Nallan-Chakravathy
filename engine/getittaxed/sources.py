@@ -267,12 +267,22 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
 
     def read_row(rn, row):
         cells, previous_col = [], 0
-        for node in row.findall(cell_tag):
+        suffix = str(rn)
+        for node in row.iterchildren(cell_tag):
             location = node.get("r")
-            n, col = wb.coordinates(location)
-            if n != rn or col <= previous_col:
-                raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
+            # The next canonical address proves both row and column in a
+            # contiguous run. Gaps and malformed addresses take the full check.
+            col = previous_col + 1
+            if col > 16384 or location != get_column_letter(col) + suffix:
+                n, col = wb.coordinates(location)
+                if n != rn or col <= previous_col:
+                    raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
             previous_col = col
+            # A style-only cell has no formula, value or inline text. Check
+            # its address above even if there is no value to retain. An error
+            # cell without a cache must still be recorded as unavailable.
+            if not len(node) and node.get("t") != "e":
+                continue
             cells.append((node, location, col))
 
         # Determine ownership before interpreting a cached value. Invalid date,
@@ -281,14 +291,15 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
         ownership = tuple(dependencies.for_row(rn))
         vals, unavailable, fixed_width = [], {}, {}
         for node, location, col in cells:
-            formula = node.find(formula_tag)
+            literal = node[0] if len(node) == 1 and node[0].tag == value_tag else None
+            formula = None if literal is not None else node.find(formula_tag)
             # A formatting-only cell does not establish a population member.
             # Preserve formula anchors and actual cached/stored content, while
             # representing wholly absent owned values through table metadata.
             owner = None
             if formula is None:
                 kind = node.get("t", "n")
-                raw = node.findtext(value_tag)
+                raw = (literal.text or "") if literal is not None else node.findtext(value_tag)
                 if kind != "e" and raw is None and not any(text.text for text in node.iter(text_tag)):
                     continue
                 if ownership:
@@ -354,16 +365,26 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
 _row_progress = ContextVar("worksheet_progress", default=None)
 
 
-def _show_rows(rows, emit, started):
-    """Keep long sheets visibly active without counting a file as finished."""
-    previous = started
+def _sheet_progress(emit, field, label):
+    """Throttle each worksheet pass without counting a file as finished."""
+    previous = _progress_clock()
+
+    def report(seen):
+        nonlocal previous
+        now = _progress_clock()
+        if now - previous >= 2:
+            emit({"phase": "indexing", field: seen,
+                  "message": f"{label} · {seen:,} rows scanned in this worksheet pass."})
+            previous = now
+
+    return report
+
+
+def _show_rows(rows, emit):
+    report = _sheet_progress(emit, "worksheet_rows", "Reading Excel data")
     for seen, row in enumerate(rows, 1):
         if seen % 256 == 0:
-            now = _progress_clock()
-            if now - previous >= 2:
-                emit({"phase": "indexing", "worksheet_rows": seen,
-                      "message": f"Reading Excel data · {seen:,} rows scanned in this worksheet pass."})
-                previous = now
+            report(seen)
         yield row
 
 
@@ -414,12 +435,13 @@ def _xlsx_tables(path, fmt):
                 if rel == "table"
             ]
             native = [node for _, node in table_parts]
-            computations, merged = inspect_computations(package, part, table_parts)
+            progress = _row_progress.get()
+            report = _sheet_progress(progress, "feature_rows", "Checking Excel formulas and merges") if progress else None
+            computations, merged = inspect_computations(package, part, table_parts, row_progress=report)
 
             def sheet_rows():
                 rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations, zero_masks)
-                progress = _row_progress.get()
-                return _show_rows(rows, progress, _progress_clock()) if progress else rows
+                return _show_rows(rows, progress) if progress else rows
 
             def with_features(entries, *, native_part=None, native_body=None, excluded=()):
                 def population_metadata(metadata, coverage):

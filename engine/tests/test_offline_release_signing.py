@@ -48,20 +48,20 @@ class OfflineReleaseSigning(unittest.TestCase):
         self.git("config", "core.autocrlf", "false")
         bodies = {
             **{name: "synthetic plugin template\n" for name in PLUGIN_FILES},
-            "engine/getittaxed/__init__.py": '__version__ = "0.9.2"\n',
+            "engine/getittaxed/__init__.py": '__version__ = "0.9.3"\n',
             "engine/getittaxed/__main__.py": "# synthetic\n",
             "engine/getittaxed/service.py": "# synthetic\n",
             "engine/getittaxed/release-public-key.txt": self.public,
             "scripts/verify_alia_installation.py": "# synthetic\n",
-            "desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj": "<Version>0.9.2</Version>",
-            "desktop/GetItTaxed.CrossPlatform/GetItTaxed.CrossPlatform.csproj": "<Version>0.9.2</Version>",
-            "packaging/installer.iss": '#define AppVersion "0.9.2"',
+            "desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj": "<Version>0.9.3</Version>",
+            "desktop/GetItTaxed.CrossPlatform/GetItTaxed.CrossPlatform.csproj": "<Version>0.9.3</Version>",
+            "packaging/installer.iss": '#define AppVersion "0.9.3"',
             "publisher/v0.5.0/feed.json": "{}",
             "updates/stable.json": "{}",
             "updates/stable-v2.json": '{"version":"0.9.0"}',
-            "updates/stable-v3.json": '{"version":"0.9.1"}',
-            "publisher/v0.9.1/acceptance-v0.9.2/x64/feed.json": '{"historical_trial":true}',
-            "publisher/current.json": '{"version":"0.9.1"}',
+            "updates/stable-v3.json": '{"version":"0.9.2"}',
+            "publisher/v0.9.2/acceptance-v0.9.3/x64/feed.json": '{"historical_trial":true}',
+            "publisher/current.json": '{"version":"0.9.2"}',
         }
         for name, value in bodies.items():
             path = self.repo / name
@@ -71,25 +71,25 @@ class OfflineReleaseSigning(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Synthetic input")
         self.source = self.git("rev-parse","HEAD")
         (self.release / "BUILD-RECEIPT.txt").write_text(
-            f"Source commit: {self.source}\nVersion: 0.9.2\nBuild and acceptance workflow: https://github.com/Test/Fixture/actions/runs/10\n")
+            f"Source commit: {self.source}\nVersion: 0.9.3\nBuild and acceptance workflow: https://github.com/Test/Fixture/actions/runs/10\n")
         targets = ("win-x64", "win-arm64")
         with (self.release / "SHA256SUMS.txt").open("w") as checks:
             for platform in targets:
-                path = self.portable(self.release, "0.9.2", platform)
+                path = self.portable(self.release, "0.9.3", platform)
                 checks.write(offline.sha256(path) + "  " + path.name + "\n")
         stamp_path = self.directory / "stamp.json"
-        stamp(self.repo, self.source, "0.9.2", "0.9.3", stamp_path)
+        stamp(self.repo, self.source, "0.9.3", "0.9.4", stamp_path)
         for platform in targets:
             folder = self.acceptance / ("Trust-acceptance-" + platform)
             folder.mkdir(parents=True)
-            archive = self.portable(folder, "0.9.3", platform)
-            engine = acceptance_artifacts.verify_engine_population(archive, self.repo, self.source, "0.9.2")
+            archive = self.portable(folder, "0.9.4", platform)
+            engine = acceptance_artifacts.verify_engine_population(archive, self.repo, self.source, "0.9.3")
             source = acceptance_artifacts.installed_alia_source(self.repo, self.source, engine)
-            fixture.AcceptanceInstalledAlia().native_receipts(folder, source, platform, "0.9.3")
+            fixture.AcceptanceInstalledAlia().native_receipts(folder, source, platform, "0.9.4")
             acceptance_artifacts.finalize(folder, self.repo, stamp_path, platform)
         self.git("restore", ".")
         root = patch.object(offline, "ROOT", self.repo)
-        version = patch.object(offline, "__version__", "0.9.2")
+        version = patch.object(offline, "__version__", "0.9.3")
         for p in (root, version):
             p.start()
             self.addCleanup(p.stop)
@@ -130,10 +130,10 @@ class OfflineReleaseSigning(unittest.TestCase):
     def test_plugin_bytes_are_pinned_to_git_for_production_and_acceptance(self):
         for stamped in (False, True):
             folder = self.acceptance / "Trust-acceptance-win-x64" if stamped else self.release
-            package = folder / portable_asset("0.9.3" if stamped else "0.9.2", "win-x64")
+            package = folder / portable_asset("0.9.4" if stamped else "0.9.3", "win-x64")
             def verify(path):
                 return acceptance_artifacts.verify_engine_population(
-                    path, self.repo, self.source, "0.9.2", stamped=stamped)
+                    path, self.repo, self.source, "0.9.3", stamped=stamped)
             identity = verify(package)
             installed = engine_sources(self.repo / "engine/getittaxed")
             with zipfile.ZipFile(package) as archive:
@@ -154,20 +154,20 @@ class OfflineReleaseSigning(unittest.TestCase):
         result = self.prepare()
         self.assertFalse(result["published"])
         self.assertEqual(result["source_commit"], self.source)
-        staged = self.repo / "publisher/v0.9.2"
+        staged = self.repo / "publisher/v0.9.3"
         self.assertEqual(verify_combined(staged, self.public)["platforms"], ["win-arm64", "win-x64"])
         self.assertEqual(len(list(staged.rglob("signature.ed25519"))), 4)
-        self.assertEqual(json.loads((self.repo / "publisher/current.json").read_bytes()), {"version":"0.9.2"})
+        self.assertEqual(json.loads((self.repo / "publisher/current.json").read_bytes()), {"version":"0.9.3"})
         self.assertEqual((self.repo / "updates/stable-v2.json").read_text(), '{"version":"0.9.0"}')
-        self.assertEqual((self.repo / "updates/stable-v3.json").read_text(), '{"version":"0.9.1"}')
-        archived = self.repo / "publisher/v0.9.1/acceptance-v0.9.2/x64/feed.json"
+        self.assertEqual((self.repo / "updates/stable-v3.json").read_text(), '{"version":"0.9.2"}')
+        archived = self.repo / "publisher/v0.9.2/acceptance-v0.9.3/x64/feed.json"
         self.assertEqual(archived.read_text(), '{"historical_trial":true}')
-        self.assertEqual(len(list((staged / "acceptance-v0.9.3").rglob("signature.ed25519"))), 2)
+        self.assertEqual(len(list((staged / "acceptance-v0.9.4").rglob("signature.ed25519"))), 2)
         self.assertFalse(list(self.repo.rglob("*.gitu")))
         self.assertFalse(any(b"PRIVATE KEY" in p.read_bytes() for p in staged.rglob("*") if p.is_file()))
 
     def test_changed_release_bytes_and_altered_acceptance_are_rejected(self):
-        original = self.release / portable_asset("0.9.2","win-x64")
+        original = self.release / portable_asset("0.9.3","win-x64")
         payload = original.read_bytes()
         original.write_bytes(payload+b"changed")
         with self.assertRaisesRegex(ValueError, "verified build receipt"):
@@ -177,5 +177,5 @@ class OfflineReleaseSigning(unittest.TestCase):
         proof.write_text('{"passed":false}')
         with self.assertRaisesRegex(ValueError, "update/recovery"):
             self.prepare()
-        self.assertFalse((self.repo / "publisher/v0.9.2").exists())
-        self.assertEqual(json.loads((self.repo / "publisher/current.json").read_bytes()), {"version":"0.9.1"})
+        self.assertFalse((self.repo / "publisher/v0.9.3").exists())
+        self.assertEqual(json.loads((self.repo / "publisher/current.json").read_bytes()), {"version":"0.9.2"})

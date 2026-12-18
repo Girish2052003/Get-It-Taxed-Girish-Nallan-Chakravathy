@@ -315,9 +315,10 @@ class PlanningBudgetInsufficient(PlanningPaused):
 
     def __init__(self, details):
         self.details = details
+        prefix = ("The source files have not been indexed. " if details.get("before_source_capture") else "")
         if details.get("minimum_inventory_requests", 0) <= details.get("remaining_model_requests", 0):
             super().__init__(
-                f"Checking the remaining workbook pages needs at least {details['minimum_inventory_reserved_tokens']:,} "
+                f"{prefix}Checking the remaining workbook pages needs at least {details['minimum_inventory_reserved_tokens']:,} "
                 f"reserved tokens, but this run has {details['remaining_reserved_tokens']:,} left. "
                 "The app reserves the request and maximum reply, even for short answers. "
                 "Use a separate local audit, or adjust the output and run limits for a new audit. "
@@ -325,7 +326,7 @@ class PlanningBudgetInsufficient(PlanningPaused):
             )
             return
         super().__init__(
-            f"The remaining inventory requires at least {details['minimum_inventory_requests']} model requests, "
+            f"{prefix}The remaining inventory requires at least {details['minimum_inventory_requests']} model requests, "
             f"but only {details['remaining_model_requests']} remain in this run's request budget. "
             "Source planning, evidence retrieval and repairs may require additional requests. "
             "Start a new audit with a larger request budget, or use a capable model and a larger evidence-page "
@@ -954,9 +955,11 @@ class TemplatePlanner:
         # different encoding must never give old tasks a fresh repair budget.
         selection = self.run_dir / "planning-page-selection.json"
         self.measured_input_limits = {}
+        dense = False
         if selection.is_file():
             retained = json.loads(selection.read_text(encoding="utf-8"))
             compact = retained.get("compact_inventory") is True
+            dense = retained.get("dense_inventory") is True
             for measured in retained.get("checked_requests", []):
                 if type(measured.get("input_capacity")) is int:
                     self.measured_input_limits.setdefault(measured["role"], set()).add(measured["input_capacity"])
@@ -964,7 +967,7 @@ class TemplatePlanner:
             compact = all(isinstance(record, dict) and record.get("compact_inventory") is True
                           for record in self.state.values())
         self.documents = PlanningDocuments(template, inventory, planning_page_bytes(settings),
-                                           lazy_table_details=True, compact_inventory=compact)
+                                           lazy_table_details=True, compact_inventory=compact, dense_inventory=dense)
         self.evidence = evidence_index(template)
         self.input_identity = [template["sha256"], inventory.get("sha256") or fingerprint(inventory)]
 

@@ -66,6 +66,33 @@ The gateway removes JSON separator whitespace without altering literal evidence 
 
 The `planning-checkpoints.json` file retains phase identity, input fingerprint, request/verification state, selected document page and attempts. An interrupted provider call resumes the current attempt. Each actual outbound request still spends budget. A rejected proposal consumes an attempt. Task proposals stop after initial execution and three corrections. A previously accepted checkpoint creates no new request.
 
+A new AI-led run without a local preview checks the captured template before
+indexing SOURCE. This early check compares each possible page size with the
+original call limit and effective token allowance, including a configured USD
+ceiling. It takes the smallest call count and smallest reservation independently
+across the candidates. A single proven shortfall across every candidate pauses
+the run without using the provider or scanning the source folder. If any
+projection is unknown or these bounds fit, ordinary admission continues. The
+early check skips existing source commitments, model ledgers, checkpoints,
+imported plans, correction reviews, local previews and independent authored
+requirements. None of the projections establish that a run will finish.
+
+Automatic selection can now try a denser encoding if the original multi-batch
+inventory exceeds either captured limit. Adjacent records with the same keys
+can share fields across rows, including merged geometry, symbolic references,
+validation data and worksheet instructions. The encoder reconstructs and
+compares every table against its original records before use. It selects this
+layout only when at least one lower bound improves and neither increases.
+The byte ceiling, output allowance, review and blind pass remain unchanged.
+The selection and initial request digest bind the chosen encoding across
+resume and model switches, even when provider context is unknown. A retained
+layout without the new flag continues using its original encoding.
+
+The synthetic checks in `engine/tests/test_inventory_preflight.py` cover
+a nine-batch geometry fixture, preservation of citations and geometry, a
+mock provider and 1,000 bounded combinations of possible page projections.
+These checks do not establish interpretation quality for live workbooks.
+
 Before inventory dispatch, `inventory-capacity.json` records a lower bound for
 the remaining mandatory model requests against the captured run limit and actual
 spent calls. A fresh batch needs a primary proposal, independent review and blind

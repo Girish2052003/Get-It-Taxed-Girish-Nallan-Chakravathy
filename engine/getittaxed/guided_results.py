@@ -36,12 +36,35 @@ def folder_name(record, scopes, clean):
 def delivery_rows(entries, writes):
     # Project only the final gate's authorized, typed writes. Never promote a
     # provisional calculation or a retained input value to the overview.
-    values = {(w["sheet"], w["cell"]): w.get("cached_value") if w["kind"] == "formula" else w.get("value")
-              for w in writes}
-    return [(e["sheet"], e["cell"], e["status"],
-             values.get((e["sheet"], e["cell"])) if e["status"] == "verified" else None,
-             e.get("reason", "") if e["status"] != "verified" else "")
-            for e in entries if e["status"] in {"verified", "no_matching_records", "unresolved"}]
+    values = {}
+    for write in writes:
+        key = write["sheet"], write["cell"]
+        if key in values:
+            raise PlanError("Multiple writes refer to one result cell.")
+        values[key] = write.get("cached_value") if write["kind"] == "formula" else write.get("value")
+    rows = []
+    consumed = object()
+    remaining = len(values)
+    for entry in entries:
+        state = entry["status"]
+        if state not in {"verified", "no_matching_records", "unresolved"}:
+            continue
+        key = entry["sheet"], entry["cell"]
+        # A checked blank still has its own write. Track consumed bindings so
+        # a later conflicting status cannot reclassify the same output cell.
+        if values.get(key) is consumed:
+            raise PlanError("Multiple output entries refer to one result cell.")
+        if state == "verified" and key not in values:
+            raise PlanError("A verified result cell needs its own checked write.")
+        if key in values:
+            remaining -= 1
+        value = values.get(key)
+        values[key] = consumed
+        rows.append((*key, state, value if state == "verified" else None,
+                     entry.get("reason", "") if state != "verified" else ""))
+    if remaining:
+        raise PlanError("A workbook write is missing from the result ledger.")
+    return rows
 
 
 def _label(status):

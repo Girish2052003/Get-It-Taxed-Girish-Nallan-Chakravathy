@@ -162,16 +162,24 @@ def _large_style_inventory(template, *, compact_limit=None):
     return False
 
 
-def _style_fields(record):
-    """Only captured formatting records are encoded. Keep references as separate fields."""
+def _style_fields(record, *, dense=False):
+    """Keep retained layouts style-only. New dense tables include geometry.
+
+    Only group adjacent records with exactly the same shape. Never expand a
+    symbolic range into physical cells or infer a missing key from its peers.
+    """
     root = next(iter(record))
+    if dense and root in {"merged_ranges", "referenced_ranges"}:
+        return (root,)
+    if root not in {"cell", "formatted_ranges", "formatted_rows", "blank_areas"} and not (
+            dense and root in {"instructions", "data_validations", "symbolic_ranges"}):
+        return None
     nested = "attributes" if root in {"blank_areas", "formatted_rows"} else root
     fields = record.get(nested)
-    if (root not in {"cell", "formatted_ranges", "formatted_rows", "blank_areas"}
-            or not isinstance(fields, dict) or "number_format_style" not in fields
-            or not all(isinstance(k, str) and "." not in k for k in (*fields, *record))):
+    if not isinstance(fields, dict) or not fields or (not dense and "number_format_style" not in fields) or any(
+            not isinstance(key, str) or "." in key for key in (*fields, *record)):
         return None
-    return tuple([nested + "." + k for k in fields] + [k for k in record if k != nested])
+    return tuple([nested + "." + key for key in fields] + [key for key in record if key != nested])
 
 
 def _layout(record, *, expand=False):
@@ -244,20 +252,27 @@ def inventory_window(page, start, stop):
     return {**page, "entries": entries, "record_window": [start, stop]}
 
 
-def compact_sheet_records(records, limit):
+def compact_sheet_records(records, limit, *, dense=False):
     """Factor repeated field names, never text or coordinates, into self-contained tables.
 
     Keep oversize originals in the normal fragment path. Each table is delivered
     in full within one page, including its field names and all original ref IDs.
     """
-    for fields, items in groupby(records, _style_fields):
+    for fields, items in groupby(records, lambda record: _style_fields(record, dense=dense)):
         if not fields:
             for item in items:
                 yield _layout(item)
             continue
         def emit():
-            varying = [i for i, column in enumerate(zip(*rows))
-                       if any(type(x) is not type(column[0]) or x != column[0] for x in column[1:])]
+            def varies(column):
+                if dense:
+                    # Nested JSON with True and 1 or 0.0 and -0.0 compares
+                    # equal in Python. Shared values must retain exact types.
+                    first = canonical(column[0])
+                    return any(canonical(x) != first for x in column[1:])
+                return any(type(x) is not type(column[0]) or x != column[0] for x in column[1:])
+
+            varying = [i for i, column in enumerate(zip(*rows)) if varies(column)]
             table = {"shared": {k: rows[0][i] for i, k in enumerate(fields) if i not in varying},
                      "fields": [fields[i] for i in varying],
                      "rows": [[row[i] for i in varying] for row in rows]}
@@ -269,7 +284,10 @@ def compact_sheet_records(records, limit):
                 yield table
 
         rows, originals, original_size = [], [], 0
-        overhead = wire_size({"fields": list(fields), "rows": []}) + 4
+        # A table without a single constant column still has a shared
+        # dictionary. Counting it avoids throwing away all compaction when
+        # otherwise-full tables overflow the limit by a few bytes.
+        overhead = wire_size({"fields": list(fields), "rows": [], **({"shared": {}} if dense else {})}) + 4
         size = overhead
         for record in items:
             row = [record[k][sub] if dot else record[k] for k, dot, sub in
@@ -288,7 +306,8 @@ def compact_sheet_records(records, limit):
 
 
 class PlanningDocuments:
-    def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False, compact_inventory=False):
+    def __init__(self, template, inventory, limit=PAGE_BYTES, *, lazy_table_details=False, compact_inventory=False,
+                 dense_inventory=False):
         self.limit = limit
         self.docs = {}
         self.lazy_tables = {}
@@ -302,12 +321,14 @@ class PlanningDocuments:
         self.references = TemplateReferences(template.get("sha256"))
         self.template_documents = {"sheet:" + sheet["name"] for sheet in template["sheets"]}
         self.table_count = len(inventory.get("tables", []))
-        compact_styles = _large_style_inventory(template, compact_limit=2 * limit + 1024 if compact_inventory else None)
+        compact_styles = dense_inventory or _large_style_inventory(
+            template, compact_limit=2 * limit + 1024 if compact_inventory else None)
         self.compact_inventory = compact_inventory
         self.table_encoding = compact_inventory and compact_styles
         for sheet in template["sheets"]:
             records = sheet_records(sheet, self.references)
-            self.add("sheet:" + sheet["name"], compact_sheet_records(records, limit) if compact_styles else records)
+            self.add("sheet:" + sheet["name"], compact_sheet_records(
+                records, limit, dense=dense_inventory) if compact_styles else records)
             self.workbook.append({"name": sheet["name"], "pages": len(self.docs["sheet:" + sheet["name"]])})
         self.add("workbook-index", self.workbook)
         self.add(

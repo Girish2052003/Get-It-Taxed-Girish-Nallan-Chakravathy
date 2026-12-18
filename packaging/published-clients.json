@@ -1310,6 +1310,83 @@
           "sha256": "a6ffdca77c867492b97d44df225f7cbfbb7c852a01067842d8e5f8f61fa1fa7e"
         }
       }
+    },
+    {
+      "version": "0.9.2",
+      "publication": {
+        "id": 487432205,
+        "tag_name": "v0.9.2",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-18T05:36:02Z",
+        "target_commitish": "408385aa710bc8316f729a63ceef4aeafc5100f4",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.9.2",
+        "assets": [
+          {
+            "id": 899515421,
+            "name": "GetItTaxed-0.9.2-Windows-arm64.zip",
+            "size": 145307252,
+            "state": "uploaded",
+            "digest": "sha256:e166212b784f5fe2099937bfbb76588fe82d9ead2d1edb50ee74ed5f09cbc896",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Windows-arm64.zip"
+          },
+          {
+            "id": 899515474,
+            "name": "GetItTaxed-0.9.2-Windows-x64.zip",
+            "size": 105560172,
+            "state": "uploaded",
+            "digest": "sha256:c38bb227f2e49f129b08e9e98170a9746e871dfa7f9075ee4d8fa15cbdbca237",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Windows-x64.zip"
+          }
+        ]
+      },
+      "portables": {
+        "win-arm64": {
+          "asset": "GetItTaxed-0.9.2-Windows-arm64.zip",
+          "sha256": "e166212b784f5fe2099937bfbb76588fe82d9ead2d1edb50ee74ed5f09cbc896"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.9.2-Windows-x64.zip",
+          "sha256": "c38bb227f2e49f129b08e9e98170a9746e871dfa7f9075ee4d8fa15cbdbca237"
+        }
+      },
+      "installer_publication": {
+        "id": 487432205,
+        "tag_name": "v0.9.2",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-12-18T05:36:02Z",
+        "target_commitish": "408385aa710bc8316f729a63ceef4aeafc5100f4",
+        "source_url": "https://api.github.com/repos/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tags/v0.9.2",
+        "assets": [
+          {
+            "id": 899515420,
+            "name": "GetItTaxed-0.9.2-Windows-arm64-Setup.exe",
+            "size": 98391723,
+            "state": "uploaded",
+            "digest": "sha256:023de460745f271740adcddd66c46c6d1562bf8d2a2b583193846783adccc061",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Windows-arm64-Setup.exe"
+          },
+          {
+            "id": 899515419,
+            "name": "GetItTaxed-0.9.2-Windows-x64-Setup.exe",
+            "size": 74190236,
+            "state": "uploaded",
+            "digest": "sha256:dc33ac4e46a7c6e82a1c6a3a0218de40f88aeb8db4e2b8d5639787def304a2e0",
+            "browser_download_url": "https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Windows-x64-Setup.exe"
+          }
+        ]
+      },
+      "installers": {
+        "win-arm64": {
+          "asset": "GetItTaxed-0.9.2-Windows-arm64-Setup.exe",
+          "sha256": "023de460745f271740adcddd66c46c6d1562bf8d2a2b583193846783adccc061"
+        },
+        "win-x64": {
+          "asset": "GetItTaxed-0.9.2-Windows-x64-Setup.exe",
+          "sha256": "dc33ac4e46a7c6e82a1c6a3a0218de40f88aeb8db4e2b8d5639787def304a2e0"
+        }
+      }
     }
   ]
 }

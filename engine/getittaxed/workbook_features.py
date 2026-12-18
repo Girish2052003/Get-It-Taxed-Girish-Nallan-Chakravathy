@@ -86,31 +86,41 @@ def _table_features(package, part, table):
     return result
 
 
-def inspect_computations(package, part, tables=()):
+def inspect_computations(package, part, tables=(), *, row_progress=None):
     """Return range-bound dependencies and horizontal merge observations.
 
     ``tables`` contains the exact relationship-resolved table parts and XML
     nodes. Workbook names, customer labels and file names carry no semantics.
     """
     features, merged = [], {}
+    row_tag, cell_tag, formula_tag = map(wb.tag, ("row", "c", "f"))
+    seen = 0
     with package.open(part) as stream:
-        for _, node in ET.iterparse(stream, events=("end",), tag=(wb.tag("row"), wb.tag("mergeCell")),
+        for _, node in ET.iterparse(stream, events=("end",), tag=(row_tag, wb.tag("mergeCell")),
                                     resolve_entities=False, no_network=True, load_dtd=False):
-            if node.tag == wb.tag("row"):
-                for cell in node.findall(wb.tag("c")):
-                    formula = cell.find(wb.tag("f"))
-                    if formula is None:
-                        continue
+            if node.tag == row_tag:
+                # Filter in libxml before creating Python objects. Rows may
+                # contain thousands of styled cells and no formulas at all.
+                for formula in node.iter(formula_tag):
                     kind = formula.get("t", "normal")
                     area = formula.get("ref")
                     # A shared group's ref is not blanket ownership: a member
                     # must carry t='shared' and si. Explicit literal overrides
                     # inside that rectangle remain source constants.
                     if kind in {"array", "dataTable"} or (area and kind != "shared"):
+                        # As in the cell reader, only the first direct <f>
+                        # of a direct <c> is the cell's formula declaration.
+                        cell = formula.getparent()
+                        if (cell.tag != cell_tag or cell.getparent() is not node
+                                or cell.find(formula_tag) is not formula):
+                            continue
                         features.append(_feature({"array": "array_formula", "dataTable": "data_table_formula"}
                                                  .get(kind, "special_formula_range"),
                                                  part, area, formula, anchor=cell.get("r"),
                                                  formula="=" + (formula.text or "")))
+                seen += 1
+                if row_progress and seen % 256 == 0:
+                    row_progress(seen)
             else:
                 ref = node.get("ref")
                 top, left, bottom, right = wb.bounds(ref)

@@ -1577,6 +1577,11 @@ class Application:
             if not expected_inventory_digest:
                 if not source_directory.is_dir():
                     raise PlanError("The selected SOURCE folder is not readable and no committed inventory is available.")
+                if (execution_mode == "agentic" and not commitment and not record.get("local_preview")
+                        and not record.get("imported_plan_path") and not record.get("review_context")
+                        and record.get("requirements_origin") != "independently_authored"):
+                    from .planning_selection import preflight_inventory_budget
+                    preflight_inventory_budget(settings, template, directory, cancel=cancel)
                 if record.get("guided_output"):
                     from .audit_activity import typical_duration
                     duration = typical_duration(directory.parent, self.record(run_id))
@@ -1840,6 +1845,8 @@ class Application:
                     self._progress(run_id, {**data, "phase": "running", "branch": scope.get("branch"),
                         "company": scope.get("company"), "tasks_done": sum(work_done),
                         "tasks_total": len(plan["tasks"]) * len(scopes)})
+            from .publication import complete_counts, complete_reports
+
             def branch_run(index, scope):
                 from .learning_context import retained_guidance
                 learning = retained_guidance(self.memory, directory, template, inventory, scope, phase="repair")
@@ -1884,8 +1891,11 @@ class Application:
                     if not changed or gate_round == 3:
                         break
                     self._progress(run_id, {"branch": scope.get("branch"), "message": "Rechecking failed final-publication tasks within their remaining repair budget."})
+                if record.get("guided_output"):
+                    from .guided_results import delivery_rows
+                    projections[index] = delivery_rows(entries, writes)
                 # Partial must be visible from the filename even before reading its ledger.
-                clean = outcome["status"] == "verified" and not issues and not global_issues and summary["required_cells"] > 0
+                clean = outcome["status"] == "verified" and not issues and not global_issues and complete_counts(summary)
                 status = "verified" if clean else "partial"
                 extension = Path(record["snapshot_path"]).suffix.lower()
                 report_path = output / (name + ("-MODEL-SAMPLE" if record.get("model_acceptance") else "-VERIFIED" if clean else "-PARTIAL") + extension)
@@ -1914,9 +1924,6 @@ class Application:
                            **({"publication": {"status": "blocked_incomplete_inventory", "candidate_receipt_status": "provisional",
                                                 "reason": publication_hold["reason"]}} if publication_hold else {})})
                 self._write_evidence_index(output / evidence_file, name + "-accountability.json", plan, outcome, entries, inventory)
-                if record.get("guided_output"):
-                    from .guided_results import delivery_rows
-                    projections[index] = delivery_rows(entries, writes)
                 return {"report": str(report_path), "scope": scope, "summary": summary, "issues": issues, "index": index,
                         "accountability": {"name": name + "-accountability.json",
                                            "sha256": sha256_file(output / (name + "-accountability.json"))},
@@ -1951,6 +1958,10 @@ class Application:
             if not summary["required_cells"]:
                 all_issues.append({"category": "no_audit_outputs", "reason": "No required audit outputs were defensibly identified."})
             waiting = any(branch["status"] == "waiting" for branch in branch_summaries)
+            if (not cancel.is_set() and not waiting and not all_issues
+                    and not complete_reports(branch_summaries, len(scopes))):
+                all_issues.append({"category": "incomplete_publication", "reason":
+                    "The published branch reports do not account for every required cell. Review the report details."})
             status = "cancelled" if cancel.is_set() else "waiting" if waiting else "partial" if all_issues or summary["unresolved_cells"] else "verified"
             historical = [item for item in record.get("historical_reports", []) if item["path"] not in reports]
             manifest = {"run_id": run_id, "status": status, "engine_version": __version__, "template_sha256": template["sha256"],
@@ -1987,6 +1998,9 @@ class Application:
             message = ("Verified audit complete." if status == "verified" else
                        "Audit paused because a model request could not complete. Completed receipts and the current repair are retained." if status == "waiting" else
                        "Run completed with explicit unresolved items.")
+            if status == "verified" and delivery.get("result_kind") == "review":
+                message = ("Checks complete. No values were filled. The review workbook lists checked blanks "
+                           "and selections with no matching records.")
             if status == "partial" and record.get("guided_output") and delivery:
                 filled = delivery.get("filled_cells", summary["verified_cells"])
                 message = (f"Open the Audit status tab to jump to {filled:,} verified cells. "

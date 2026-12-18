@@ -12,7 +12,7 @@ The person who signs in owns this copy. Their account needs access to plugin cre
 
 ## Connect your PC
 
-1. Install Get It Taxed 0.9.2 and open **Connections**. Review access. You can connect without audit files.
+1. Install Get It Taxed 0.9.3 and open **Connections**. Review access. You can connect without audit files.
 2. For another account, open its private site and choose **Copy site URL for Windows**. In the app, choose the account option and paste the bare HTTPS site address. A site you authorize can control this app and receive sensitive results.
 3. Choose **Connect ChatGPT**, check your email in the app and choose **Connect this account**. Leave the tray option on to keep the app available when its window is closed. Keep your PC awake and online.
 4. Choose **Get It Taxed Chat** in a supported chat on that account. Ask it to **check my live app version and list my audit modes without making changes**. Verify the app version matches. Try each client you use. The private site itself does not need to stay open in Chrome.
@@ -20,7 +20,7 @@ The person who signs in owns this copy. Their account needs access to plugin cre
 
 ## Updating an existing private copy
 
-Keep the same private audience, Site identity, database, server secret and installed plugin. For a copy based on 0.9.1, update the application files listed in `apply_template.py` including the new `app/desktop` directory. Preserve the starter’s identity helper, route integration and deployment settings. No new database migration is needed for 0.9.2. Type-check and test before deploying privately. A Windows update cannot change another person’s private Site.
+Keep the same private audience, Site identity, database, server secret and installed plugin. For a copy based on 0.9.1, update the application files listed in `apply_template.py` including the new `app/desktop` directory. Preserve the starter’s identity helper, route integration and deployment settings. No new database migration is needed for 0.9.3. Type-check and test before deploying privately. A Windows update cannot change another person’s private Site.
 
 ## Setup instructions for the assistant creating a private copy
 

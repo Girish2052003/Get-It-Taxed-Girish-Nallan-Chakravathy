@@ -39,7 +39,7 @@ const make=()=>{
   }
   return {db,env,session,send,rpc,link,call,take}
 }
-const version="0.9.2"
+const version="0.9.3"
 test("cloud discovery and account boundaries",async()=>{
   const {send,rpc,link,call,session,db}=make()
   assert.deepEqual((await rpc("server/discover",{},"")).supportedVersions,["2026-07-28"])

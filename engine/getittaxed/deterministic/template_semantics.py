@@ -625,6 +625,60 @@ def _cover_label(items, bands, columns):
     return None
 
 
+def _inline_grid(labels, schemas, available):
+    """Require one common source schema for a grid with calculated headings.
+
+    The header is the only formula authority here. Never infer a constant,
+    choose an implicit join, rename a source field or mix reduction grains.
+    """
+    from ..expressions import inspect_expression
+
+    raw, operands, logical = [], set(), set()
+    grouped = None
+    for heading in labels:
+        label, definition = heading_definition(heading)
+        key = field_key(label)
+        if (not key or key in logical or normalized(label) in OUTPUT_MARKERS
+                or re.search(r"[:=]", label) or MATERIAL.search(label) and key not in available):
+            return None
+        logical.add(key)
+        if definition is None:
+            if key not in available:
+                return None
+            raw.append(label)
+            operands.add(key)
+            continue
+        if key in available or re.search(r"[:=]", definition):
+            return None
+        measure = aggregate(definition)
+        if grouped is not None and grouped != bool(measure):
+            return None
+        grouped = bool(measure)
+        if measure:
+            if measure.get("field"):
+                operands.add(field_key(measure["field"]))
+        else:
+            # Textual selection clauses and equations with no operands cannot
+            # establish a row projection. Resolve all identifiers as well as
+            # the arithmetic again in the shared compiler and verifier.
+            expression = re.sub(r"\[[^\[\]]+\]", "", definition)
+            if not re.fullmatch(r"[\s0-9+*/().,-]*", expression) or not re.search(r"[+*/-]", expression):
+                return None
+            values = inspect_expression(definition)["variables"]
+            if not values:
+                return None
+            operands.update(field_key(value) for value in values)
+    if (grouped is None or not raw or (grouped and labels[:len(raw)] != raw)
+            or not any(operands <= schema for schema in schemas)):
+        return None
+    return (raw if grouped else []), operands
+
+
+def _layout_name(column):
+    label = column["heading"]
+    return field_key(heading_definition(label)[0] if "=" in label else label)
+
+
 def _heading_tables(sheets, entries, inventory):
     """Find empty, uncaptained reports using the current source schemas.
 
@@ -676,8 +730,11 @@ def _heading_tables(sheets, entries, inventory):
         if len(keys) != len(labels) or "" in keys:
             continue
         if any(len(label) > 180 or normalized(label) in OUTPUT_MARKERS
-               or re.search(r"[;:=!<>\n\r]|\b(?:manual|reserved|leave blank|do not|never|where|exclude|filter|only)\b", label, re.I)
+               or re.search(r"[;!<>\n\r]|\b(?:manual|reserved|leave blank|do not|never|where|exclude|filter|only)\b", label, re.I)
                or MATERIAL.search(label) and field_key(label) not in available for label in labels):
+            continue
+        inline = any("=" in label for label in labels)
+        if not inline and any(":" in label for label in labels):
             continue
         # A two-cell setting is still a setting even if its value happens to
         # have the same spelling as a source field.
@@ -690,7 +747,17 @@ def _heading_tables(sheets, entries, inventory):
         except RuleError:
             continue
         group_by = []
-        if measures:
+        if inline:
+            if controls and len(labels) < 3:
+                continue
+            try:
+                grid = _inline_grid(labels, names, available)
+            except ValueError:
+                continue
+            if grid is None:
+                continue
+            group_by, operands = grid
+        elif measures:
             group_by = [label for label in labels if label not in measures]
             if (not group_by or labels[:len(group_by)] != group_by or not all(measures.values())):
                 continue
@@ -711,6 +778,9 @@ def _heading_tables(sheets, entries, inventory):
                            for col, ref in columns]}
         intent = {"kind": "table", "group_by": group_by, "inferred_layout": True,
                   "coverage": [{"text": ref["text"], "kind": "output_heading", "status": "inferred"} for ref in refs]}
+        if inline:
+            intent["heading_equations"] = True
+            intent["heading_operands"] = sorted(operands)
         if not measures and not any((keys & available) <= schema for schema in names):
             intent["error"] = {"category": "ambiguous",
                                "reason": "The requested headings span different source tables without a declared join."}
@@ -733,6 +803,8 @@ def discover(template, *, inventory=None):
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
     entries = list(records(template))
+    from .keyed_rows import discover_rows
+    keyed, suspect = discover_rows(sheets, entries, original, inventory)
     inferred = list(_heading_tables(sheets, entries, inventory))
     scope, consumed, issues = _scope(template, original, entries,
                                      ((ref["sheet"], ref["cell"]) for req, _, _ in inferred for ref in req["refs"]),
@@ -752,6 +824,14 @@ def discover(template, *, inventory=None):
         used_labels.update((item["sheet"], item["cell"]) for col in requirement["output_columns"] for item in col["refs"])
         if review:
             issues.append(review)
+    for requirement, intent in keyed:
+        place = requirement["sheet"], requirement["target"]
+        keys = {(item["sheet"], item["cell"]) for item in requirement["refs"]}
+        if place in intents or keys & consumed:
+            continue
+        requirements.append(requirement)
+        intents[place] = intent
+        used_labels.update(keys)
     layouts = {}
     for requirement, intent, _ in inferred:
         keys = {(item["sheet"], item["cell"]) for item in requirement["refs"]}
@@ -810,7 +890,7 @@ def discover(template, *, inventory=None):
             if target is None and layouts and intent.get("requested_fields"):
                 requested = sorted(field_key(field) for field in intent["requested_fields"])
                 matches = [place for place, (layout, _) in layouts.items()
-                           if sorted(field_key(col["heading"]) for col in layout["output_columns"]) == requested]
+                           if sorted(_layout_name(col) for col in layout["output_columns"]) == requested]
                 if len(matches) == 1:
                     target_sheet, target = matches[0]
                     columns = layouts[matches[0]][0]["output_columns"]
@@ -826,6 +906,9 @@ def discover(template, *, inventory=None):
             columns = []
             if target is None:
                 target = _adjacent_target(ref, sheets[ref["sheet"]], original)
+                if (target and key in suspect and not error and intent["kind"] in {"aggregate", "lookup"}
+                        and coordinate_to_tuple(target)[0] > coordinate_to_tuple(ref["cell"])[0]):
+                    error = RuleError("ambiguous", "The adjacent row identifier has no confirmed row selection.")
                 if target and error and original[target_sheet, target].get("value") is None:
                     # Styling alone cannot turn an unparsed instruction into a
                     # scalar output. Keep both positions out of verified inputs.
@@ -837,11 +920,12 @@ def discover(template, *, inventory=None):
                 # Never replace an unparsed instruction that names the output
                 # fields with a successful, unfiltered detail listing.
                 words = " " + field_key(text) + " "
-                qualified = re.search(r"\b(?:only|where|exclude|filter|never|do not)\b", text, re.I)
+                qualified = re.search(r"\b(?:only|where|include|exclude|filter|never|do not)\b", text, re.I)
                 for layout, proposal in layouts.values():
-                    hits = sum(" " + field_key(col["heading"]) + " " in words
+                    hits = sum(" " + _layout_name(col) + " " in words
                                for col in layout["output_columns"])
-                    if hits >= 2 or hits and qualified:
+                    operand = any(" " + name + " " in words for name in proposal.get("heading_operands", []))
+                    if hits >= 2 or (hits or operand) and qualified:
                         proposal.setdefault("error", {"category": "ambiguous",
                             "reason": "An unplaced instruction mentions these headings. Its selection must be resolved first."})
             issue = {"category": error.category if error else "ambiguous",
