@@ -279,6 +279,8 @@ jobs:
       run: |
         $checks = @(
           'engine.tests.test_archive_decoder_build',
+          'engine.tests.test_chat_contract',
+          'engine.tests.test_source_numeric_displays',
           'engine.tests.test_ml_change_guards',
           'engine.tests.test_ml_request_admission',
           'engine.tests.test_alia_source_scan',

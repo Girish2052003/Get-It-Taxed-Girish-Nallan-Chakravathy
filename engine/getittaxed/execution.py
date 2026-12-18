@@ -9,6 +9,7 @@ import sqlite3
 import string
 import unicodedata
 from collections import Counter, defaultdict
+from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
@@ -2263,7 +2264,10 @@ def execute_task(task, context):
                 table = table_for(op, context)
                 need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
                 clauses = predicates(op, scope)
-                rows, excluded = choose(iter_records(context["inventory"], table["id"]), clauses, op)
+                # A failed predicate can leave the generator in a traceback.
+                # Release the source shard before reporting the failed task.
+                with closing(iter_records(context["inventory"], table["id"])) as records:
+                    rows, excluded = choose(records, clauses, op)
                 require_observed_scope(table, excluded, clauses)
                 evidence = lineage(table, rows, excluded, op, scope)
                 if exclusions:
@@ -2402,7 +2406,8 @@ def verify_task(task, result, context):
                 relations.verify_table(table, files, {})
                 check("source_snapshot_and_index_hashes", True)
                 clauses = predicates(op, scope, independent=True)
-                rows, excluded = reconstruct_selection(iter_records(context["inventory"], table["id"]), clauses, op)
+                with closing(iter_records(context["inventory"], table["id"])) as records:
+                    rows, excluded = reconstruct_selection(records, clauses, op)
                 check("population_reconciliation", len(rows) + sum(map(len, excluded.values())) == table["row_count"])
                 require_observed_scope(table, excluded, clauses)
                 evidence = lineage(table, rows, excluded, op, scope)

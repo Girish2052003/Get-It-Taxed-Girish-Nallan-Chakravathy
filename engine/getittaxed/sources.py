@@ -1167,18 +1167,19 @@ def _indexed_records(inventory, table_id, relation):
         raise KeyError(f"Unknown source table {table_id}")
     if relation == "structural" and not table.get("metadata", {}).get("structural_counts"):
         return
-    for row, values, extra in iter_rows(table, relation):
-        yield {
-            "row": row,
-            "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
-            "evidence": {
-                "path": table["path"],
-                "sheet": table["sheet"],
+    with closing(iter_rows(table, relation)) as rows:
+        for row, values, extra in rows:
+            yield {
                 "row": row,
-                "sha256": table["sha256"],
-                **json.loads(extra),
-            },
-        }
+                "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
+                "evidence": {
+                    "path": table["path"],
+                    "sheet": table["sheet"],
+                    "row": row,
+                    "sha256": table["sha256"],
+                    **json.loads(extra),
+                },
+            }
 
 
 def _retained_grid_rows(inventory, table):

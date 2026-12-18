@@ -1,4 +1,5 @@
 """Stored Excel identifiers and calendar dates must not collapse into other keys."""
+from inspect import GEN_CLOSED, getgeneratorstate
 from pathlib import Path
 import tempfile
 import unittest
@@ -106,11 +107,22 @@ class NumericDisplays(unittest.TestCase):
     def test_invalid_calendar_ref_does_not_contribute_to_the_previous_day(self):
         self.write([(59, "yyyy-mm-dd"), (60, "yyyy-mm-dd")])
         inventory, _ = self.index()
-        result, check = self.amount_for(inventory, "1900-02-28")
+        # Hold both real readers to expose a leaked Windows handle on every
+        # platform, independent of when the traceback is garbage collected.
+        table, = inventory["tables"]
+        records = sources.iter_records(inventory, table["id"])
+        rows = sources.iter_rows(table, "records")
+        self.addCleanup(rows.close)
+        self.addCleanup(records.close)
+        with patch.object(execution, "iter_records", return_value=records), \
+                patch.object(sources, "iter_rows", return_value=rows):
+            result, check = self.amount_for(inventory, "1900-02-28")
         self.assertEqual("unresolved", result["status"])
         self.assertEqual([], result["writes"])
         self.assertIn("1900-02-29", result["reason"])
         self.assertFalse(check["passed"])
+        self.assertEqual(GEN_CLOSED, getgeneratorstate(records))
+        self.assertEqual(GEN_CLOSED, getgeneratorstate(rows))
         self.write([(59, "yyyy-mm-dd"), (61, "yyyy-mm-dd")])
         inventory, _ = self.index()
         result, check = self.amount_for(inventory, "1900-02-28")
