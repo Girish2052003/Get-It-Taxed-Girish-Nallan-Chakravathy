@@ -34,14 +34,17 @@ public partial class MainWindow
         // The normal Loaded handler starts the engine and checks updates.
         window.ShowActivated = false;
         window.ShowInTaskbar = false;
-        window.WindowState = WindowState.Minimized;
+        // A minimized WPF window may not finish initial layout until the
+        // first restore. Run one invisible, nonactivating layout instead.
+        double opacity = window.Opacity;
+        window.Opacity = 0;
         window.Loaded += HideAfterSignIn;
         window.Show();
         void HideAfterSignIn(object sender, RoutedEventArgs args)
         {
             window.Loaded -= HideAfterSignIn;
             window.Hide();
-            window.WindowState = WindowState.Normal;
+            window.Opacity = opacity;
             window.ShowInTaskbar = true;
             window.ShowActivated = true;
         }
@@ -168,8 +171,8 @@ public partial class MainWindow
         try
         {
             StartHidden(probe);
-            for (int i = 0; i < 100 && probe.IsVisible; i++) await Task.Delay(25);
-            if (probe.IsVisible || !probe.ShowInTaskbar || !probe.ShowActivated || probe.WindowState != WindowState.Normal)
+            for (int i = 0; i < 200 && probe.IsVisible; i++) await Task.Delay(25);
+            if (probe.IsVisible || !probe.ShowInTaskbar || !probe.ShowActivated || probe.Opacity != 1 || probe.WindowState != WindowState.Normal)
                 throw new InvalidOperationException("The startup window was not hidden after initialization.");
             probe.ShowActivated = false;
             probe.Show();

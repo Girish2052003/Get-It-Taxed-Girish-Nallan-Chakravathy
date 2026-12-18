@@ -1,0 +1,67 @@
+name: Check Windows connections before packaging
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['updates/reports/0.9.2-check.md']
+permissions:
+  contents: read
+jobs:
+  connections:
+    name: Test connection controls (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: windows-11-arm
+          - arch: x64
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Prepare disposable desktop with verified 0.9.1 runtime dependencies
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $platform = "win-$env:ARCH"
+          $prior = (Get-Content -Raw packaging/published-clients.json | ConvertFrom-Json).releases |
+            Where-Object version -eq '0.9.1'
+          $zip = $prior.portables.$platform
+          gh release download v0.9.1 --pattern $zip.asset
+          if ($LASTEXITCODE -or (Get-FileHash $zip.asset -Algorithm SHA256).Hash -ne $zip.sha256) { throw 'Unverified portable' }
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path $zip.asset).Path, "$pwd/base")
+          dotnet publish desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj -c Release -r $platform --self-contained true -o probe/app
+          if ($LASTEXITCODE) { throw 'Desktop compilation failed' }
+          Move-Item base/app/engine probe/app/
+          Move-Item base/GetItTaxed.Launcher.exe probe/
+          Copy-Item base/app/BUNDLED-*.json probe/app/
+          Copy-Item -Recurse docs probe/app/
+          Copy-Item README.md probe/app/
+          Move-Item probe/app/engine/getittaxed base/old-engine
+          Copy-Item -Recurse engine/getittaxed probe/app/engine/
+          Set-Content probe/app/engine/getittaxed/release-platform.txt $platform -Encoding ascii
+      - name: Exercise installed Windows controls in a disposable profile
+        shell: pwsh
+        run: |
+          $app = Start-Process probe/app/GetItTaxed.Desktop.exe -ArgumentList @('--integration-test', "`"$pwd/synthetic`"") -PassThru
+          if (-not $app.WaitForExit(360000)) { $app.Kill(); throw 'Desktop probe timed out' }
+          if ($app.ExitCode -ne 0) {
+            if (Test-Path synthetic/desktop-health-failed.txt) { Get-Content synthetic/desktop-health-failed.txt }
+            throw 'Desktop connection check failed'
+          }
+          $result = Get-Content -Raw synthetic/desktop-integration.json | ConvertFrom-Json
+          $forms = $result.windows_form_bindings
+          if (-not $forms.live_activity.assistant_inline_connections -or -not $forms.hidden_startup_restore) {
+            throw 'Missing connection or background observations'
+          }
+          Write-Host "Desktop $($result.desktop_version). Tray $($forms.notification_icon_callbacks). Renderer exercised $($forms.live_activity.embedded_webview_probe)."

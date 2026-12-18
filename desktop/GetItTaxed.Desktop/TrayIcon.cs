@@ -12,12 +12,14 @@ internal sealed class TrayIcon : IDisposable
     private const int Callback = 0x8001; // WM_APP + 1
     private const uint Add = 0, Modify = 1, Delete = 2, SetVersion = 4;
     private const int ContextMenu = 0x007B, Select = 0x0400, KeySelect = 0x0401;
+    private const int LeftButtonUp = 0x0202, RightButtonUp = 0x0205;
     private readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
     private readonly HwndSource source;
     private readonly Window owner;
     private readonly Action<Command> clicked;
     private readonly System.Action unavailable;
     private IconData data;
+    private bool modern;
     internal bool Visible { get; private set; }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -41,6 +43,10 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string path, int index, nint large, out nint small, uint count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string className, string? windowName);
+    [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint LoadIcon(nint instance, nint id);
+    [DllImport("user32.dll")] private static extern nint CopyIcon(nint icon);
+    [DllImport("user32.dll")] private static extern uint GetMessagePos();
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
     [DllImport("user32.dll")] private static extern nint CreatePopupMenu();
     [DllImport("user32.dll")] private static extern bool DestroyMenu(nint menu);
@@ -48,7 +54,7 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("user32.dll")] private static extern int TrackPopupMenuEx(nint menu, uint flags, int x, int y, nint owner, nint options);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
-    [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 
     internal TrayIcon(Window owner, Action<Command> clicked, System.Action unavailable)
     {
@@ -60,10 +66,13 @@ internal sealed class TrayIcon : IDisposable
         data = new IconData
         {
             Size = (uint)Marshal.SizeOf<IconData>(), Window = handle, Id = 1, Message = Callback,
-            Flags = 1 | 2 | 4 | 0x80, // message, icon, tooltip and show standard tip
-            Tip = "Get It Taxed · Right-click for connections or Exit", Info = "", Title = "", Version = 4
+            Flags = 1 | 2 | 4, // message, icon and tooltip
+            Tip = "Get It Taxed · Right-click for connections or Exit", Info = "", Title = ""
         };
         if (Environment.ProcessPath is string exe) _ = ExtractIconEx(exe, 0, 0, out data.Icon, 1);
+        // Some Windows installations cannot extract a small icon from a
+        // native apphost. Copy the shared Windows icon so we still own it.
+        if (data.Icon == 0) data.Icon = CopyIcon(LoadIcon(0, 32512)); // IDI_APPLICATION
         source.AddHook(Receive);
         Recheck();
     }
@@ -73,11 +82,21 @@ internal sealed class TrayIcon : IDisposable
         // A taskbar broadcast can also accompany a monitor scale change.
         // Keep the existing registration if Explorer still has it.
         if (Visible && Shell_NotifyIcon(Modify, ref data)) return true;
-        Visible = false;
+        Visible = modern = false;
+        data.Flags = 1 | 2 | 4;
+        data.Version = 0;
         if (data.Icon == 0 || taskbarCreated == 0 || !Shell_NotifyIcon(Add, ref data)) return false;
-        Visible = Shell_NotifyIcon(SetVersion, ref data);
-        if (!Visible) Shell_NotifyIcon(Delete, ref data);
-        return Visible;
+        // Set the callback protocol only after registration. A shell that
+        // accepts the icon but declines v4 still delivers legacy messages.
+        data.Version = 4;
+        modern = Shell_NotifyIcon(SetVersion, ref data);
+        if (modern)
+        {
+            data.Flags |= 0x80; // NIF_SHOWTIP for a v4 icon
+            Shell_NotifyIcon(Modify, ref data);
+        }
+        else data.Version = 0;
+        return Visible = true;
     }
 
     private nint Receive(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -87,14 +106,17 @@ internal sealed class TrayIcon : IDisposable
             // Explorer may be restarted independently of Get It Taxed.
             if (!Recheck()) owner.Dispatcher.InvokeAsync(unavailable);
         }
-        else if (message == Callback && Visible && ((int)lParam >> 16) == data.Id)
+        else if (message == Callback && (modern ? ((uint)lParam >> 16) : (uint)wParam) == data.Id)
         {
             handled = true;
             int notification = (int)lParam & 0xFFFF;
-            if (notification is Select or KeySelect)
+            if (notification is Select or KeySelect || (!modern && notification == LeftButtonUp))
                 owner.Dispatcher.InvokeAsync(() => clicked(Command.Open));
-            else if (notification == ContextMenu)
-                owner.Dispatcher.InvokeAsync(() => Menu((short)wParam, (short)((int)wParam >> 16)));
+            else if (notification == ContextMenu || (!modern && notification == RightButtonUp))
+            {
+                uint point = modern ? (uint)wParam : GetMessagePos();
+                owner.Dispatcher.InvokeAsync(() => Menu((short)point, (short)(point >> 16)));
+            }
         }
         return 0;
     }
@@ -125,7 +147,6 @@ internal sealed class TrayIcon : IDisposable
     // runner cannot prove that Explorer accepted an icon.
     internal static async Task<string> VerifyIsolatedAsync(Window window, Action restore)
     {
-        if (FindWindow("Shell_TrayWnd", null) == 0) return "shell_unavailable";
         var received = new TaskCompletionSource<Command>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var probe = new TrayIcon(window, command =>
         {
@@ -134,11 +155,29 @@ internal sealed class TrayIcon : IDisposable
         }, () => received.TrySetException(new InvalidOperationException("The test icon was lost.")));
         try
         {
+            // A noninteractive desktop can contain a Shell_TrayWnd stub
+            // without a desktop shell. Always verify the real HWND callback
+            // and restoration. Only report an icon if Windows accepted it.
+            if (probe.data.Icon == 0 || probe.taskbarCreated == 0)
+                throw new InvalidOperationException("Windows could not load a notification icon or register TaskbarCreated.");
+            bool desktopShell = GetShellWindow() != 0 && FindWindow("Shell_TrayWnd", null) != 0;
+            for (int i = 0; desktopShell && !probe.Visible && i < 5; i++)
+            {
+                await Task.Delay(200);
+                probe.Recheck();
+            }
+            if (desktopShell && !probe.Visible)
+                throw new InvalidOperationException("Explorer rejected notification icon registration after retry.");
             window.Hide();
-            if (!probe.Visible || !PostMessage(probe.data.Window, Callback, 0, (1 << 16) | KeySelect) ||
-                await received.Task.WaitAsync(TimeSpan.FromSeconds(5)) != Command.Open || !window.IsVisible)
-                throw new InvalidOperationException("The notification area failed its keyboard selection check.");
-            return "verified";
+            if (window.IsVisible) throw new InvalidOperationException("The tray test window did not hide.");
+            if (!PostMessage(probe.data.Window, Callback, probe.modern ? 0 : 1,
+                    probe.modern ? (1 << 16) | KeySelect : KeySelect))
+                throw new InvalidOperationException($"Windows rejected the keyboard selection message ({Marshal.GetLastWin32Error()}).");
+            if (await received.Task.WaitAsync(TimeSpan.FromSeconds(5)) != Command.Open)
+                throw new InvalidOperationException("The notification keyboard action did not select Open.");
+            if (!window.IsVisible || !window.ShowInTaskbar || window.WindowState == WindowState.Minimized)
+                throw new InvalidOperationException("The notification keyboard action did not restore the main window.");
+            return probe.Visible ? "verified" : "shell_unavailable";
         }
         finally { if (!window.IsVisible) restore(); }
     }
