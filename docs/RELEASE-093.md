@@ -14,6 +14,7 @@
 - Each branch must reconcile its own cell counts and report before the whole audit can be marked verified. The app distinguishes a checked empty selection from a workbook filled with values.
 - While the desktop has fresh confirmation that an audit is active, a plugged-in PC can postpone automatic idle sleep. It stops refreshing the timer for a paused or finished audit, battery use, low power or stale status. The display can turn off. Manual sleep, closing the lid and power settings still apply.
 - The companion chat update checks the same authorized session after a long interruption. It rejects commands delayed past the connection window. The private Site delivers this change separately from the desktop installer.
+- Windows ARM64 recognizes the reviewed Ollama 0.40.24 archive. The app checks the archive, the individual file and every direct and delayed import before excluding one unused x64 library. Other archives still need their own review.
 
 ## Check a completed workbook
 
