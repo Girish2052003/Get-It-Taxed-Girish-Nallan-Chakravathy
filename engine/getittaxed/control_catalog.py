@@ -274,10 +274,11 @@ _add("audit.start", "write", "Start a new audit. Use execution_mode to choose ho
 _add("audit.status", "read", "Check audit progress. Request compact output for long audits.",
      "run_id activity:boolean? compact:boolean?",
      dependencies=("history.list",), returns="run_id status invocation_active:boolean")
-_add("audit.workbooks", "read", "List published Excel workbooks and their artifact IDs for a saved audit.",
+_add("audit.workbooks", "read", "List current guided workbooks from offset zero. If unavailable, call next_operation "
+     "with the run ID alone. Use audit.review without a report path to inspect the demo plan.",
      "run_id offset:integer?",
      dependencies=("audit.status",),
-     returns="status counts:object kind artifacts:array total_artifacts:integer next_offset:integer")
+     returns="status counts:object kind active:boolean reason next_operation artifacts:array total_artifacts:integer next_offset:integer")
 _add("audit.read", "read", "Transfer a consented, verified workbook in chunks. Start at offset zero and follow next_offset.",
      "run_id artifact_id:integer offset:integer?",
      dependencies=("audit.workbooks",),

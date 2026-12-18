@@ -20,7 +20,8 @@ CHUNK = 48 * 1024
 PAGE = 50
 GUIDANCE = {
     **_GUIDANCE,
-    "planning_budget_insufficient": "Check the request allowance for the full template.",
+    "planning_budget_insufficient": "Review request and token limits before starting a new audit. Resuming preserves existing limits.",
+    "cancelled": "Check saved progress before resuming the audit.",
     "delivery_unavailable": "Check free space and write permissions in the output folder.",
     "requirement_inventory_incomplete": "Review unclear instructions in the template.",
     "planning_contract_incompatible": "Check the new planning rules before starting a fresh audit.",
@@ -101,7 +102,7 @@ def _summary(record):
               "counts": _numbers(record.get("summary", {}), (
                   "required_cells", "verified_cells", "unresolved_cells", "no_matching_cells",
                   "branches", "repairs", "source_files", "source_tables")),
-              "progress": _numbers(record.get("progress", {}), ("completed", "total", "tasks_done", "tasks_total", "worksheet_rows"))}
+              "progress": _numbers(record.get("progress", {}), ("completed", "total", "tasks_done", "tasks_total", "worksheet_rows", "feature_rows"))}
     result["counts"].update(_numbers(record, ("filled_cells", "local_preview_cells")))
     if record.get("result_kind") in ("template", "summary", "review"):
         result["kind"] = record["result_kind"]

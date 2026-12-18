@@ -23,3 +23,18 @@ Every ordered pair is checked in each layout and each of the three execution mod
 The harness reopens both the original report and the delivered template. It compares worksheet XML numeric literals, formula text and caches, preserved instructions, styles and target locations. It also checks the delivery digest, exact ledger coverage, physical source rows, missing-value evidence, bounded repair count and unchanged input hashes. Separate regression tests ensure a failed calculation on a completed union cannot report the tables already read as unexamined. Rejected declarations alone receive no credit for reading a source.
 
 These are exhaustive differential checks over the specified finite inputs. They do not prove correctness for arbitrary workbooks, provider interpretations, schedules or Excel's later recalculation. A passing receipt includes both verified and deliberately partial audits. The 42 missing-input cases establish that an unsupported figure cannot be presented as a verified zero within this domain.
+
+## Selection, indexing and result access
+
+Run the following checks from the repository root. The proof uses the release solver version 4.13.4.0 in a separate test environment.
+
+```sh
+PYTHONPATH=engine python -m unittest engine.tests.test_spaced_settings engine.tests.test_grid_exact_sums engine.tests.test_control_workbook_availability engine.tests.test_audit_stop_details
+PYTHONPATH=engine python scripts/prove_workbook_coverage.py
+```
+
+The regression workbook has two rows for the same West identifier and an additional East record. Dropping the selection gives 12. The expected total is 7. A second identifier, with different leading zeroes, has a negative amount. All three modes must preserve the original keys, layout and setting, and save both expected amounts in the underlying report and its delivered copy. Another test checks every legal separation between a setting in column A and a value header to its right. Conflicting value headers must block an unqualified total.
+
+The solver reads the emitted equality predicates for three specific settings layouts. It checks each matched identifier's contribution for any region string and integer amount in cents. A negative control drops the region predicate and admits an out-of-scope contribution. The proof also compares the 601 decimal unit factors produced by the source grid reader against exact arithmetic for arbitrary integer coefficients and prior scaled sums. Unit tests check parsing against a separate rational oracle. These checks cover arithmetic and the stated layouts. They cannot establish the meaning of arbitrary user instructions, provider behavior or completion within a time limit.
+
+The transfer tests exercise the publication decision over 351 combinations of metadata. They also withdraw an old workbook, replace it under the same name, and change a digest during a read. A new publication must be listed again before transfer. Active, failed and demonstration runs return a safe next action when there is no transferable workbook.

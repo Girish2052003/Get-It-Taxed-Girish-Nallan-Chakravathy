@@ -1,7 +1,5 @@
 """Loss-accountable heading and structural row inference for ordinary source grids."""
 from collections import Counter
-from decimal import Decimal
-from fractions import Fraction
 import itertools
 import json
 import re
@@ -125,15 +123,25 @@ def retained_header_candidate(metadata, following_rows):
             **metadata.get("header_evidence", {})}
 
 
+# Summary detection only compares column sums. Every accepted decimal is
+# an exact multiple of 10^-300, including scientific notation. Accumulate
+# in these units without reducing two rational fractions per source cell.
+# The original strings, units, and the financial engine are independent.
+_MAX_EXPONENT = 300
+_POWERS = tuple(10**n for n in range(2 * _MAX_EXPONENT + 1))
+
+
 def _numeric(value):
     if not isinstance(value, str) or not value or value[0] not in "+-.0123456789" or len(value) > 160:
         return None
     if not _NUM.fullmatch(value):
         return None
-    dec = Decimal(value)
-    if abs(dec.as_tuple().exponent) > 300:
+    mantissa, _, exponent = value.lower().partition("e")
+    whole, _, digits = mantissa.partition(".")
+    shift = _MAX_EXPONENT + int(exponent or "0") - len(digits)
+    if not 0 <= shift < len(_POWERS):
         return None
-    return Fraction(dec)
+    return int(whole + digits) * _POWERS[shift]
 
 
 def _numeric_fields(values):

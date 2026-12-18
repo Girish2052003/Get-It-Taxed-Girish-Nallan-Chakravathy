@@ -106,11 +106,29 @@ def _reference(sheet, cell):
     return {"sheet": sheet, "cell": cell["address"], "text": str(cell.get("formula") or cell.get("value"))}
 
 
-def _pair_value(ref, original):
+def _setting_columns(labels):
+    """Return possible key columns with an exact value column or None if ambiguous."""
+    values = {c for c, value in labels.items() if value in {"value", "values", "setting value"}}
+    if not values:
+        return
+    last = max(values)
+    for col, label in labels.items():
+        if col >= last:
+            continue
+        if label.endswith(("settings", "parameters")) or label in {"setting", "parameter", "key"}:
+            # Empty columns are safe in a two-heading block. Never infer the
+            # value column from the next populated cell on a data row.
+            unambiguous = len(values) == 1 and (len(labels) == 2 or col+1 == last)
+            yield col, last if unambiguous else None
+        elif label in {"field", "field name", "filter", "criterion"}:
+            yield col, None
+
+
+def _pair_value(ref, original, value_col):
     if "cell" not in ref:
         return None
     row, col = coordinate_to_tuple(ref["cell"])
-    cell = original.get((ref["sheet"], f"{get_column_letter(col+1)}{row}"))
+    cell = original.get((ref["sheet"], f"{get_column_letter(value_col or col+1)}{row}"))
     if cell and cell.get("value") not in (None, "") and not cell.get("formula"):
         return cell
     return None
@@ -123,25 +141,28 @@ def _scope_layout(entries):
         if "cell" in ref:
             row, col = coordinate_to_tuple(ref["cell"])
             rows[ref["sheet"]][row][col] = (ref, cell)
-    mastheads, controls, headings, editorial = [], set(), set(), set()
+    mastheads, controls, headings, editorial = [], {}, set(), set()
     for sheet, body in rows.items():
-        settings, guide = None, None
+        settings, value_col, guide = None, None, None
+        bottom = max(body)
         previous = {}
         for row in sorted(body):
             cells = body[row]
             labels = {c: normalized(ref["text"]) for c, (ref, _) in cells.items()}
-            for col, label in labels.items():
-                if (labels.get(col + 1) in {"value", "values", "setting value"}
-                        and (label.endswith(("settings", "parameters")) or label in {"setting", "parameter", "key"})):
-                    settings = col
+            for col, candidate in _setting_columns(labels):
+                # A final spaced heading row may be an empty report grid.
+                # Require a following row before treating it as a new control.
+                if candidate is not None and (candidate == col+1 or row < bottom):
+                    settings, value_col = col, candidate
                     editorial.add((sheet, cells[settings][0]["cell"]))
-                    guide = next((c for c, title in labels.items() if c > col + 1 and
+                    guide = next((c for c, title in labels.items() if c > value_col and
                                   re.match(r"(?:fill in\b|guide\b|help\b|instructions?\b|guidance\b|example\b)", title)), None)
             if settings and re.fullmatch(r"\[?end (?:.* )?(?:settings|parameters)\]?", labels.get(settings, "")):
                 editorial.add((sheet, cells[settings][0]["cell"]))
-                settings = guide = None
+                settings = value_col = guide = None
             if settings and settings in cells:
-                controls.add((sheet, cells[settings][0]["cell"]))
+                conflict = any(settings < c < value_col for c in cells)
+                controls[sheet, cells[settings][0]["cell"]] = None if conflict else value_col
                 if guide and guide in cells and guide + 1 in cells:
                     headings.add((sheet, cells[guide][0]["cell"]))
                     help_text = labels[guide + 1]
@@ -266,12 +287,18 @@ def _scope(template, original, entries, inferred_headings=(), covers=()):
         if pair:
             value = pair[2].strip()
         else:
-            neighbor = _pair_value(ref, original)
+            location = (ref["sheet"], ref.get("cell"))
+            value_col = controls.get(location)
+            if location in controls and not value_col:
+                issues.append({"category": "scope_ambiguous", "reason": "A value conflicts with the declared scope columns.",
+                               "sheet": ref["sheet"], "cell": ref["cell"]})
+                continue
+            neighbor = _pair_value(ref, original, value_col)
             if neighbor is None:
-                optional = (ref["sheet"], ref.get("cell")) in controls
-                if optional:
-                    row, col = coordinate_to_tuple(ref["cell"])
-                    optional = not original.get((ref["sheet"], f"{get_column_letter(col+1)}{row}"), {}).get("formula")
+                optional = False
+                if value_col:
+                    row, _ = coordinate_to_tuple(ref["cell"])
+                    optional = not original.get((ref["sheet"], f"{get_column_letter(value_col)}{row}"), {}).get("formula")
                 empty_controls.append((key, ref, optional))
                 consumed.add((ref["sheet"], ref.get("cell") or ref.get("instruction_id")))
                 continue

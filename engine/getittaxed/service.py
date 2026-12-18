@@ -1229,13 +1229,29 @@ class Application:
                 events.join_thread()
                 changes = {"elapsed_seconds": elapsed + min(remaining, time.monotonic()-started), "invocation_started_at": None}
                 if reason:
-                    message = {"deadline": "The whole-audit execution deadline was reached. Completed checkpoints are retained; this run has no execution time remaining.",
-                               "cancelled": "Audit cancelled. Completed checkpoints and remaining repair budgets are retained.",
-                               "interrupted": "The audit worker stopped unexpectedly; completed checkpoints are retained."}[reason]
+                    from .audit_activity import deadline_message
                     previous = self.record(run_id)
+                    if reason == "deadline":
+                        message = deadline_message(previous)
+                    elif reason == "cancelled":
+                        message = "Audit cancelled. Completed checkpoints and remaining repair budgets are retained."
+                    else:
+                        message = "The audit worker stopped unexpectedly. Completed checkpoints are retained."
+                    issues = list(previous.get("issues", []))
+                    stop = {"category": "timeout" if reason == "deadline" else reason, "reason": message}
+                    if not issues or issues[-1] != stop:
+                        issues.append(stop)
+                    progress = {"message": message}
+                    if reason == "deadline" and isinstance(previous.get("progress"), dict):
+                        prior = previous["progress"]
+                        phase = prior.get("phase") or previous.get("status")
+                        if phase in ("queued", "indexing", "planning", "running", "reporting"):
+                            progress["phase"] = phase
+                        if phase == "indexing":
+                            progress.update({k: prior[k] for k in ("worksheet_rows", "feature_rows")
+                                             if type(prior.get(k)) is int and 0 < prior[k] <= 1048576})
                     changes.update(status="cancelled" if reason == "cancelled" else "failed" if reason == "deadline" else "interrupted",
-                                   issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
-                                   progress={"message": message})
+                                   issues=issues, progress=progress)
                 self._update(run_id, **changes)
                 if reason:
                     self._refresh_withheld_report_notice(run_id)

@@ -1,7 +1,8 @@
-"""SMT checks of the shipped completion rule. Never runs inside the product.
+"""SMT checks of completion, grid sums and example scope filters. Never runs inside the product.
 
 Use PYTHONPATH=engine and install z3-solver in a separate verification environment.
-The theorem concerns reconciliation, not how business intent or values were derived.
+The obligations cover specific arithmetic and selection rules. Business intent and arbitrary
+workbook interpretation remain outside these proofs.
 """
 from __future__ import annotations
 
@@ -17,7 +18,57 @@ OBLIGATIONS = (
     "no empty scope accepted",
     "no omitted or duplicate count",
     "closure under independent branch addition",
+    "spaced setting preserves exact per-row contributions",
+    "source grid decimal units preserve sums across the admitted exponents",
 )
+
+
+GRID_INPUTS = ("deterministic/keyed_rows.py", "deterministic/template_semantics.py", "source_grid.py")
+
+
+def _prove_grid(discharge, z3):
+    from getittaxed.deterministic.keyed_rows import _external_settings, _setting_filters
+    from getittaxed.source_grid import _numeric
+
+    # Ask production code for the exact filters from three literal layouts.
+    # Model one arbitrary source row, already matched to a report identifier.
+    # A missing predicate must allow a nonzero amount from a different region.
+    region, amount = z3.String("region"), z3.Int("amount_in_cents")
+    wanted = z3.If(region == "West", amount, 0)
+    failures = []
+    for column in ("B", "G", "XFD"):
+        values = {"A1": "Setting", column+"1": "Value", "A2": "Region", column+"2": "West"}
+        cells = {("Options", address): {"address": address, "value": value, "data_type": "s"}
+                 for address, value in values.items()}
+        pairs = _external_settings(cells, "Rows", {"region", "amount", "ref"})
+        if pairs is None:
+            raise AssertionError("A supported declaration was unresolved")
+        predicates = []
+        for item in _setting_filters(pairs):
+            if (item["field"], item["op"], item["value_type"]) != ("Region", "eq", "exact"):
+                raise AssertionError("The scope proof only models exact Region comparisons")
+            predicates.append(region == item["value"])
+        failures.append(z3.If(z3.And(*predicates), amount, 0) != wanted)
+    discharge("spaced setting preserves exact per-row contributions", z3.Or(*failures))
+    mutant = z3.Solver()
+    mutant.add(region == "East", amount == 500, amount != wanted)
+    if mutant.check() != z3.sat:
+        raise AssertionError("Dropping the setting should admit an incorrect amount")
+
+    # Extract the scale from each production unit literal. For an arbitrary
+    # signed coefficient and any exact prior total, adding that coefficient
+    # in the chosen units must agree with independent rational arithmetic.
+    coefficient, prior = z3.Ints("coefficient prior_scaled_sum")
+    scale = 10**300
+    mismatches = []
+    for power in range(-300, 301):
+        unit = _numeric(f"1e{power}")
+        if type(unit) is not int:
+            raise AssertionError("Missing or nonintegral grid unit")
+        left = (prior + coefficient * unit) * 10**max(-power, 0)
+        right = prior * 10**max(-power, 0) + coefficient * 10**max(power, 0) * scale
+        mismatches.append(left != right)
+    discharge("source grid decimal units preserve sums across the admitted exponents", z3.Or(*mismatches))
 
 
 def prove():
@@ -51,6 +102,7 @@ def prove():
     discharge("no omitted or duplicate count", z3.And(accepted(x), total - preserved != verified + empty))
     discharge("closure under independent branch addition",
               z3.And(accepted(x), accepted(y), z3.Not(accepted([a+b for a, b in zip(x,y)]))))
+    _prove_grid(discharge, z3)
     # Two distinct incomplete branches can cancel their count errors in a total.
     # Require an actual witness for this negative control, not a vacuous pass.
     solver = z3.Solver()
@@ -68,6 +120,8 @@ def prove():
     return {"solver": z3.get_version_string(), "proof_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "source_sha256": hashlib.sha256(
         Path(publication.__file__).read_bytes()).hexdigest(), "checks": checks,
+        "grid_sha256": {name: hashlib.sha256((Path(publication.__file__).parent / name).read_bytes()).hexdigest()
+                        for name in GRID_INPUTS},
         "aggregate_only_mutant": {"counterexample": witness, "order": publication._COUNTS}}
 
 

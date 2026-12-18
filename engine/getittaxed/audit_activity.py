@@ -16,6 +16,29 @@ FIELDS = ("run_id", "execution_mode", "status", "progress", "summary", "created_
           "local_preview_workbook", "local_preview_cells", "local_preview_dir", "local_preview_kind")
 
 
+def deadline_message(record):
+    """Keep the last observed stage without copying private paths or provider text."""
+    progress = record["progress"] if isinstance(record.get("progress"), dict) else {}
+    phase = progress.get("phase") or record.get("status")
+    labels = {"queued": "preparing the audit", "indexing": "indexing source files",
+              "planning": "planning the audit", "running": "checking tasks",
+              "reporting": "preparing the workbooks"}
+    label = labels.get(phase) if isinstance(phase, str) else None
+    stage = " Last recorded activity was " + label + "." if label else ""
+    if phase == "indexing":
+        for field, action in (("feature_rows", "checking Excel formulas and merges"),
+                              ("worksheet_rows", "reading Excel data")):
+            rows = progress.get(field)
+            if type(rows) is int and 0 < rows <= 1048576:
+                stage = f" Last recorded activity was {action} with {rows:,} rows scanned in that worksheet pass."
+                break
+        if not record.get("source_capture"):
+            stage += " No completed source inventory was recorded."
+    return ("The whole-audit execution deadline was reached." + stage +
+            " Completed checkpoints are retained. This run has no execution time remaining."
+            " Review the time limit before starting a new audit.")
+
+
 def _pause(record):
     """Keep the one actionable stop and its numeric limits, never the issue text or model settings."""
     if record.get("status") not in {"waiting", "failed"}:

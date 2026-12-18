@@ -56,6 +56,7 @@ class PatchDelivery(unittest.TestCase):
             sampled_after_capture=True, failures=[], status="passed", cases=cases))
         put(self.release / "workbook-coverage-smt.json", dict(
             solver="4.13.4", source_sha256=gate.sha256(gate.ROOT / "engine/getittaxed/publication.py"),
+            grid_sha256={name: gate.sha256(gate.ROOT / "engine/getittaxed" / name) for name in gate.GRID_INPUTS},
             proof_sha256=gate.sha256(gate.ROOT / "scripts/prove_workbook_coverage.py"),
             checks=[dict(obligation=name, counterexample="unsat") for name in gate.OBLIGATIONS],
             aggregate_only_mutant=dict(order=list(gate.publication._COUNTS),
@@ -251,7 +252,7 @@ class PatchDelivery(unittest.TestCase):
         duplicate = [report["checks"][0]] * len(report["checks"])
         failed = [{**report["checks"][0], "counterexample": "sat"}, *report["checks"][1:]]
         unrelated = [{**item, "obligation": str(n)} for n, item in enumerate(report["checks"])]
-        for change in (dict(source_sha256="e" * 64), dict(checks=[]), dict(checks=duplicate),
+        for change in (dict(source_sha256="e" * 64), dict(grid_sha256={}), dict(checks=[]), dict(checks=duplicate),
                        dict(proof_sha256="f" * 64), dict(solver="4.8.0"), dict(checks=unrelated),
                        dict(checks=failed), dict(aggregate_only_mutant=dict(counterexample=[]))):
             put(path, {**report, **change})

@@ -72,7 +72,7 @@ def _external_settings(cells, sheet, fields):
     beside another report heading is not by itself a selection instruction.
     Built-in dimensions remain the responsibility of the scope engine.
     """
-    from .template_semantics import MATERIAL, OUTPUT_MARKERS, SCOPE_LABELS, _scope_layout
+    from .template_semantics import MATERIAL, OUTPUT_MARKERS, SCOPE_LABELS, _scope_layout, _setting_columns
 
     entries, rows, candidates = [], defaultdict(dict), []
     for (owner, addr), cell in cells.items():
@@ -90,10 +90,12 @@ def _external_settings(cells, sheet, fields):
     if not candidates:
         return []
     _, controls, _, editorial = _scope_layout(entries)
-    row_counts = Counter(owner for owner, _ in rows)
-    possible_controls = {(owner, col) for (owner, _), line in rows.items() for col, (ref, _) in line.items()
-                         if normalized(ref["text"]) in {"field", "field name", "filter", "criterion"}
-                         and col+1 in line and normalized(line[col+1][0]["text"]) in {"value", "values"}}
+    # An unrecognized or competing control layout prevents a default
+    # aggregate, even when filler columns separate the headings.
+    possible_controls = set()
+    for (owner, _), line in rows.items():
+        labels = {c: normalized(item[0]["text"]) for c, item in line.items()}
+        possible_controls.update((owner, col) for col, value in _setting_columns(labels) if not value)
     pairs, seen = [], set()
     for owner, row, col in sorted(candidates):
         line = rows[owner, row]
@@ -102,23 +104,23 @@ def _external_settings(cells, sheet, fields):
         before = line.get(col-1)
         if before and normalized(before[0]["text"]) in {"filter", "where", "include", "exclude", "only"}:
             return None
+        if (owner, col) in possible_controls:
+            return None
         if key not in controls or key in editorial:
             # A lone field next to a literal may be a selection. Never treat
             # it as a rule without a recognized settings header, or silently
             # drop it. Distinguish explicit measures and paired field headings.
-            if (owner, col) in possible_controls:
-                return None
-            if (set(line) == {col, col+1} and
-                    (row_counts[owner] == 1 or re.search(r"\b(?:parameters|settings|filters)\b", owner, re.I))):
-                peer = line[col+1][0]["text"].strip()
+            if len(line) == 2 and col == min(line):
+                peer = line[max(line)][0]["text"].strip()
                 if (field_key(peer) not in fields and not _MEASURE.match(peer)
                         and not _LOOKUP.fullmatch(peer) and "=" not in peer):
                     return None
             continue
         field = field_key(label["text"])
-        if field in seen or set(line) != {col, col + 1}:
+        value_col = controls[key]
+        if not value_col or field in seen or set(line) != {col, value_col}:
             return None
-        value, cell = line[col+1]
+        value, cell = line[value_col]
         text = value["text"]
         if (not _literal(cell) or key_cell.get("instruction_texts") or cell.get("instruction_texts")
                 or text != text.strip() or len(text) > 180 or normalized(text) in OUTPUT_MARKERS
