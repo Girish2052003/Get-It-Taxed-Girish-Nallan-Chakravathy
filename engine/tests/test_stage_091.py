@@ -1,5 +1,4 @@
 """Synthetic patch staging tests. Actual installed execution belongs to native CI."""
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -57,12 +56,7 @@ class PatchDelivery(unittest.TestCase):
         platform = "win-" + arch
         folder = self.incoming / ("GetItTaxed-Windows-" + arch)
         folder.mkdir(parents=True)
-        files, manifest = portable_fixture.InstallerPayloadIntegrityTests().fixture(gate.VERSION)
-        marker = "app/engine/getittaxed/release-platform.txt"
-        files[marker] = platform.encode()
-        manifest["platform"] = platform
-        manifest["files"][marker] = hashlib.sha256(files[marker]).hexdigest()
-        files["manifest.json"] = json.dumps(manifest).encode()
+        files, _ = portable_fixture.InstallerPayloadIntegrityTests().fixture(gate.VERSION, platform)
         archive = folder / (gate.package(arch) + ".zip")
         with zipfile.ZipFile(archive, "w") as bundle:
             for name, value in files.items():
@@ -77,16 +71,21 @@ class PatchDelivery(unittest.TestCase):
         put(native / "update-validation.json", dict(launcher_sha256=checked["launcher_sha256"]))
         put(native / "build-host.json", dict(self.host, arch=arch))
         put(native / "installed-demo/desktop-integration.json", {"windows_form_bindings": {
+            "workspace": {"responsive_layout": {"guided_pages": 11}},
             "taskbar_minimize_restore": True, "page_back_navigation": True, "page_back_update_guard": True,
-            "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True}},
+            "background_preference_roundtrip": True, "taskbar_restore_hidden": True, "background_exit_guards": True,
+            "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True,
+                              "assistant_inline_connections": True, "assistant_background_controls": True,
+                              "assistant_user_duration": True, "account_pin_isolation": True,
+                              "embedded_webview_probe": arch == "x64"}},
             "text_selection": {"drag_range": True, "reverse_drag": True, "binding_preserved": True,
                                "stale_cleared": True, "native_controls_unchanged": True}})
         put(native / "alia-installed.json", {})
-        trial = receipt(platform, "0.9.0", gate.VERSION)
+        trial = receipt(platform, "0.9.1", gate.VERSION)
         trial["verified"].update(production_publisher_signature=False, ephemeral_signature=True)
         trial.update(ephemeral_test_key=True, candidate_only=True, plugin_pairing_retained=True,
                      operations=sum(op.effect != "local" for op in gate.OPERATIONS.values()),
-                     old_portable_sha256=PUBLISHED_CLIENTS["0.9.0"][platform]["sha256"],
+                     old_portable_sha256=PUBLISHED_CLIENTS["0.9.1"][platform]["sha256"],
                      candidate_sha256=checked["archive_sha256"])
         put(self.incoming / ("Transition-validation-evidence-" + arch) / "candidate-transition.json", trial)
         probe = self.incoming / ("Interactive-update-evidence-" + arch) / "tested"
@@ -123,6 +122,16 @@ class PatchDelivery(unittest.TestCase):
         for arch in gate.ARCHES:
             path = self.incoming / ("Windows-validation-evidence-" + arch) / "installed-demo/desktop-integration.json"
             original = gate.read(path)
+            desktop = json.loads(json.dumps(original))
+            del desktop["windows_form_bindings"]["live_activity"]["embedded_webview_probe"]
+            put(path, desktop)
+            with self.assertRaisesRegex(ValueError, "WebView2 runtime observation"):
+                self.stage()
+            desktop = json.loads(json.dumps(original))
+            desktop["windows_form_bindings"]["workspace"]["responsive_layout"]["guided_pages"] = 10
+            put(path, desktop)
+            with self.assertRaises(ValueError):
+                self.stage()
             for check in gate.PATCH_CHECKS:
                 for failure in (False, None):
                     desktop = json.loads(json.dumps(original))

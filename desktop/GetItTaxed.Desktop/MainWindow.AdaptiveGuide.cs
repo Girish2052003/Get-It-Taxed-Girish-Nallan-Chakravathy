@@ -35,6 +35,7 @@ public partial class MainWindow
         var words = LanguageForShell();
         return (page switch
         {
+            "Connections" => "Connections",
             "Audit" => words.Audit, "History" => words.History, "Learning" => words.Learning,
             "Runtime" => words.Runtime, "Providers" => words.Providers, "Updates" => words.Updates,
             "Diagnostics" => words.Diagnostics, "Audit memory" => words.Memory, "Local models" => words.Models,

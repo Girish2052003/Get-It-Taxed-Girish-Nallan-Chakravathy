@@ -81,6 +81,7 @@ public partial class MainWindow
                 "Workspace" => "ask questions file data chart forecast analyze totals spreadsheet",
                 "Audit" => "start template source output folder example demo run",
                 "History" => "reports results export previous corrections evidence review resume",
+                "Connections" => "connect ChatGPT Codex plugin assistant MCP access disconnect repair pause tray",
                 "Providers" => "api key connection service endpoint test cloud",
                 "Local models" => "offline ollama download import gguf",
                 "Runtime" => "settings window screen display text size font theme color layout network internet limits computer",

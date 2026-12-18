@@ -835,7 +835,7 @@ class Application:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.desktop_state = {"pages": [], "current_page": "", "navigation_locked": True}
         self.control_pipe = None
-        self.chat_bridge = None
+        self.chat_bridge = self.chat_policy = None
         from .control_extensions import ControlExtensions
         self.control_extensions = ControlExtensions(self)
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
@@ -2257,21 +2257,11 @@ class Application:
             self.desktop_state = {**extra, "pages": pages, "current_page": params["current_page"],
                                   "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
             return {"registered": True}
-        if method in {"assistant.chat.start", "assistant.chat.status", "assistant.chat.stop"}:
-            from .chat_bridge import ChatBridge, ORIGIN, status, validate_origin
+        if method in {"assistant.chat.start", "assistant.chat.status", "assistant.chat.stop",
+                      "assistant.chat.configure", "assistant.chat.pause", "assistant.chat.resume", "assistant.chat.restore"}:
+            from .chat_bridge import desktop_request
             with self.lock:
-                if method == "assistant.chat.start":
-                    if set(params) - {"confirmed", "site_origin"} or params.get("confirmed") is not True:
-                        raise ValueError("Confirm private sharing with ChatGPT on this desktop.")
-                    origin = validate_origin(params.get("site_origin", ORIGIN))
-                    self._stop_chat()
-                    self.chat_bridge, result = ChatBridge.open(self, origin)
-                    return result
-                if params:
-                    raise ValueError("This operation takes no parameters.")
-                if method == "assistant.chat.stop":
-                    self._stop_chat()
-                return status(self.chat_bridge, self.data_dir)
+                return desktop_request(self, method, params)
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status", "assistant.pair",
                       "assistant.repair", "assistant.export", "assistant.stop"}:
             from .assistant_connection import dispatch
@@ -2282,11 +2272,18 @@ class Application:
                         method == "assistant.connect" and params.get("full_control")):
                     context["namespace"] = self.memory._namespace()
                 result = dispatch(self.data_dir, method, params, **context)
-                if self.chat_bridge is not None and method not in {"assistant.status", "assistant.export"}:
-                    if method in {"assistant.disconnect", "assistant.stop"} or not self.chat_bridge.approved():
-                        self._stop_chat()
-                if self.control_pipe is not None and method not in {"assistant.status", "assistant.export"}:
-                    self.control_pipe.refresh()
+                if method not in {"assistant.status", "assistant.export"}:
+                    from .chat_bridge import close
+                    if method in {"assistant.disconnect", "assistant.stop"}:
+                        try:
+                            close(self, revoke=True)
+                        except Exception:
+                            # Removing the underlying grant already disabled restoration.
+                            result["message"] += " Could not remove the old connection preferences."
+                    if self.control_pipe is not None:
+                        self.control_pipe.refresh()
+                    if self.chat_policy is not None and self.chat_policy.binding != self.control_pipe.binding:
+                        close(self, revoke=True)
                 if method == "assistant.stop":
                     from .desktop_plugin import stop_work
                     count, failed = stop_work(self)
@@ -2577,7 +2574,9 @@ class Application:
             self.chat_bridge = None
 
     def shutdown(self):
-        self._stop_chat()
+        if self.chat_policy is not None:
+            from .chat_bridge import close
+            close(self)
         if self.control_pipe is not None:
             self.control_pipe.close()
         with self.lock:

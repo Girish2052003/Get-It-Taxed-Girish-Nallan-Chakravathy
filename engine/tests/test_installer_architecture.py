@@ -84,15 +84,17 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(ValueError):
                 installer.installation_execution(*case)
 
-    def fixture(self, version="1.2.3"):
+    def fixture(self, version="1.2.3", platform="win-x64"):
         # These deliberately are NOT executable PE binaries. Manifest tests
         # may inspect them; full preparation must reject them before packaging.
         files = {name: b"synthetic non-executable component" for name in installer.REQUIRED_FILES}
         if installer.windows64_only(version):
             files.update({"app/" + name: b"synthetic plugin template" for name in PLUGIN_FILES})
+        if installer.version_components(version) >= (0, 9, 2):
+            files.update({name: b"synthetic embedded control" for name in installer.webview_files(platform)})
         files["app/engine/getittaxed/__init__.py"] = f'__version__ = "{version}"\n'.encode("ascii")
-        files["app/engine/getittaxed/release-platform.txt"] = b"win-x64\n"
-        manifest = {"version": version, "platform": "win-x64", "files": {
+        files["app/engine/getittaxed/release-platform.txt"] = (platform + "\n").encode("ascii")
+        manifest = {"version": version, "platform": platform, "files": {
             name: hashlib.sha256(value).hexdigest() for name, value in files.items()}}
         files["manifest.json"] = json.dumps(manifest).encode()
         files["GetItTaxed.Launcher.exe"] = b"not an executable launcher"
@@ -148,6 +150,21 @@ class InstallerPayloadIntegrityTests(unittest.TestCase):
             with self.subTest(missing=missing), self.archive(files) as archive:
                 with self.assertRaisesRegex(ValueError, "Plugin source"):
                     installer.validate_portable(archive, "win-x64", "0.9.0")
+
+    def test_embedded_control_requires_current_loaders_and_notices_only_since_092(self):
+        for platform in ("win-x64", "win-arm64"):
+            for version in ("0.9.1", "0.9.2"):
+                files, _ = self.fixture(version, platform)
+                with self.archive(files) as archive:
+                    installer.validate_portable(archive, platform, version)
+            for name in installer.webview_files(platform):
+                invalid = dict(files)
+                del invalid[name]
+                with self.subTest(platform=platform, missing=name), self.assertRaisesRegex(ValueError, "WebView2"):
+                    installer.check_webview(invalid, platform, "0.9.2")
+            for name in ("app/WebView2Loader.dll", "app/runtimes/win-x86/native/WebView2Loader.dll"):
+                with self.subTest(platform=platform, bad=name), self.assertRaisesRegex(ValueError, "WebView2"):
+                    installer.check_webview({**files, name: b"foreign loader"}, platform, "0.9.2")
 
     def test_producer_archive_gate_rejects_smoke_lock_without_weakening_file_integrity(self):
         files, _ = self.fixture()

@@ -458,3 +458,17 @@ assistant tools. See the [browser session contract](chatgpt-chat-091.md).
 | `assistant.chat.start {"confirmed":true}` | `{active:true,url}` for the default browser. The optional site_origin must match the confirmed, exact private Get It Taxed Chat site. A new session invalidates the previous link. Never log the URL. |
 | `assistant.chat.status {}` | `{active,connected,version,site_origin,last_contact_utc,last_verified_utc,tool_success_recent}`. Recent browser contact alone cannot verify a ChatGPT tool call. |
 | `assistant.chat.stop {}` | `{active:false,connected:false,version}`. Leave the local plugin grant intact. |
+
+## 0.9.2 desktop connection controls
+
+These commands are private to the desktop and excluded from assistant discovery. See [R90–R97](connections-092.md). A remembered account requires an existing approved full-control grant with private sharing. Keep the endpoint result out of diagnostics.
+
+| Request | Contract |
+|---|---|
+| `assistant.chat.start` | Confirmed local choice with optional exact site_origin and boolean remember, default false. A remembered start adds an independent grant_id to the active URL result. The host opens only the private /desktop path and retains the bearer in native memory. |
+| `assistant.chat.configure` | confirmed true plus one or more of auto_reconnect (boolean), idle and lifetime. Each duration has a decimal digit string value and unit minutes, hours, days or years. A zero value disables the deadline. |
+| `assistant.chat.status` | Includes remembered, paused, expired, auto_reconnect, lifetime and idle alongside the previous reachability fields. Contains no session credential. |
+| `assistant.chat.pause` | Close access, persist pause for a remembered session and retain deadlines. |
+| `assistant.chat.resume` | User request to reopen unexpired access. Return inactive when unavailable. |
+| `assistant.chat.restore` | Reopen automatically only with matching remembered approval and enabled recovery. A paused or expired grant stays closed. |
+| `assistant.chat.stop` | End ChatGPT consent and disable restoration until the user grants access again. |

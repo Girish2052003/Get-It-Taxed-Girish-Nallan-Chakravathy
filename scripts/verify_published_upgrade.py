@@ -29,6 +29,11 @@ def validate_upgrade_result(result, platform, previous, current, *, allow_wow64=
     _validate_transition(result, platform, previous, current, allow_wow64, "production_publisher_signature")
 
 
+def checks_pairing(platform, previous, current):
+    return (platform in {"win-x64", "win-arm64"} and version_components(previous) >= (0, 9, 0)
+            and version_components(current) >= (0, 9, 2))
+
+
 def _validate_transition(result, platform, previous, current, allow_wow64, signature_check):
     require_newer_release(current, [previous])
     if result.get("passed") is not True or result.get("upgrade_performed") is not True:
@@ -65,6 +70,13 @@ def _validate_transition(result, platform, previous, current, allow_wow64, signa
         required += ("legacy_memory_schema_retained", *LEARNING_CHECKS)
     if any(result.get("verified", {}).get(name) is not True for name in required):
         raise ValueError("Published upgrade receipt is missing a required preservation or execution check.")
+    if checks_pairing(platform, previous, current) and (
+        result.get("plugin_pairing_retained") is not True
+        or result.get("paired_before_update") is not True
+        or result.get("paired_during_rollback") is not True
+        or type(result.get("operations")) is not int or result["operations"] < 1
+    ):
+        raise ValueError("The original plugin pairing must survive upgrade, rollback and reactivation.")
 
 
 def verify(old_portable, update, workspace, evidence, *, platform, previous, current, allow_wow64=False,
@@ -337,15 +349,27 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
             receipt["installer_handoff_performed"] = True
             checks.append("Actual old client rejected the new publisher signature; the explicit trusted installer preserved all user files and established the new recovery trust baseline")
 
+        # Pair exactly once on the old installation. Compare the authorization
+        # separately from the version and operation count, which can both change.
+        check_pairing = checks_pairing(platform, baseline, current)
+        if check_pairing or trial:
+            from verify_plugin_activation import observe_binding
+            profile = root / "synthetic-pairing"
+        if check_pairing:
+            original_binding = observe_binding(root / "app", profile, "prepare", expected_version=baseline)
+            receipt["paired_before_update"] = True
         staged = stage_package()
         if staged.get("version") != current or not Path(staged["activation_executable"]).samefile(launcher):
             raise AssertionError("The actual old updater did not stage the intended signed update through its recovery launcher.")
         observe("staged", baseline)
         activate(); observe("activated", current); retained(initialize_learning_schema=has_learning)
-        if trial:
-            from verify_plugin_activation import observe_binding
-            profile = root / "synthetic-pairing"
+        if check_pairing:
+            paired = observe_binding(root / "app", profile, "activated", expected_version=current)
+            if paired["binding"] != original_binding["binding"]:
+                raise AssertionError("The update replaced a previously approved pairing.")
+        elif trial:
             paired = observe_binding(root / "app", profile, "prepare", expected_version=current)
+        if trial:
             checks.append("Default publisher rejected the test package. The isolated test key authenticated it.")
         else:
             checks.append("Installer-established client authenticated the acceptance-only package signed by the current publisher key; activation preserved user state and legacy source rows"
@@ -377,6 +401,10 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         script(rollback); activate()
         rollback_learning_files = retained_learning_bytes(learning_files)
         observe("rolled_back", baseline); retained()
+        if check_pairing:
+            if original_binding != observe_binding(root / "app", profile, "rolled_back", expected_version=baseline):
+                raise AssertionError("Rollback failed to restore the previous plugin with its original pairing.")
+            receipt["paired_during_rollback"] = True
         checks.append("Real rollback retained new report-only memory bytes and reopened preexisting historical methods; the old binary was not asked to interpret the new record kind")
         # Historical retrieval in the rolled-back client may record a new ML
         # decision. Preserve that actual use as the next activation's baseline.
@@ -387,12 +415,12 @@ print(json.dumps({'builtin_feed_migrated':True,'custom_trust_and_disabled_feed_r
         observe("reactivated", current); retained()
         if memory_fixture("observe_report_only", report_only_fixture) != report_only_before:
             raise AssertionError("Re-upgrade changed or could not retrieve the new approved report-only memory.")
-        if trial:
+        if trial or check_pairing:
             if paired != observe_binding(root / "app", profile, "recovered", expected_version=current):
                 raise AssertionError("Reactivation lost the paired plugin binding or changed the catalog.")
             receipt.update(plugin_pairing_retained=True, operations=paired["operations"])
             checks.append("Reactivation preserved the plugin, operation inventory, theme and font size")
-        else:
+        if not trial:
             checks.append("The same acceptance-only update activated again under the new publisher key and retained exact historical record populations"
                       if handoff else "The same production-signed update activated again and retained exact historical record populations")
         if has_learning:

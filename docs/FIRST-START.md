@@ -1,32 +1,34 @@
 # Get It Taxed for Windows
 
-## Install or update 0.9.1
+<a id="install-or-update-091"></a>
+
+## Install or update 0.9.2
 
 Use **64-bit Windows 10 or Windows 11** on x64 or ARM64. Home, Pro, Pro N, Education, Enterprise and other editions use the same file. Check **Settings → System → About → System type** if you are unsure. A 64-bit processor running 32-bit Windows cannot use this installer.
 
-**Already using the corrected 0.9.0?** Finish active work, back up your data and open **Updates → Check online**. Choose **Download and install** once. Check for 0.9.1 in **Updates** after restart. See [required updates](#maintain-the-application).
+**Already using 0.9.1 or the corrected 0.9.0?** Finish active work, back up your data and open **Updates → Check online**. Choose **Download and install** once. Check for 0.9.2 in **Updates** after restart. See [required updates](#maintain-the-application).
 
 **First installation or an older launcher?** Use the installer to replace both the app and its launcher. The first 0.9.0 installer blocked Windows 10 and early Windows 11 builds. If you saw “This program does not support the version of Windows your computer is running,” use the new download below.
 
-1. Finish any audit, back up your data and close Get It Taxed. Download [GetItTaxed-0.9.1-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.1/GetItTaxed-0.9.1-Setup.exe).
-2. Check the file against the checksums on the [0.9.1 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.9.1). Run the newly downloaded installer. Leave processor selection on **Automatic**.
+1. Finish any audit, back up your data and close Get It Taxed. Download [GetItTaxed-0.9.2-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Setup.exe).
+2. Check the file against the checksums on the [0.9.2 release page](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/tag/v0.9.2). Run the newly downloaded installer. Leave processor selection on **Automatic**.
 3. Open **Template audit**. Choose **Local rules** and **Run offline sample**. Open **Audit history** to see the result. No API key is needed.
 4. For a report, choose your template workbook, the folder with records and a separate folder for reports. For a quick question instead, open **Workspace** and add a file.
 5. On any page choose **Ask guide**, then a topic and **Show steps**. Choose **Next step** when ready. Type a short question and choose **Ask** to look up instructions offline. **Ask my model** requires a saved model and asks permission each time. Leave private details out.
 
-The installer accepts Windows 10 starting at build 10240 and Windows 11 without checking the edition name. Testing covers selected builds and editions. [Microsoft’s .NET support list](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) covers a narrower set of Windows versions. Optional tools such as ChatGPT Desktop have their own requirements. If setup still fails, record the error, the installer filename and the **OS build** under **Settings → System → About**.
+The installer accepts Windows 10 starting at build 10240 and Windows 11 without checking the edition name. Testing covers selected builds and editions. [Microsoft’s .NET support list](https://learn.microsoft.com/en-us/dotnet/core/install/windows#supported-versions) covers a narrower set of Windows versions. The in-app sign-in uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Some Windows installations need this component separately. Optional tools such as ChatGPT Desktop have their own requirements. If setup still fails, record the error, the installer filename and the **OS build** under **Settings → System → About**.
 
 ## Choose a chat connection
 
-For regular ChatGPT, use the private **Get It Taxed Chat** plugin on its owner's account. Choose **Connect to ChatGPT**, review and allow app access, then choose **Start ChatGPT session**. Check the account, choose **Connect this PC** in the browser and keep the tab open. For local Codex, use **Open Codex setup** instead. [Choose a plugin and test the connection](LOCAL-ASSISTANT.md)
+**Using regular ChatGPT?** Open **Connections** in Get It Taxed. Check app access and choose **Connect ChatGPT**. Review the account and select **Connect this account**. With the system tray option on, you can close Chrome and the app window. Keep this PC awake and online. Select **Get It Taxed Chat** on that account in a supported chat. For local Codex use **Open Codex setup**. [Connect and test your first message](LOCAL-ASSISTANT.md)
 
 ## If the app returns to 0.8.3
 
 An upgrade may have restored 0.8.3 after a failed startup. You might also be opening an older copy from a different folder. The 0.8.3 updater can replace application files, but only the installer can replace its startup and recovery program.
 
 1. Finish any open work. Back up your reports and application data, then close Get It Taxed.
-2. Run the [current installer](#install-or-update-091). Use your existing **program** folder, separate from your audit files. Keep **Automatic** selected. There is no need to uninstall or delete the data folder.
-3. Open **Get It Taxed** from the Start menu and check **Updates** for 0.9.1. Close and reopen it once to confirm which copy starts.
+2. Run the [current installer](#install-or-update-092). Use your existing **program** folder, separate from your audit files. Keep **Automatic** selected. There is no need to uninstall or delete the data folder.
+3. Open **Get It Taxed** from the Start menu and check **Updates** for 0.9.2. Close and reopen it once to confirm which copy starts.
 4. If 0.8.3 still opens, check the shortcut’s **Properties → Target** for another installation. Record the version and error. Use **Help & diagnostics** to collect an optional diagnostic report before trying again.
 
 ## Where is my filled workbook?
@@ -72,15 +74,15 @@ Open **Workspace → Customize workspace** for the theme, font, pace, text size,
 
 ## Earlier installers and detailed reference
 
-The installer instructions below describe historical versions. For 64-bit Windows 10 and 11, use the [0.9.1 installer](#install-or-update-091).
+The installer instructions below describe historical versions. For 64-bit Windows 10 and 11, use the [0.9.2 installer](#install-or-update-092).
 
 ### Install or update 0.9.0
 
-If you need to verify the older transition, see the [corrected 0.9.0 installer and recovery instructions](RELEASE-090.md). An in-app upgrade from 0.8.3 keeps its previous launcher. The corrected 0.9.0 installer can replace it. For the new chat connection, [install or update 0.9.1](#install-or-update-091).
+If you need to verify the older transition, see the [corrected 0.9.0 installer and recovery instructions](RELEASE-090.md). An in-app upgrade from 0.8.3 keeps its previous launcher. The corrected 0.9.0 installer can replace it. For the new chat connection, [install or update 0.9.2](#install-or-update-092).
 
 ## Earlier 0.7.1 Combined package
 
-The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.9.1](#install-or-update-091).
+The [Combined installation steps](#installing-the-combined-071-release) below apply only to that earlier version. For the current release, follow [Install or update 0.9.2](#install-or-update-092).
 
 <details>
 <summary>See the new layout on Windows and Linux</summary>
@@ -117,9 +119,9 @@ Open **Learning** to review what the app may remember. Select the options you wa
 
 ## Install once
 
-The Windows 0.9.1 setup includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
+The Windows 0.9.2 setup includes the application runtimes and private audit engine. Model weights are a separate choice. Microsoft Excel is not required for the implemented calculations, but unsupported Excel/VBA features do not become supported merely because a workbook opens.
 
-[Install or update 0.9.1](#install-or-update-091) for current downloads.
+[Install or update 0.9.2](#install-or-update-092) for current downloads.
 
 <details>
 <summary>Earlier 0.7.1 Combined downloads and checks</summary>
@@ -169,7 +171,7 @@ Use the 0.3.0 release and open `GetItTaxed-0.3.0-macOS-Universal.pkg` on either 
 
 ### Package trust and private data
 
-The five historical 0.7.2 package identities were `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. The 0.9.0 and 0.9.1 package identities are `win-x64` and `win-arm64`. Ordinary application updates retain installed OS and architecture.
+The five historical 0.7.2 package identities were `win-x86`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`. The 0.9.0, 0.9.1 and 0.9.2 package identities are `win-x64` and `win-arm64`. Ordinary application updates retain installed OS and architecture.
 
 Use the package from Girish's repository or the deployment package he supplies. Windows Authenticode and Apple Developer ID/notarization are separate publisher-certification requirements; neither is established by the internal update signature. No trusted certificate/notarization result is claimed without its actual release receipt. Do not disable operating-system security to treat an unverified package as certified.
 

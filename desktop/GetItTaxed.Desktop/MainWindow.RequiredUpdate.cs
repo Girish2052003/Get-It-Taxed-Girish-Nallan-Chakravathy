@@ -108,6 +108,7 @@ public partial class MainWindow
 
     private void ShowRequiredUpdate()
     {
+        if (!IsVisible && !installationProbe && !closing) RestoreDesktop();
         ShowUpdatePanel(true);
         RequiredUpdateTitle.Text = "Update required";
         RequiredUpdateVersions.Text = $"Running {RunningVersion}   →   Required {requiredVersion}";

@@ -39,7 +39,7 @@ const make=()=>{
   }
   return {db,env,session,send,rpc,link,call,take}
 }
-const version="0.9.1"
+const version="0.9.2"
 test("cloud discovery and account boundaries",async()=>{
   const {send,rpc,link,call,session,db}=make()
   assert.deepEqual((await rpc("server/discover",{},"")).supportedVersions,["2026-07-28"])
@@ -149,5 +149,121 @@ test("live synthetic desktop tool calls over the exact loopback protocol",{skip:
   }
   await local("stop")
   await link("stop")
+  assert.equal((await call("connection")).linked,false)
+})
+
+import {desktopTransport,LinkError} from "./app/desktop/transport.ts"
+
+test("embedded reload retains pending receipt, recovers after suspension and cannot reclaim a replaced PC",async()=>{
+  const {db,link,call,take}=make()
+  assert.equal((await link("attach",{version})).status,200)
+  const response=call("query",{operation:"audit.modes"})
+  const job=await take()
+  assert.equal((await link("attach",{version})).status,200)
+  assert.equal((await (await link("poll")).json()).job,null)
+  db.exec("UPDATE sessions SET seen=0")
+  assert.equal((await call("connection")).linked,false)
+  assert.equal((await link("refresh",{version})).status,200)
+  assert.equal((await link("reply",{id:job.id,payload:{ok:true,result:{count:5}}})).status,200)
+  assert.equal((await response).count,5)
+  const another=randomUUID()
+  assert.equal((await link("attach",{version},"a",another)).status,409)
+  assert.equal((await link("refresh",{version},"b")).status,410)
+  db.exec("UPDATE sessions SET seen=0")
+  assert.equal((await link("attach",{version},"a",another)).status,200)
+  assert.equal((await link("refresh",{version})).status,410)
+  await link("stop")
+  assert.equal((await call("connection")).linked,true)
+  await link("stop",{},"a",another)
+  assert.equal((await link("refresh",{version},"a",another)).status,410)
+})
+
+test("desktop loop retries replies without repeating writes and respects pause, identity and retry policy",async()=>{
+  let now=1, job={name:"tool",id:randomUUID(),arguments:{}}, writes=0, replies=0, trouble=0
+  let traffic=[],signals=[]
+  const transport=desktopTransport({
+    tools:["tool"],now:()=>now,signal:s=>signals.push(s),
+    local:async action=>{
+      if(action==="ping")return {version}
+      writes++
+      return {ok:true,result:writes}
+    },
+    cloud:async (a,data)=>{
+      traffic.push(a)
+      if(trouble)throw new LinkError(trouble)
+      if(a==="poll"){const picked=job;job=null;return {job:picked}}
+      if(a==="reply"){assert.equal(data.payload.result,1);if(++replies===1)throw Error("lost reply")}
+      return {}
+    }
+  })
+  await transport.start(false)
+  assert.deepEqual(signals,["online","offline"])
+  now+=365*86400000
+  await transport.tick()
+  assert.equal(replies,1)
+  transport.policy(true)
+  await transport.tick()
+  assert.equal(replies,2)
+  assert.equal(writes,1)
+  assert.equal(traffic.filter(a=>a==="attach").length,1)
+  assert.equal(traffic.filter(a=>a==="refresh").length,1)
+  trouble=403
+  await transport.tick()
+  assert.equal(signals.at(-1),"reauth")
+  const before=traffic.length
+  now+=100000
+  await transport.tick()
+  assert.equal(traffic.length,before)
+})
+
+test("stop during an in-flight poll prevents execution",async()=>{
+  let finish
+  const started=new Promise(resolve=>{finish=resolve})
+  let release
+  const pending=new Promise(resolve=>{release=resolve})
+  const traffic=[]
+  const transport=desktopTransport({
+    tools:["tool"],now:Date.now,signal:()=>{},
+    local:async a=>{traffic.push(a);return {version}},
+    cloud:async a=>{if(a==="poll"){finish();return pending}return {}}
+  })
+  const run=transport.start()
+  await started
+  transport.stop("stopped",true)
+  release({job:{name:"tool",id:randomUUID(),arguments:{}}})
+  await run
+  assert.deepEqual(traffic,["ping"])
+})
+
+test("embedded transport works against private relay and resumes after lost network",async()=>{
+  const {link,call,db}=make()
+  let now=1,down=false
+  const signals=[]
+  const transport=desktopTransport({
+    tools:["get_it_taxed_info"],now:()=>now,signal:s=>signals.push(s),
+    local:async a=>a==="ping"?{version}:{ok:true,result:{version}},
+    cloud:async (a,payload)=>{
+      if(down)throw Error("offline")
+      const r=await link(a,payload)
+      if(!r.ok)throw new LinkError(r.status)
+      return r.json()
+    }
+  })
+  await transport.start()
+  assert.equal((await call("connection")).linked,true)
+  down=true
+  await transport.tick()
+  assert.equal(signals.at(-1),"offline")
+  db.exec("UPDATE sessions SET seen=0")
+  now+=86400000
+  down=false
+  await transport.tick()
+  assert.equal(signals.at(-1),"online")
+  const result=call("info")
+  await delay(50)
+  await transport.tick()
+  assert.equal((await result).version,version)
+  transport.stop("stopped",true)
+  await delay(30)
   assert.equal((await call("connection")).linked,false)
 })

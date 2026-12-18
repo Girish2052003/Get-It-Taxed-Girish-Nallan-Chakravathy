@@ -114,11 +114,11 @@ export default function Panel({account,email,signIn}:{account:string,email:strin
         </div>
         <div aria-live="polite">
           <div className={"badge "+phase}><b/>{({setup:"Setup",ready:"Ready to connect",connecting:"Connecting",linked:"Connected",ended:"Session ended",error:"Connection lost"})[phase]}</div>
-          <h1>{linked?"Your PC is connected":invite?"Connect this PC?":phase==="error"?"Reconnect your PC":phase==="ended"?"Session closed":"Connect your Windows PC"}</h1>
-          {linked ? <><p>Keep this tab and Get It Taxed open. You can now use a regular ChatGPT conversation on a supported device.</p>
+          <h1>{linked?"Your PC is connected":invite?"Start a browser session?":phase==="error"?"Reconnect your PC":phase==="ended"?"Session closed":"Connect your Windows PC"}</h1>
+          {linked ? <><p>Keep this temporary tab and Get It Taxed open. You can now use a regular ChatGPT conversation on a supported device.</p>
             <div className="activity"><strong>Get It Taxed {version} · {count} {count===1?"request":"requests"}</strong>{status}</div></>
             :invite ? <p>This account can read private results and make changes through the access you approved in Get It Taxed. Check the email below before connecting.</p>
-            :<p>{phase==="error"?"Check that Get It Taxed is running. Allow local network access in this PC’s browser if asked. Check activity before repeating a change.":phase==="ended"?"To use ChatGPT again, start another session in the Windows app.":"Start a session in Get It Taxed on the PC that holds your files. The app opens a secure tab for this account."}</p>}
+            :<p>{phase==="error"?"Check that Get It Taxed is running. Allow local network access in this PC’s browser if asked. Check activity before repeating a change.":phase==="ended"?"To use ChatGPT again, start another session in the Windows app.":"Open Connections in Get It Taxed on the PC that holds your files. The Windows app manages your link. You can close this page."}</p>}
         </div>
         {email ? <div className="identity"><LockKeyhole size={15}/><span>{email}</span></div> : <a className="button" href={signIn} target="_top">Sign in with ChatGPT <ArrowRight size={17}/></a>}
         {email && host && !linked && !invite && <div className="accountUrl"><strong>Your plugin site</strong><span>{host}</span><button className="copy" onClick={async()=>{try{await navigator.clipboard.writeText(host);setCopied(true);setTimeout(()=>setCopied(false),2200)}catch{setCopied(false)}}}>{copied?<Check size={16}/>:<Copy size={16}/>}{copied?"Copied":"Copy site URL for Windows"}</button></div>}
@@ -128,13 +128,13 @@ export default function Panel({account,email,signIn}:{account:string,email:strin
       <div className="right">
         <h2>{linked?"Try it in ChatGPT":"How to get connected"}</h2>
         <ol>
-          {!linked && <li><div><strong>Open Get It Taxed 0.9.1 or later</strong><p>On Windows, choose <em>Connect to ChatGPT</em>. If you haven’t paired yet, choose <em>Allow app access</em>.</p></div></li>}
-          {!linked && <li><div><strong>Start ChatGPT session</strong><p>Choose <em>Connect this PC</em> in the tab that opens. Allow local network access if asked. If sign-in interrupted setup, choose <em>Reopen chat tab</em> in the app.</p></div></li>}
+          {!linked && <li><div><strong>Open Get It Taxed 0.9.2</strong><p>On Windows, choose <em>Connections</em>. If you haven’t paired yet, choose <em>Allow app access</em>.</p></div></li>}
+          {!linked && <li><div><strong>Connect ChatGPT</strong><p>Check your account in the app and choose <em>Connect this account</em>. Keep the PC awake and the app running. You can use the system tray.</p></div></li>}
           <li><div><strong>Select Get It Taxed Chat</strong><p>In a new chat on this account, select the private plugin. If needed, install it under Plugins → Personal → Created by you.</p></div></li>
           {linked && <li><div><strong>Send this first message</strong><p className="prompt">{promptText}</p><button className="copy" onClick={async()=>{try{await navigator.clipboard.writeText(promptText);setCopied(true);setTimeout(()=>setCopied(false),2200)}catch{setCopied(false)}}}>{copied?<Check size={16}/>:<Copy size={16}/>}{copied?"Copied":"Copy message"}</button></div></li>}
         </ol>
       </div>
     </section>
-    <footer><ShieldCheck size={18}/><span>Requests and replies pass through your private ChatGPT site and are encrypted while queued. Sessions end after 15 minutes without a desktop tool call or 4 hours in total. You can stop access in the Windows app at any time.</span></footer>
+    <footer><ShieldCheck size={18}/><span>Requests and replies pass through your private ChatGPT site and are encrypted while queued. Use Connections in Windows to pause or disconnect. Only a temporary browser session or version 0.9.1 needs an open tab.</span></footer>
   </>
 }

@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.9.1"
+  #define AppVersion "0.9.2"
 #endif
 #ifndef UniversalInstaller
   #define UniversalInstaller 0
@@ -70,7 +70,7 @@ RestartApplications=no
 
 [Messages]
 WelcomeLabel1=Welcome to [name]
-WelcomeLabel2=Set up [name/ver] to check your files, explore trends and run audits on this computer.%n%nIf the app is already open, finish any audit and close it before you continue.
+WelcomeLabel2=Set up [name/ver] to check your files, explore trends and run audits on this computer.%n%nIf the app is open, finish any audit and close it. If Get It Taxed is in the notification area, right-click its icon and choose Exit.
 FinishedHeadingLabel=[name] is ready
 FinishedLabel=Start in Workspace. Add a spreadsheet and ask a question, or choose New audit to try the example.
 FinishedLabelNoIcons=Start in Workspace. Add a spreadsheet and ask a question, or choose New audit to try the example.
@@ -119,6 +119,8 @@ Filename: "{app}\GetItTaxed.Launcher.exe"; Description: "Open Get It Taxed"; Fla
 const
   ProductId = '27643427-A3F1-4DA6-9D66-30211152B70C';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{27643427-A3F1-4DA6-9D66-30211152B70C}_is1';
+  StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  StartupName = 'GetItTaxed.Desktop';
   InvalidFileAttributes = $FFFFFFFF;
   ReparsePointAttribute = $400;
 var
@@ -136,6 +138,17 @@ var
 
 function GetFileAttributesW(FileName: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  StartupCommand: String;
+begin
+  { A different install or an administrator may have replaced this startup entry. }
+  if (CurUninstallStep = usPostUninstall) and
+     RegQueryStringValue(HKCU, StartupKey, StartupName, StartupCommand) and
+     (CompareText(StartupCommand, ExpandConstant('"{app}\GetItTaxed.Launcher.exe" --background')) = 0) then
+    RegDeleteValue(HKCU, StartupKey, StartupName);
+end;
 
 function NativeArchitecture: String;
 begin

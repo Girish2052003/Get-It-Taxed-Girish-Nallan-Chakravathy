@@ -2,11 +2,11 @@
 
 Use an Excel template to run an audit, or ask a question about a file. You can do both without an AI account.
 
-**[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.1 changes](docs/RELEASE-091.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
+**[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.2 changes](docs/RELEASE-092.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
 
-**[Download GetItTaxed-0.9.1-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.1/GetItTaxed-0.9.1-Setup.exe)** for 64-bit Windows 10 or 11. Leave the installer on **Automatic** for x64 or ARM64. If you have the corrected 0.9.0 installed, use **Updates → Check online**.
+**[Download GetItTaxed-0.9.2-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.2/GetItTaxed-0.9.2-Setup.exe)** for 64-bit Windows 10 or 11. Leave the installer on **Automatic** for x64 or ARM64. If you have 0.9.1 or the corrected 0.9.0 installed, use **Updates → Check online**.
 
-**Using regular ChatGPT?** Version 0.9.1 adds an optional connection for the owner of the private **Get It Taxed Chat** plugin. On your PC, choose **Connect to ChatGPT**, review app access and choose **Start ChatGPT session**. In the browser, check your account and choose **Connect this PC**. Keep the PC awake with the app and tab open. Select **Get It Taxed Chat** in a supported web, desktop or mobile chat on that same account. [Connect and test your first message](docs/LOCAL-ASSISTANT.md)
+**Using regular ChatGPT?** Open **Connections** in Get It Taxed. Check app access and choose **Connect ChatGPT**. Review the account and select **Connect this account**. With the system tray option on, you can close Chrome and the app window. Keep this PC awake and online. Select **Get It Taxed Chat** on that account in a supported chat. For local Codex use **Open Codex setup**. [Connect and test your first message](docs/LOCAL-ASSISTANT.md)
 
 **Using Codex on this PC?** Keep the local **Get It Taxed** plugin. Its tools run on the Windows PC. A regular chat can display its name without being able to run its tools. For a new personal account, choose **Regular ChatGPT → Set up another account → Copy setup message**. [Set up a separate private plugin](chatgpt/SETUP.md) once per eligible account. Use the same signed-in account on supported phones, tablets, browsers and desktops.
 
@@ -30,7 +30,7 @@ Use **Back**, **Alt+Left** or the mouse Back button to return to a previous page
 | Create a report from an Excel template | **Template audit** |
 | Change colors, text or a personal profile | **Customize workspace** |
 | Change privacy, limits or expert options | **Settings** |
-| Pair this PC, check recent use or disconnect | **Connect to ChatGPT** |
+| Pair this PC, check recent use or disconnect | **Connections** |
 | Get step-by-step help on any page | **Ask guide** |
 
 ## Get started

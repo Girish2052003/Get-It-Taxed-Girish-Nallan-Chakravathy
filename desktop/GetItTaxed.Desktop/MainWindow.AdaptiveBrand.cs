@@ -96,6 +96,7 @@ public partial class MainWindow
             "Workspace" => "M5 4 H19 Q22 4 22 7 V15 Q22 18 19 18 H10 L4 22 V18 Q2 18 2 15 V7 Q2 4 5 4 Z M7 9 H17 M7 13 H13",
             "Audit" => "M7 3 H4 Q3 3 3 5 V19 Q3 21 5 21 H19 Q21 21 21 19 V5 Q21 3 19 3 H17 M8 2 H16 V6 H8 Z M8 13 L11 16 L16 10",
             "History" => "M3 10 A9 9 0 1 1 4 17 M2 4 L3 10 L9 9 M12 7 V12 L16 15",
+            "Connections" => "M9 15 L15 9 M10 7 L13 4 A5 5 0 0 1 20 11 L17 14 M14 17 L11 20 A5 5 0 0 1 4 13 L7 10",
             "Providers" => "M8 7 L16 12 L8 17 M8 6 A3 3 0 1 1 2 6 A3 3 0 1 1 8 6 M8 18 A3 3 0 1 1 2 18 A3 3 0 1 1 8 18 M22 12 A3 3 0 1 1 16 12 A3 3 0 1 1 22 12",
             "Local models" => "M4 4 H20 Q22 4 22 6 V15 Q22 17 20 17 H4 Q2 17 2 15 V6 Q2 4 4 4 M12 17 V21 M7 21 H17 M8 11 L11 13 L16 8",
             "Runtime" => "M3 6 H8 M14 6 H21 M3 17 H12 M18 17 H21 M14 6 A3 3 0 1 1 8 6 A3 3 0 1 1 14 6 M18 17 A3 3 0 1 1 12 17 A3 3 0 1 1 18 17",

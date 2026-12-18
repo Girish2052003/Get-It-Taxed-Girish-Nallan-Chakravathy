@@ -15,6 +15,7 @@ public partial class MainWindow
         "Audit" when TrackedAuditActive => ["Review reports", "Compare modes"],
         "Audit" => ["Start an audit", "Compare modes", "Try a sample"],
         "History" => ["Review reports", "Manage audit history", "Start an audit"],
+        "Connections" => ["Connect ChatGPT or Codex", "Privacy and internet", "Get support"],
         "Providers" => ["Connect AI", "Fix model discovery", "Thinking and cost"],
         "Local models" => ["Set up local AI", "Assign models", "Privacy and internet"],
         "Runtime" => ["Privacy and internet", "Assign models", "Thinking and cost"],
@@ -45,6 +46,7 @@ public partial class MainWindow
         "Review reports" when HistoryGrid.Items.Count == 0 => "No audits are listed here. Clear any search or refresh history. You can also try a sample.",
         "Review reports" => "Which audit would you like to review? Find it by date, template, mode or status and choose View details.",
         "Manage audit history" => "You can search without changing anything. Removing a run permanently loses its local evidence and resume point.",
+        "Connect ChatGPT or Codex" => "Keep this PC awake and Get It Taxed running. The two connections show their own recent activity.",
         "Connect AI" when currentProfile is null => "Do you have a provider key? Choose its service first. You can also set up AI on this PC.",
         "Connect AI" when AllowLists.Visibility == Visibility.Visible =>
             "For an online service, enable internet for model lists. Permission to share audit data is separate.",
@@ -93,6 +95,7 @@ public partial class MainWindow
             "The service address determines where the key is used. Check the host with your provider before entering anything.",
         ("Connect AI", 1) or ("Fix model discovery", _) =>
             "Find models asks the selected service what your account can access. The model field can stay empty until the list arrives.",
+        ("Connect ChatGPT or Codex", _) => "ChatGPT uses the approved account while this PC is awake. Codex uses a separate local plugin. Each shows its own last successful call.",
         ("Connect AI", _) or ("Assign models", _) =>
             "One connection can cover all roles. Separate models are useful when you want different costs or capabilities for each role.",
         ("Start an audit", 1) => "The template tells the app what to fill in. The records folder supplies evidence for each requested figure.",
@@ -122,6 +125,7 @@ public partial class MainWindow
         var words = Regex.Split(text, @"\W+").Where(w => w.Length > 1).ToHashSet();
         bool Has(params string[] values) => values.Any(words.Contains);
         Walkthrough Topic(string title) => Topics.Single(t => t.Title == title);
+        if (Has("chatgpt", "codex", "mcp", "plugin") && !Has("api", "key")) return Topic("Connect ChatGPT or Codex");
         if (Has("history", "audit", "audits", "run") && Has("delete", "remove", "clear", "erase", "search", "filter"))
             return Topic("Manage audit history");
         if (Has("key", "credentials") && Has("show", "reveal", "view", "replace", "change", "remove", "saved"))

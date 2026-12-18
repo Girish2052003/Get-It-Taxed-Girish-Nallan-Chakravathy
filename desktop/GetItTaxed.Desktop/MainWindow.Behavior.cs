@@ -57,7 +57,8 @@ public partial class MainWindow
         RefreshBehaviorAvailability();
     }
 
-    private IEnumerable<string> BehaviorAvailablePages() => pages.Keys;
+    // Permission management is never learned or recommended as a routine action.
+    private IEnumerable<string> BehaviorAvailablePages() => pages.Keys.Where(BehaviorPages.ContainsKey);
     private IEnumerable<string> BehaviorInstalledModels() => localInstalledModels?.ItemsSource?.Cast<object>().OfType<string>() ?? [];
 
     private void RenderBehaviorSuggestions(IEnumerable<string> actions)

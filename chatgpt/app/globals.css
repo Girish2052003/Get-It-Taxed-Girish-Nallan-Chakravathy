@@ -46,3 +46,14 @@ footer svg{margin-top:2px}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(max-width:740px){main{width:94vw}section{display:block}.right{border:0;border-top:1px solid #e6e9f4}header{margin:0 8px 20px}.diagram{margin-bottom:20px}}
 .accountUrl{display:grid;font-size:14px;overflow-wrap:anywhere;gap:4px;margin-top:16px;color:#444e67}.accountUrl button{justify-self:start}
+
+.desktop{width:100%;margin:0;padding:16px 20px;font-size:15px;background:#fff;min-height:100vh}
+.desktop .account{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere;margin-bottom:8px}
+.desktop .account svg{color:#3947d5;flex-shrink:0}
+.desktop button,.desktop .button{width:fit-content;padding:9px 18px;margin-top:12px}
+@media (prefers-color-scheme:dark){
+  .desktop{background:#12192c;color:#f4f6ff}
+  .desktop p{color:#ced8eb}
+  .desktop .account svg{color:#9baeff}
+  .desktop button,.desktop .button{background:#a9b5ff;color:#0f1935;border-color:#a9b5ff}
+}

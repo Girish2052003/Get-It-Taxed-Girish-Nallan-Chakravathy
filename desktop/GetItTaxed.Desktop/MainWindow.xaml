@@ -21,9 +21,6 @@
             <DockPanel LastChildFill="True" Margin="0,0,4,0">
                 <ContentControl x:Name="BrandHeader" DockPanel.Dock="Top" HorizontalContentAlignment="Stretch" />
                 <StackPanel DockPanel.Dock="Bottom" Margin="4,0,4,0">
-                    <Button x:Name="ChatGptButton" Content="Connect to ChatGPT" ContentTemplate="{StaticResource WrappedOption}"
-                            Margin="0,8,0,8" IsEnabled="False" Click="OpenLocalAssistant_Click"
-                            ToolTip="Connect a regular ChatGPT session or local Codex plugin, check access or stop the assistant." />
                     <Border Background="{DynamicResource SidebarHover}" CornerRadius="7" Padding="10">
                         <StackPanel>
                             <TextBlock x:Name="ConnectionStatus" Text="Starting audit engine…"
@@ -43,6 +40,12 @@
                     <RadioButton GroupName="Page" Tag="History" Content="Audit _history"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <Border BorderBrush="{DynamicResource SidebarHover}" BorderThickness="0,1,0,0" Margin="4,7,4,7" />
+                    <RadioButton x:Name="ChatGptButton" GroupName="Page" Tag="Connections" Content="Connections"
+                                 Style="{StaticResource NavButton}" Checked="Navigate_Checked"
+                                 ToolTip="Connect to ChatGPT or Codex, check access and manage connections." />
+                    <TextBlock x:Name="AssistantSummary" TextWrapping="Wrap" Foreground="{DynamicResource SidebarMuted}"
+                               Margin="12,0,4,6" Visibility="{Binding Visibility, ElementName=ChatGptButton}"
+                               Text="ChatGPT and Codex" />
                     <RadioButton x:Name="ProvidersNavigation" GroupName="Page" Tag="Providers" Content="_Connect AI"
                                  Style="{StaticResource NavButton}" Checked="Navigate_Checked" />
                     <RadioButton x:Name="LocalModelsNavigation" GroupName="Page" Tag="Local models" Content="AI on this PC"
@@ -90,6 +93,7 @@
                 <StackPanel Margin="18,8,18,20" MaxWidth="1120">
                     <StackPanel x:Name="GuidePanel" Visibility="Collapsed" />
                     <Grid>
+                    <ContentControl x:Name="ConnectionsHost" HorizontalContentAlignment="Stretch" Visibility="Collapsed" />
                     <StackPanel x:Name="LearningPage" Visibility="Collapsed">
                         <Expander Header="Activity and privacy" Margin="0,6,0,14" HorizontalContentAlignment="Stretch">
                             <ContentControl x:Name="BehaviorHost" HorizontalContentAlignment="Stretch" />
@@ -147,7 +151,7 @@
                                     <Button x:Name="StartAuditButton" Content="_Start audit" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
                                             IsEnabled="False" Click="StartAudit_Click" />
                                     <Button x:Name="LocalAssistantButton" Content="Connect to ChatGPT" Margin="0,0,0,6"
-                                            Click="OpenLocalAssistant_Click" ToolTip="Connect a regular ChatGPT session or local Codex plugin, check access or stop the assistant." />
+                                            Click="OpenLocalAssistant_Click" ToolTip="Open Connections to manage ChatGPT and Codex access." />
                                 </WrapPanel>
                             </StackPanel>
                         </Border>

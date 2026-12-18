@@ -75,6 +75,9 @@ public partial class MainWindow
                 }
             }
             await ReadAsync(RefreshDesktopStateAsync, "app information");
+#if WINDOWS
+            if (!installationProbe) await ReadAsync(connections.CheckAsync, "connections");
+#endif
             await ReadAsync(RefreshWorkspaceStateAsync, "the workspace");
             if (closing || !ready || !ReferenceEquals(client, engine)) return false;
             if (problems.Count != 0) throw new UserInputException(string.Join(" ", problems));

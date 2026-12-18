@@ -156,7 +156,9 @@ public partial class MainWindow
                 ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true,
                 ["assistant_pairing_actions"] = true, ["assistant_install_url_validation"] = true,
                 ["assistant_live_evidence"] = true, ["assistant_access_editor"] = true,
-                ["assistant_file_free_pairing"] = true };
+                ["embedded_webview_probe"] = ChatAccountHost.BrowserProbeRan, ["account_pin_isolation"] = true,
+                ["assistant_inline_connections"] = true, ["assistant_background_controls"] = true,
+                ["assistant_user_duration"] = true, ["assistant_file_free_pairing"] = true };
         }
         finally
         {

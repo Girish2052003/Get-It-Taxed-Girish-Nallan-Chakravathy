@@ -32,6 +32,14 @@ public partial class MainWindow
             LoadSettings(original);
             await TaskbarShortcut.VerifyWindowAsync(this);
             evidence["taskbar_minimize_restore"] = true;
+            evidence["taskbar_restore_hidden"] = true;
+            evidence["notification_icon_callbacks"] = await TrayIcon.VerifyIsolatedAsync(this, RestoreDesktop);
+            await VerifyHiddenStartupAsync();
+            evidence["hidden_startup_restore"] = true;
+            BackgroundOptions.VerifyIsolated();
+            evidence["background_preference_roundtrip"] = true;
+            VerifyBackgroundExitGuards();
+            evidence["background_exit_guards"] = true;
             evidence["live_activity"] = await ExerciseRunCardAsync(original);
             evidence["provider_workflow"] = await ExerciseProviderWorkflowAsync();
             autoCatalogue!.IsChecked = false; autoCapabilities!.IsChecked = false;

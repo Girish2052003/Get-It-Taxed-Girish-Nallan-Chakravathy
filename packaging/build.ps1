@@ -52,6 +52,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Stable Windows launcher compilation failed' }
 
 dotnet publish (Join-Path $root 'desktop/GetItTaxed.Desktop/GetItTaxed.Desktop.csproj') -c Release -r $targetPlatform --self-contained true -o $app -p:Version=$Version
 if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+# NuGet emits the target loader for both native and managed lookup. The full
+# native verification below also checks the PE machine of each copy.
+$sdkLoader = "runtimes/$targetPlatform/native/WebView2Loader.dll"
+foreach ($component in @('Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.Core.dll',
+        'WebView2Loader.dll', $sdkLoader, 'licenses/WebView2-LICENSE.txt', 'licenses/WebView2-NOTICE.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $app $component) -PathType Leaf)) {
+        throw "The signed package would omit WebView2 component $component."
+    }
+}
+if (@(Get-ChildItem -LiteralPath $app -File -Recurse -Filter 'WebView2Loader.dll').Count -ne 2 -or
+    (Get-FileHash (Join-Path $app 'WebView2Loader.dll') -Algorithm SHA256).Hash -ne
+    (Get-FileHash (Join-Path $app $sdkLoader) -Algorithm SHA256).Hash) {
+    throw 'WebView2 loaders differ or include another platform.'
+}
 foreach ($binary in @($launcher, (Join-Path $app 'GetItTaxed.Desktop.exe'))) {
     $identity = (Get-Item $binary).VersionInfo
     if ($identity.FileVersion -ne "$Version.0" -or $identity.ProductName -ne 'Get It Taxed') {

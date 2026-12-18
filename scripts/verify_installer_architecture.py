@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import windows_runtime
 from plugin_assets import plugin_population
-from published_release_history import windows64_only
+from published_release_history import version_components, windows64_only
 from getittaxed.paths import normalize_system_path
 
 PLATFORMS = ("win-x64", "win-arm64", "win-x86")
@@ -41,6 +41,22 @@ REQUIRED_FILES = {
     "app/engine/getittaxed/__init__.py", "app/engine/getittaxed/__main__.py",
     "app/engine/getittaxed/service.py", "app/engine/getittaxed/release-platform.txt",
 }
+
+
+def webview_files(platform):
+    return {"app/Microsoft.Web.WebView2.Wpf.dll", "app/Microsoft.Web.WebView2.Core.dll",
+            "app/licenses/WebView2-LICENSE.txt", "app/licenses/WebView2-NOTICE.txt",
+            "app/WebView2Loader.dll", f"app/runtimes/{platform}/native/WebView2Loader.dll"}
+
+
+def check_webview(files, platform, version):
+    if version_components(version) < (0, 9, 2):
+        return
+    expected = webview_files(platform)
+    loaders = {name for name in files if name.casefold().endswith("/webview2loader.dll")}
+    if (not expected <= files.keys() or loaders != {name for name in expected if name.endswith("/WebView2Loader.dll")}
+            or files["app/WebView2Loader.dll"] != files[f"app/runtimes/{platform}/native/WebView2Loader.dll"]):
+        raise ValueError("Incomplete WebView2 package or mismatched native loaders")
 
 
 def sha256_file(path):
@@ -103,6 +119,7 @@ def validate_portable(archive, expected_platform, version):
     if set(entries) != set(files) | ROOT_FILES:
         raise ValueError("Portable files differ from the complete manifest population")
     plugin_population(files, version, prefix="app/")
+    check_webview(files, expected_platform, version)
     for name, digest in files.items():
         if not isinstance(name, str) or not name.startswith("app/"):
             raise ValueError("Manifest files must belong to the application subtree")
@@ -180,6 +197,7 @@ def installed_population(root, expected_platform):
     if not REQUIRED_FILES <= files.keys():
         raise AssertionError("Installed manifest is incomplete")
     plugin_population(files, manifest["version"], prefix="app/")
+    check_webview(files, expected_platform, manifest["version"])
     actual = {"app/" + path.relative_to(root / "app").as_posix()
               for path in (root / "app").rglob("*") if path.is_file()}
     if actual != set(files):

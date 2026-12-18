@@ -41,6 +41,7 @@ public partial class MainWindow : Window
             // Append new destinations to retain existing Ctrl+number shortcuts.
             ["Local models"] = LocalModelsPage,
             ["Audit memory"] = AuditMemoryPage,
+            ["Connections"] = ConnectionsHost,
         };
         InitializeSettings();
         InitializeLocalModels();
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         BuildResultExport(ResultExportHost);
         BuildScopedCancellation(ScopedCancellationHost, () => activeRun.Text("run_id"));
         InitializeGuide();
+        InitializeConnections();
         InitializeBackNavigation();
         InitializeAdaptiveVisuals();
         CaptureAssistantSections();
@@ -185,6 +187,8 @@ public partial class MainWindow : Window
             connecting = false;
         }
         if (ready && !closing) await MaybeCheckUpdatesAsync(startup: true);
+        if (ready && !closing && requiredVersion is null && !installationProbe)
+            _ = ExecuteUiAsync(connections.CheckAsync);
     }
 
     private async Task PollWorkspaceAsync()
@@ -213,6 +217,7 @@ public partial class MainWindow : Window
     private void SetDisconnected(string message)
     {
         ready = false;
+        connections.Offline();
         if (requiredVersion is null) ShowUpdatePanel(false);
         else PublisherFailure(message);
         ClearAssistantResult();
@@ -313,6 +318,7 @@ public partial class MainWindow : Window
             ContentScroller.ScrollToVerticalOffset(previous.Top);
         }
         ApplyAdaptiveVisuals(); AnimateNavigation();
+        if (page == "Connections" && ready && !installationProbe) await connections.OnVisitAsync();
         if (page == "History" && ready)
         {
             await ExecuteUiAsync(() => RefreshHistoryAsync(), RefreshHistoryButton);
@@ -371,13 +377,16 @@ public partial class MainWindow : Window
             return;
         }
         args.Cancel = true;
-        if (closing || flushingProviderEdits || applyingMandatoryUpdate)
+        if (closing || flushingProviderEdits || !AllowDesktopExit())
         {
             return;
         }
         QueueBehavior("duration", behaviorPage, duration: Environment.TickCount64 - behaviorEnteredAt);
         await FlushProviderEditsAsync();
         closing = true;
+        // Even a disconnected engine can complete shutdown synchronously.
+        // Leave the original Closing event before calling Close again.
+        await System.Windows.Threading.Dispatcher.Yield();
         await CloseBehaviorAsync();
         try
         {

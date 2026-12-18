@@ -544,7 +544,7 @@ jobs:
         path: strict-assessment.json
         if-no-files-found: error
   stage:
-    name: Prepare Windows 0.9.1 draft for offline signing
+    name: Prepare Windows full assessment and check draft eligibility
     needs: [strict, installed-evidence, prepare-upgrade, paired-trials]
     if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-24.04
@@ -611,7 +611,8 @@ jobs:
         totals = Counter(i['master_summary']) + Counter(i['amendment_summary'])
         assert sum(totals.values()) == 675 and totals['FAIL'] == 0
         assert totals['PARTIAL'] <= 250 and totals['WAITING FOR EXTERNAL EVIDENCE'] <= 49
-        notes = pathlib.Path('docs/RELEASE-091.md').read_text()
+        suffix = i['version'].replace('.', '')
+        notes = pathlib.Path(f'docs/RELEASE-{suffix}.md').read_text()
         notes += f"\n## Test scope\n\nOf 675 requirements, {totals['PASS (declared scope)']} passed in the tested scenarios, {totals['PARTIAL']} have partial coverage and {totals['WAITING FOR EXTERNAL EVIDENCE']} await outside evidence. The two attached assessments list the limits.\n"
         (pathlib.Path(os.environ['RUNNER_TEMP']) / 'stable-notes.md').write_text(notes)
         PY
@@ -663,6 +664,10 @@ jobs:
       run: |
         python scripts/delete_merged_branches.py --tested-main "$RELEASE_COMMIT" --require-only-main --receipt release-files/branch-publication-check.json
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        if [[ "$version" == 0.9.2 ]]; then
+          echo "Only the Windows patch workflow can stage this release with four installer checks."
+          exit 0
+        fi
         tag="v$version"
         if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
           if python -c 'import json,sys; sys.exit(0 if json.load(open("existing-release.json"))["isDraft"] else 1)'; then
@@ -682,7 +687,7 @@ jobs:
           fi
           exit 0
         fi
-        test "$version" = "0.9.1"
+        PYTHONPATH=scripts python -c 'from published_release_history import require_newer_release; import sys; require_newer_release(sys.argv[1])' "$version"
         cp docs/FIRST-START.md release-files/FIRST-START.md
         cp docs/LEARNING.md release-files/LEARNING.md
         cp docs/RELEASE-VALIDATION.md release-files/RELEASE-VALIDATION.md

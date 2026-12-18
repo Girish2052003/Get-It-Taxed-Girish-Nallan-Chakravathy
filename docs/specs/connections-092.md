@@ -1,0 +1,34 @@
+# Get It Taxed 0.9.2 connection and distribution contract
+
+This revision extends [R80–R85](control-amendments-090.md) and [R86–R89](chatgpt-chat-091.md). It replaces the fixed browser-session duration and tab dependency for remembered Windows connections. Earlier releases keep their shipped behavior. Local Codex authorization and the ChatGPT account binding are distinct.
+
+## User requirements and acceptance
+
+| ID | Required behavior | Evidence |
+|---|---|---|
+| R90 | One reviewed local grant, one private plugin per supported account and one remembered account approval for that Windows profile and grant. Installation, local permission, identity, live contact and verified execution are different facts. Keep account identity scoped to the exact Site. | ChatHandoff, WebView2 host, test_chat_bridge, relay.test.mjs and live client check below |
+| R91 | No app-imposed connection duration, idle limit or request-count ceiling by default. Allow an optional positive whole number of minutes, hours, days or 365-day years. A million years must work. Zero means off. Count activity from tool requests only. | chat_policy, test_chat_bridge and assistant_user_duration |
+| R92 | Close or refresh Chrome, minimize, navigate away and close to tray without losing remembered access. Startup with Windows is optional. Restore only with valid consent. A failure during a write cannot cause automatic re-execution. | test_chat_contract, test_chat_bridge, relay.test.mjs, tray and embedded host probes |
+| R93 | Manage ChatGPT and Codex from a single navigable Connections page. Give each independent status and last verified use. Refresh automatically. Keep real repair, file-free pairing, access editor, diagnostics, multiple-account instructions and ZIP recovery available. | assistant_inline_connections, assistant_live_evidence, assistant_access_editor, assistant_background_controls and assistant_file_free_pairing |
+| R94 | Pause prevents automatic reconnection. Resume respects the original clock. Explicit ChatGPT disconnect leaves Codex available. Full disconnect withdraws both. Emergency stop additionally requests cancellation. Changes to the grant, approved site or account require review. | test_chat_contract, test_chat_bridge, test_control_authorization, test_assistant_connection |
+| R95 | Every supported device uses the owner's available private plugin. Keep the PC listener local. Use the existing tool discovery and authorization scheme for current and future features. Reject unauthorized, malformed, replayed and cross-account requests. | test_control_extensions, test_control_catalog, test_chat_bridge, test_measure_control_coverage, relay.test.mjs |
+| R96 | Retain Back, Alt+Left, mouse Back, taskbar minimize and restore, and selection and copying of ordinary display text throughout the desktop. Preserve protected content and edit state. | Windows installed form and interactive launch checks, manual device check below |
+| R97 | Deliver Windows 10 and 11 x64 and ARM64 including Home, Pro and N without edition filtering. Retain the mandatory signed update prompt, manual check, visible stages and percentage, one download/install action, restart verification and rollback. Preserve earlier feed migration. | test_windows_64_delivery, test_automatic_updates, test_paired_updates, stage_091, verify_candidate_transition and verify_published_upgrade |
+
+## Executable permission model
+
+The independent model in [test_chat_contract.py](../../engine/tests/test_chat_contract.py) explores every reachable combination of grant present, remembered, paused, listener running and automatic reconnection. Starting from a clean profile it computes a shortest event sequence for each state. For every state it drives the production desktop request handler through every event and compares the resulting state. Twelve states and eleven events give 132 comparisons. The model fixes an authorized local identity and substitutes the socket. Real loopback, credential changes, timers and concurrency have separate tests. This is bounded state coverage.
+
+- Listening implies granted and unpaused. No grant implies no saved session and no pause.
+- A restart closes every listener and drops temporary grants. Restore requires a remembered valid grant, automatic mode, no pause and no expiry. Resume is a local action. Both issue a fresh listener credential. Neither renews the clock.
+- For each enabled duration, expire when elapsed whole units reach the chosen decimal integer. Measure lifetime from consent and inactivity from the latest accepted tool call or consent. Include pauses and downtime. Health checks cannot extend either deadline. Expired consent cannot auto-restore.
+- Never pass a PC bearer to the embedded document. Permit only the approved top-level private document, approved account and current navigation to request a ping or declared tool call. Use an authenticated IPv4 loopback endpoint. Keep a non-authorizing queue identifier across document refresh. Bind server records to the Site-authenticated identity and session. A refreshed session cannot replace another active PC.
+- A queue job follows waiting → running → ready → collected. A job may expire or be withdrawn at any stage. A reply retry cannot request execution. A lost acknowledgement after a change requires checking desktop history. Health freshness, network timeouts, queue retention, payload bounds and per-action limits protect transport and data. They do not set a maximum lifetime for approval.
+
+## Device and account acceptance
+
+On each supported Windows target use a disposable profile and synthetic files. Confirm the old desktop grant survives signed update, rollback and reactivation. Check visible version and first launch. Exercise the connection with an actual supported account. Confirm the email, run the read-only version and modes request from normal chat, and compare the version with Updates. Repeat from the web, desktop, iPad, phone and local Codex where available. Record clients separately. Check that the selected route alone reports successful use.
+
+Close all external tabs and Chrome. Switch pages, minimize, close to tray, then repeat the call. Disconnect the network during a harmless test, restore it, and check that a pending change was applied at most once. Pause through restart, resume, exit and reopen, narrow the grant, switch accounts, test disconnect and emergency stop. Confirm revoked contacts do not return. Check taskbar click, Back, text drag and Ctrl+C. A blocked embedded sign-in needs the explicit temporary tab option. Verify its different lifetime separately.
+
+A passing protocol test cannot establish availability in an external account, universal hardware support, continuous ChatGPT execution or accuracy on private financial records. Report installed results, real account trials and missing observations independently. Retain no owner details, real files, secrets or session URLs in public evidence.

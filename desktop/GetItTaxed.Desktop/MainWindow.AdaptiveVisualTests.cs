@@ -286,7 +286,12 @@ public partial class MainWindow
             try
             {
                 ready = false;
-                LearningRequire(menuItems.Count == pages.Count && pages.Count == 10, "A page is missing from the menu.");
+#if WINDOWS
+                const int expectedPages = 11;
+#else
+                const int expectedPages = 10;
+#endif
+                LearningRequire(menuItems.Count == pages.Count && pages.Count == expectedPages, "A page is missing from the menu.");
                 foreach (var key in menuItems.Keys)
                 {
                     FocusPageFinder();

@@ -1,13 +1,13 @@
-name: Build Get It Taxed 0.9.1 for Windows
+name: Build Get It Taxed 0.9.2 for Windows
 on:
   push:
     branches: [main]
-    paths: ['updates/reports/0.9.1-build.md']
+    paths: ['updates/reports/0.9.2-build.md']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: windows-091-release
+  group: windows-patch-release
   cancel-in-progress: false
 jobs:
   prepare-upgrade:
@@ -29,6 +29,7 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        test "$version" = "0.9.2"
         next=$(PYTHONPATH=scripts python -c 'from release_trust import acceptance_version; import sys; print(acceptance_version(sys.argv[1]))' "$version")
         gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY" \
           --ref main -f source_commit="$GITHUB_SHA" -f production_version="$version" -f acceptance_version="$next"
@@ -50,7 +51,7 @@ jobs:
       env:
         PYTHONPATH: engine
       run: |
-        python -B -m unittest -v engine.tests.test_{chat_bridge,mcp,desktop_plugin,plugin_lifecycle,assistant_connection,control_catalog,control_pipe,control_authorization,measure_control_coverage,candidate_transition,feed_publication_gate,release_sequence,offline_release_signing,published_upgrade_gate,publisher_trust_gates,windows_64_delivery,stage_091}
+        python -B -m unittest -v engine/tests/test_chat_*.py engine.tests.test_{mcp,automatic_updates,update_download_recovery,paired_updates,full_control,personal_marketplace,desktop_plugin,plugin_lifecycle,assistant_connection,control_catalog,control_extensions,control_pipe,control_authorization,measure_control_coverage,branch_cleanup,installer_architecture,candidate_transition,feed_publication_gate,release_sequence,offline_release_signing,published_upgrade_gate,publisher_trust_gates,windows_64_delivery,stage_091}
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
@@ -65,7 +66,7 @@ jobs:
         from getittaxed.control_tools import tools
         assert json.loads(Path("chatgpt/worker/catalog.json").read_bytes()) == list(tools().values())
         PYCODE
-        node --test chatgpt/relay.test.mjs
+        node --test chatgpt/*.test.mjs
   stage:
     needs: [native, prepare-upgrade, regression, supplements]
     if: github.ref == 'refs/heads/main' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'
@@ -117,13 +118,13 @@ jobs:
       run: |
         python scripts/stage_091.py stage --incoming incoming --release release-files --source "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY"
         python scripts/stage_091.py verify --release release-files --repository "$GITHUB_REPOSITORY"
-    - name: Create the 0.9.1 draft for offline signing
+    - name: Create the 0.9.2 draft for offline signing
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
       run: |
         python scripts/delete_merged_branches.py --tested-main "$RELEASE_COMMIT" --require-only-main --receipt release-files/branch-publication-check.json
-        gh release create v0.9.1 --target "$GITHUB_SHA" --draft --title "Get It Taxed 0.9.1" --notes-file docs/RELEASE-091.md release-files/*
+        gh release create v0.9.2 --target "$GITHUB_SHA" --draft --title "Get It Taxed 0.9.2" --notes-file docs/RELEASE-092.md release-files/*
     - name: Preserve draft commitments
       uses: actions/upload-artifact@v4
       with:

@@ -2,8 +2,8 @@
 
 Run at the repository root with its usual Windows verification dependencies.
 
-    python -B scripts/trial_update.py portable.zip trial.gitu feed.json evidence.json --platform win-x64
-    python -B scripts/trial_update.py arm.zip arm.gitu arm.json arm-result.json --platform win-arm64
+    python -B scripts/trial_update.py portable.zip trial.gitu feed.json evidence.json --platform win-x64 --base 0.9.1 --target 0.9.2
+    python -B scripts/trial_update.py arm.zip arm.gitu arm.json arm-result.json --platform win-arm64 --base 0.9.2 --target 0.9.3
 
 Supply an individual signed envelope or the full platform feed. Only the installed
 engine's HTTP transport is simulated. The subsequent launcher and WPF run normally.
@@ -21,9 +21,6 @@ import sys
 import tempfile
 import zipfile
 
-UPGRADES = {"0.9.0": "0.9.1", "0.9.1": "0.9.2"}
-
-
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -38,8 +35,7 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def stage(root, package, feed, platform, base):
-    target = UPGRADES[base]
+def stage(root, package, feed, platform, base, target):
     # This process runs only under the freshly extracted private interpreter.
     import httpx
     import getittaxed
@@ -124,13 +120,24 @@ def stage(root, package, feed, platform, base):
 
 
 def verify(args):
-    base, target = args.base, UPGRADES[args.base]
+    base, target = args.base, args.target
     sys.path.insert(0, str(Path.cwd() / "scripts"))
     from verify_installer_architecture import prepare_portable
     from verify_interactive_windows_update import observe
+    from getittaxed import __version__
+    from published_release_history import PUBLISHED_CLIENTS
+    from release_trust import acceptance_version, upgrade_matrix
 
     portable, package, feed = [p.resolve(strict=True) for p in (args.portable, args.package, args.feed)]
     require(args.evidence.resolve() not in (portable, package, feed), "Evidence cannot replace an input")
+    if base == __version__:
+        require(target == acceptance_version(base), "The successor must be acceptance-only")
+    else:
+        require(target == __version__ and any(
+            (case["from_version"], case["platform"]) == (base, args.platform)
+            for case in upgrade_matrix(target)["include"]), "Unexpected published update path")
+        require(digest(portable) == PUBLISHED_CLIENTS[base][args.platform]["sha256"],
+                "Visible update requires the exact published client")
     with tempfile.TemporaryDirectory(prefix="gt-") as directory:
         work = Path(directory).resolve()
         root, home = work / "p", work / "h"
@@ -147,7 +154,7 @@ def verify(args):
         relay = ("import subprocess,sys;"
                  "sys.exit(subprocess.run(sys.argv[1:],timeout=900).returncode)")
         subprocess.run([sys.executable, "-I", "-B", "-c", relay, python, "-B", "-X", "utf8",
-                        Path(__file__).resolve(), "--stage", root, package, feed, args.platform, base],
+                        Path(__file__).resolve(), "--stage", root, package, feed, args.platform, base, target],
                        check=True, env=env, cwd=root, timeout=960)
         staged = read(work / "staged.json")
         with zipfile.ZipFile(package) as archive:
@@ -192,12 +199,13 @@ def verify(args):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--stage"]:
         require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows CI only")
-        stage(*map(Path, sys.argv[2:5]), sys.argv[5], sys.argv[6])
+        stage(*map(Path, sys.argv[2:5]), sys.argv[5], sys.argv[6], sys.argv[7])
     else:
         parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
         for name in ("portable", "package", "feed", "evidence"):
             parser.add_argument(name, type=Path)
-        parser.add_argument("--base", choices=tuple(UPGRADES), default="0.9.1")
+        parser.add_argument("--base", required=True)
+        parser.add_argument("--target", required=True)
         parser.add_argument("--platform", required=True, choices=["win-x64", "win-arm64"])
         arguments = parser.parse_args()
         require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows CI only")

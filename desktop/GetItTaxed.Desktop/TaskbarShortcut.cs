@@ -74,9 +74,18 @@ internal sealed class TaskbarShortcut : IDisposable
 
     private static void OnShortcut(Window? window)
     {
-        if (window is not { IsVisible: true }) return;
+        if (window is null) return;
         var main = new WindowInteropHelper(window).Handle;
         if (main == IntPtr.Zero) return;
+        if (!window.IsVisible)
+        {
+            // A second launcher or pin must also restore a window parked
+            // in the notification area. Do not immediately minimize it.
+            window.Show();
+            if (IsIconic(main)) ShowWindow(main, Restore);
+            SetForegroundWindow(main);
+            return;
+        }
         // A modal dialog disables the owner. Never enable it or dismiss a
         // pending decision. Minimizing the owner hides its owned windows too.
         var target = IsWindowEnabled(main) ? main : GetLastActivePopup(main);
@@ -110,5 +119,11 @@ internal sealed class TaskbarShortcut : IDisposable
         for (int i = 0; i < 100 && IsIconic(handle); i++) await Task.Delay(25);
         if (IsIconic(handle) || window.WindowState != state || !window.IsVisible)
             throw new InvalidOperationException("The shortcut did not restore the existing desktop.");
+        window.Hide();
+        if (window.IsVisible || !TrySignal(profile))
+            throw new InvalidOperationException("Could not signal the hidden test desktop.");
+        for (int i = 0; i < 100 && !window.IsVisible; i++) await Task.Delay(25);
+        if (!window.IsVisible || !window.ShowInTaskbar || IsIconic(handle) || window.WindowState != state)
+            throw new InvalidOperationException("A fresh shortcut did not restore the hidden desktop.");
     }
 }

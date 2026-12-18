@@ -38,6 +38,6 @@ begin
   else if Error = 183 then
   begin
     ReleaseDesktopInstallationGate;
-    Result := 'Close Get It Taxed before installing the update. Your application and audit data have not been changed.';
+    Result := 'Close Get It Taxed before installing the update. If it is running in the notification area, right-click its icon and choose Exit. Your application and audit data have not been changed.';
   end;
 end;

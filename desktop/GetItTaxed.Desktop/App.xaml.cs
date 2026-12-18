@@ -20,6 +20,8 @@ public partial class App : Application
         DisplayTextSelection.Install();
         int integrationArgument = Array.IndexOf(args.Args, "--integration-test");
         bool smokeTest = args.Args.Contains("--smoke-test", StringComparer.Ordinal) || integrationArgument >= 0;
+        bool logon = args.Args is [BackgroundOptions.LoginArgument] &&
+            Environment.GetEnvironmentVariable("GETITTAXED_UPDATE_TARGET") is null;
         if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64) ||
             !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 10240))
         {
@@ -35,6 +37,13 @@ public partial class App : Application
         TaskbarShortcut.SetIdentity();
         if (!smokeTest)
         {
+            // A delayed Windows logon command must not reopen an app after
+            // the user has disabled startup or toggle an existing window.
+            if (logon && !BackgroundOptions.Read().StartWithWindows)
+            {
+                Shutdown(0);
+                return;
+            }
             string userScope = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(EngineClient.DataDirectory)));
             instance = new Mutex(initiallyOwned: true, $@"Local\GetItTaxed.Desktop.{userScope}", out bool created);
             if (!created)
@@ -43,7 +52,7 @@ public partial class App : Application
                 instance = null;
                 // Older pins may still relaunch the bootstrap executable.
                 // Never treat an update acknowledgement as a user click.
-                if (Environment.GetEnvironmentVariable("GETITTAXED_UPDATE_TARGET") is null &&
+                if (!logon && Environment.GetEnvironmentVariable("GETITTAXED_UPDATE_TARGET") is null &&
                     !TaskbarShortcut.TrySignal(userScope))
                     MessageBox.Show("Get It Taxed is already open for this user.", "Get It Taxed",
                         MessageBoxButton.OK, MessageBoxImage.Information);
@@ -54,7 +63,7 @@ public partial class App : Application
         }
         var window = new MainWindow(smokeTest);
         MainWindow = window;
-        window.Show();
+        if (smokeTest || !window.InitializeBackground(logon)) window.Show();
 
         if (smokeTest)
         {

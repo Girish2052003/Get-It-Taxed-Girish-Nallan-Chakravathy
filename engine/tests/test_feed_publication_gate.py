@@ -70,7 +70,7 @@ class FeedPublicationGate(unittest.TestCase):
                          self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
 
     def test_transition_and_next_patch_use_different_publication_channels(self):
-        for version in ("0.9.0", "0.9.1"):
+        for version in ("0.9.0", "0.9.1", "0.9.2"):
             feed = self.repo / "publisher" / ("v" + version) / "feed.json"
             feed.parent.mkdir(parents=True)
             feed.write_text('{"test": "' + version + '"}\n')
@@ -93,6 +93,21 @@ class FeedPublicationGate(unittest.TestCase):
         self.assertEqual(self.base, self.git(self.remote, "rev-parse", "refs/heads/main"))
         self.assertEqual(self.tested, self.git(self.repo, "rev-parse", "HEAD^"))
         self.assertIn("stale info", result.stderr)
+
+    def test_patch_cannot_overwrite_an_unexpected_v3_feed(self):
+        for version in ("0.9.1", "0.9.2"):
+            path = self.repo / "publisher" / ("v" + version) / "feed.json"
+            path.parent.mkdir(parents=True)
+            path.write_text('{"test": "' + version + '"}\n')
+        (self.repo / "updates/stable-v3.json").write_text('{"test":"foreign"}\n')
+        self.git(self.repo, "add", ".")
+        self.git(self.repo, "commit", "-m", "Unrecognized feed")
+        self.tested = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "origin", "main")
+        result = self.activate("0.9.2")
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main"))
+        self.assertEqual('{"test":"foreign"}', self.git(self.remote, "show", "refs/heads/main:updates/stable-v3.json"))
 
     def test_unrelated_local_checkout_cannot_publish(self):
         self.git(self.repo, "commit", "--allow-empty", "-m", "Untested local change")

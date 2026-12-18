@@ -156,12 +156,19 @@ def _add(name, effect, description, fields="", *, private=True, network=False, c
 _APPROVAL = "template_path source_path output_dir first_row_headings:boolean share_results:boolean confirmed:boolean full_control:boolean?"
 _add("assistant.connect", "local", "Approve access and create the personal plugin on this PC.", _APPROVAL)
 _add("assistant.pair", "local", "Pair this account and grant routine control on this PC.", _APPROVAL)
-_add("assistant.chat.start", "local", "Open a temporary browser connection after local consent.", "confirmed:boolean site_origin?",
-     returns="active:boolean url")
-_add("assistant.chat.status", "local", "Check the browser connection on this PC.",
-     returns="active:boolean connected:boolean version site_origin last_contact_utc tool_success_recent:boolean last_verified_utc")
-_add("assistant.chat.stop", "local", "Revoke the browser connection on this PC.",
-     returns="active:boolean connected:boolean version site_origin last_contact_utc tool_success_recent:boolean last_verified_utc")
+_CHAT_STATUS = ("active:boolean connected:boolean version site_origin last_contact_utc tool_success_recent:boolean "
+                "last_verified_utc remembered:boolean paused:boolean expired:boolean auto_reconnect:boolean "
+                "idle:object lifetime:object")
+_CHAT_ENDPOINT = "active:boolean url grant_id"
+_add("assistant.chat.start", "local", "Start a ChatGPT connection after desktop approval.",
+     "confirmed:boolean site_origin? remember:boolean?", returns=_CHAT_ENDPOINT)
+_add("assistant.chat.status", "local", "Check ChatGPT availability and preferences on this PC.", returns=_CHAT_STATUS)
+_add("assistant.chat.stop", "local", "End ChatGPT access and forget consent to reconnect.", returns=_CHAT_STATUS)
+_add("assistant.chat.configure", "local", "Change ChatGPT connection preferences on this PC.",
+     "confirmed:boolean auto_reconnect:boolean? idle:object? lifetime:object?", returns=_CHAT_STATUS)
+_add("assistant.chat.pause", "local", "Pause ChatGPT access until manually resumed.", returns=_CHAT_STATUS)
+_add("assistant.chat.resume", "local", "Resume an approved connection at the desktop user's request.", returns=_CHAT_ENDPOINT)
+_add("assistant.chat.restore", "local", "Reconnect only under a valid remembered grant.", returns=_CHAT_ENDPOINT)
 _add("assistant.repair", "write", "Repair the existing local registration without changing permissions.",
      "confirmed:boolean", paired_only=True,
      returns="connected:boolean state version marketplace:boolean exported:boolean")

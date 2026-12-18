@@ -440,6 +440,9 @@ public partial class MainWindow
         {
             ("Audit", "Choose a template, source folder and where to save reports.", "execution discovery verification ALIA permissions"),
             ("History", "Find past reports, check evidence or correct a result.", "corrections accepted baselines"),
+#if WINDOWS
+            ("Connections", "Manage access from ChatGPT and Codex.", "plugin assistant disconnect pause tray startup MCP"),
+#endif
             ("Providers", "Add an AI service, enter an API key or test a connection.", "providers credentials endpoints model discovery reasoning generation parameters"),
             ("Local models", "Install a model on this computer or use it offline.", "runtime Ollama GGUF ML packs libraries"),
             ("Runtime", "Change internet access, work limits and display options.", "hardware workers performance timeouts roles routing token budgets network privacy"),

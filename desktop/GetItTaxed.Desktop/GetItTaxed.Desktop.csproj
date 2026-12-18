@@ -11,11 +11,14 @@
     <RootNamespace>GetItTaxed.Desktop</RootNamespace>
     <AssemblyTitle>Get It Taxed</AssemblyTitle>
     <Product>Get It Taxed</Product>
-    <Version>0.9.1</Version>
+    <Version>0.9.2</Version>
     <ApplicationIcon>../../branding/GetItTaxed.ico</ApplicationIcon>
     <Description>Desktop audit workspace for Get It Taxed</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="licenses/WebView2-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="licenses/WebView2-NOTICE.txt" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../../branding/GetItTaxed.png" LogicalName="BrandMark.png" />
   </ItemGroup>
 </Project>

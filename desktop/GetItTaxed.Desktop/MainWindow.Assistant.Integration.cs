@@ -71,11 +71,41 @@ public partial class MainWindow
         }
     }
 
+    private sealed class ProbeChatHost : IChatAccountHost
+    {
+        public FrameworkElement View { get; } = new Border { Height = 50 };
+        public int Connections, Forgets;
+        public bool Valid = true;
+        public bool AutoReconnect { get; set; }
+        public bool NeedsAttention { get; private set; }
+        public bool IsOnline { get; private set; }
+        public string Status => NeedsAttention ? "Sign in" : "";
+        public event Action? Changed;
+        public Task ConnectAsync(string handoffUrl, bool remember, bool autoReconnect, string grantId = "")
+        {
+            Connections++;
+            Valid &= IsChatSessionLink(handoffUrl) && remember && grantId == new string('a', 32);
+            AutoReconnect = autoReconnect;
+            NeedsAttention = true;
+            Changed?.Invoke();
+            return Task.CompletedTask;
+        }
+        public void Online() { IsOnline = true; NeedsAttention = false; Changed?.Invoke(); }
+        public void Stop(bool forget = false)
+        {
+            if (forget) Forgets++;
+            IsOnline = NeedsAttention = false;
+            Changed?.Invoke();
+        }
+        public void Dispose() => Stop();
+    }
+
     // Use real displayed WPF controls, with a recorded transport and shell. A
     // release probe must never modify the signed-in user's plugins or clipboard.
     private async Task ExerciseAssistantPairingAsync()
     {
         if (!installationProbe) throw new InvalidOperationException("This probe requires an isolated installation test.");
+        await ChatAccountHost.ExerciseIsolatedTransportAsync();
         const string home = @"C:\Users\Synthetic & Test";
         const string file = home + @"\.agents\plugins\marketplace.json";
         const string link = "codex://plugins/get-it-taxed?marketplacePath=C%3A%5CUsers%5CSynthetic%20%26%20Test%5C.agents%5Cplugins%5Cmarketplace.json";
@@ -123,7 +153,25 @@ public partial class MainWindow
         string browserContact = "", browserCall = "";
         string Now(int seconds = 1) => DateTimeOffset.UtcNow.AddSeconds(-seconds).ToString("O");
         bool active = false, connected = false, browserFailure = false, statusFailure = false;
+        bool remembered = false, paused = false, autoConnect = true, expired = false;
+        int resumes = 0, restores = 0, saves = 0;
+        JsonObject lifetime = new() { ["value"] = "0", ["unit"] = "years" };
+        JsonObject idle = new() { ["value"] = "0", ["unit"] = "minutes" };
         string handoff = tabLink;
+        JsonObject Session() => new()
+        {
+            ["active"] = active, ["connected"] = connected, ["remembered"] = remembered,
+            ["paused"] = paused, ["auto_reconnect"] = autoConnect, ["expired"] = expired,
+            ["lifetime"] = lifetime.DeepClone(), ["idle"] = idle.DeepClone(),
+            ["last_contact_utc"] = browserContact, ["tool_success_recent"] = browserCall.Length > 0,
+            ["last_verified_utc"] = browserCall, ["site_origin"] = savedOrigin
+        };
+        JsonObject Handoff()
+        {
+            var result = new JsonObject { ["active"] = true, ["url"] = handoff };
+            if (remembered) result["grant_id"] = new string('a', 32);
+            return result;
+        }
         bool includePaths = false;
         TaskCompletionSource<JsonObject>? delayed = null, delayedTab = null;
         TaskCompletionSource? automaticRefresh = null;
@@ -133,24 +181,45 @@ public partial class MainWindow
             {
                 case "assistant.chat.start":
                     string origin = parameters.Text("site_origin", DefaultChatSite);
-                    BindingRequire((origin == DefaultChatSite && parameters.Count == 1 ||
-                        origin == personal && confirmPersonal && parameters.Count == 2) &&
+                    BindingRequire((origin == DefaultChatSite && parameters.Count == 2 ||
+                        origin == personal && confirmPersonal && parameters.Count == 3) &&
                         parameters.Flag("confirmed") && state.Flag("autonomous"),
                         "A browser session requires an explicit local approval.");
                     if (delayedTab is not null) return delayedTab.Task;
+                    remembered = parameters.Flag("remember");
+                    expired = paused = false;
                     savedOrigin = origin;
                     browserContact = browserCall = "";
                     active = true;
                     connected = false;
-                    return Task.FromResult(new JsonObject { ["active"] = true, ["url"] = handoff });
+                    return Task.FromResult(Handoff());
+                case "assistant.chat.configure":
+                    BindingRequire(parameters.Count == 4 && parameters.Flag("confirmed"), "Preferences must be locally confirmed.");
+                    saves++;
+                    lifetime = parameters["lifetime"]!.DeepClone().AsObject();
+                    idle = parameters["idle"]!.DeepClone().AsObject();
+                    autoConnect = parameters.Flag("auto_reconnect");
+                    return Task.FromResult(Session());
+                case "assistant.chat.resume":
+                case "assistant.chat.restore":
+                    BindingRequire(parameters.Count == 0 && remembered && !expired, "No approval to restore.");
+                    if (method == "assistant.chat.resume") resumes++;
+                    else restores++;
+                    active = true;
+                    connected = paused = false;
+                    browserCall = browserContact = "";
+                    return Task.FromResult(Handoff());
+                case "assistant.chat.pause":
+                    BindingRequire(parameters.Count == 0, "Pause changed approval.");
+                    paused = true;
+                    active = connected = false;
+                    return Task.FromResult(Session());
                 case "assistant.chat.status":
                 case "assistant.chat.stop":
                     BindingRequire(parameters.Count == 0, "A session check or stop included extra fields.");
-                    if (method == "assistant.chat.stop") active = connected = false;
+                    if (method == "assistant.chat.stop") remembered = active = paused = connected = false;
                     else if (statusFailure) throw new InvalidOperationException("Simulated unavailable browser status");
-                    return Task.FromResult(new JsonObject { ["active"] = active, ["connected"] = connected,
-                        ["last_contact_utc"] = browserContact, ["tool_success_recent"] = browserCall.Length > 0,
-                        ["last_verified_utc"] = browserCall, ["site_origin"] = savedOrigin });
+                    return Task.FromResult(Session());
                 case "assistant.status":
                 case "assistant.export":
                     BindingRequire(parameters.Count == 0, "A read or ZIP export changed authorization.");
@@ -180,7 +249,7 @@ public partial class MainWindow
                 case "assistant.disconnect":
                 case "assistant.stop":
                     BindingRequire(parameters.Count == 1 && parameters.Flag("confirmed"), "Unconfirmed disconnection.");
-                    active = connected = false;
+                    remembered = active = paused = connected = false;
                     if (method == "assistant.stop") stopped++;
                     state = new() { ["connected"] = false, ["state"] = "disconnected" };
                     break;
@@ -188,27 +257,35 @@ public partial class MainWindow
             }
             return Task.FromResult(state.DeepClone().AsObject());
         }
-        var dialog = new AssistantDialog(this, stale, true, Send,
+        var embedded = new ProbeChatHost();
+        var previousPage = currentPage;
+        var previousSummary = AssistantSummary.Text;
+        var dialog = new ConnectionsView(this, stale, true, Send,
             status => { if (AssistantInstallLink(status, home) == link) opened++; return ""; },
             path => { if (path == "legacy.zip") exported++; return ""; },
             openTab: value =>
             {
                 if (browserFailure) throw new InvalidOperationException(value);
                 if (value == tabLink || value == personalLink) tabs++;
-            }, confirmSite: origin => { sitePrompts++; return confirmPersonal && origin == personal; });
+            }, confirmSite: origin => { sitePrompts++; return confirmPersonal && origin == personal; }, embedded: embedded);
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         dialog.Loaded += (_, _) => loaded.TrySetResult();
-        Task Click(Button button)
+        async Task Click(Button button)
         {
+            dialog.UpdateLayout();
             BindingRequire(button.IsEnabled && button.IsVisible, "Unavailable connection action " + button.Content);
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            return dialog.Pending;
+            await dialog.Pending;
+            dialog.UpdateLayout();
         }
         try
         {
-            dialog.Show();
+            ConnectionsHost.Content = dialog;
+            await OpenConnectionsAsync();
             await loaded.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            await dialog.Pending;
+            await dialog.CheckAsync();
+            BindingRequire(currentPage == "Connections" && dialog.IsVisible && Window.GetWindow(dialog) == this &&
+                PageBack.IsEnabled && MatchingPages().Contains("Connections"), "Connections must use the existing page and Back control.");
             await Click(dialog.Export);
             BindingRequire(exported == 1 && opened == 0 && !dialog.Setup.IsVisible && !dialog.ChatStart.IsVisible &&
                 state.Text("state") == "legacy",
@@ -245,6 +322,93 @@ public partial class MainWindow
             await Click(dialog.Connect);
             BindingRequire(grants == 3 && dialog.FeedbackText.Contains("without audit files"),
                 "Saving without files failed to replace the grant.");
+            BindingRequire(!dialog.Browser.IsExpanded && !dialog.Account.IsExpanded && !dialog.Preferences.IsExpanded &&
+                dialog.LinkChat.IsVisible && !dialog.ChatStart.IsVisible && dialog.UseTray.IsVisible && dialog.UseTray.IsChecked == true, "Advanced setup obscured the normal connection path.");
+            await Click(dialog.LinkChat);
+            BindingRequire(active && remembered && embedded.Valid && embedded.Connections == 1 && embedded.View.IsVisible &&
+                !dialog.ChatStart.IsEnabled && tabs == 0 && !dialog.FeedbackText.Contains("#bridge"),
+                "One-time setup used an external browser, leaked the handoff or hid sign-in.");
+            embedded.Online();
+            connected = true;
+            browserContact = Now();
+            await Click(dialog.Refresh);
+            BindingRequire(!embedded.View.IsVisible && dialog.ChatText.StartsWith("Connected") &&
+                dialog.ChatText.Contains("No verified") && AssistantSummary.Text.Contains("ChatGPT · Connected"),
+                "Account status must reflect live contact and still require an actual tool call.");
+            browserCall = Now();
+            await Click(dialog.Refresh);
+            BindingRequire(dialog.ChatText.Contains("Tool call verified") && !dialog.LocalText.Contains("Tool call verified"),
+                "An embedded tool call was mistaken for a local call.");
+            BindingRequire(GoBack() && currentPage == previousPage && embedded.IsOnline, "Back stopped the account.");
+            await OpenConnectionsAsync();
+            await Click(dialog.Refresh);
+            BindingRequire(embedded.IsOnline && embedded.Connections == 1 && restores == 0 && resumes == 0,
+                "Refreshing or changing pages restarted the account.");
+
+            dialog.Preferences.IsExpanded = true;
+            BindingRequire(dialog.Lifetime.Enabled.IsChecked == true && dialog.Idle.Enabled.IsChecked == false,
+                "Initial preferences imposed a deadline.");
+            dialog.Lifetime.Enabled.IsChecked = false;
+            dialog.Lifetime.Value.Text = "1000000";
+            dialog.Lifetime.Unit.SelectedItem = "years";
+            dialog.Idle.Enabled.IsChecked = true;
+            dialog.Idle.Value.Text = "2";
+            dialog.Idle.Unit.SelectedItem = "days";
+            await Click(dialog.Refresh);
+            await Click(dialog.SaveLimits);
+            BindingRequire(saves == 1 && lifetime.Text("value") == "1000000" && lifetime.Text("unit") == "years" &&
+                idle.Text("value") == "2" && idle.Text("unit") == "days" && embedded.IsOnline,
+                "Refresh discarded the exact duration or saving preferences disconnected the account.");
+            dialog.Lifetime.Value.Text = "-1";
+            await Click(dialog.SaveLimits);
+            BindingRequire(saves == 1 && dialog.FeedbackText.Contains("positive whole"), "An invalid duration reached the engine.");
+            dialog.Lifetime.Value.Text = new string('9', 90);
+            dialog.Lifetime.Unit.SelectedItem = "minutes";
+            dialog.Idle.Unit.SelectedItem = "hours";
+            await Click(dialog.SaveLimits);
+            BindingRequire(saves == 2 && lifetime.Text("value") == new string('9', 90) && idle.Text("unit") == "hours",
+                "Duration was truncated or overflowed.");
+            dialog.Lifetime.Value.Text = "1";
+            dialog.Lifetime.Enabled.IsChecked = true;
+            dialog.Idle.Enabled.IsChecked = false;
+            dialog.AutoReconnect.IsChecked = false;
+            await Click(dialog.SaveLimits);
+            BindingRequire(saves == 3 && !embedded.AutoReconnect && lifetime.Text("value") == "0" && idle.Text("value") == "0",
+                "Clearing limits or disabling automatic reconnect failed.");
+            dialog.Offline();
+            active = connected = false;
+            await dialog.CheckAsync();
+            BindingRequire(restores == 0 && !active, "Startup ignored disabled reconnection.");
+            await Click(dialog.LinkChat);
+            BindingRequire(resumes == 1 && embedded.Connections == 2, "Manual reconnect failed.");
+            dialog.AutoReconnect.IsChecked = true;
+            dialog.Lifetime.Unit.SelectedItem = "years";
+            await Click(dialog.SaveLimits);
+            await Click(dialog.Pause);
+            dialog.Offline();
+            await dialog.CheckAsync();
+            BindingRequire(paused && !active && restores == 0 && dialog.ChatText.Contains("Paused"),
+                "Pause did not survive engine restart.");
+            await Click(dialog.LinkChat);
+            BindingRequire(resumes == 2 && active && !paused, "Resume required another grant.");
+            dialog.Offline();
+            active = connected = false;
+            await dialog.CheckAsync();
+            await Click(dialog.Refresh);
+            BindingRequire(restores == 1 && active && embedded.AutoReconnect && embedded.Connections == 4,
+                "Saved approval did not restore exactly once after restart.");
+            expired = true;
+            active = remembered = false;
+            await Click(dialog.Refresh);
+            BindingRequire(!embedded.View.IsVisible && dialog.ChatText.Contains("limit") && restores == 1,
+                "Expiry kept the embedded connection alive or silently renewed it.");
+            await Click(dialog.LinkChat);
+            int forgotten = embedded.Forgets;
+            await Click(dialog.ChatStop);
+            BindingRequire(!active && !remembered && embedded.Forgets > forgotten && state.Flag("connected"),
+                "Forgetting ChatGPT failed or revoked local access.");
+            dialog.Preferences.IsExpanded = false;
+            dialog.Browser.IsExpanded = true;
             await Click(dialog.ChatStart);
             BindingRequire(active && tabs == 1 && dialog.ChatText.StartsWith("Waiting") && !dialog.FeedbackText.Contains("#bridge") &&
                 AutomationProperties.GetName(dialog.ChatStart) == "Reopen chat tab",
@@ -314,7 +478,7 @@ public partial class MainWindow
             await Click(dialog.Setup);
             state["state"] = "active";
             state["cache_state"] = "current";
-            // Let the displayed dialog detect a new installation without clicking Refresh.
+            // Let the displayed page detect a new installation without clicking Refresh.
             automaticRefresh = new(TaskCreationOptions.RunContinuationsAsynchronously);
             await automaticRefresh.Task.WaitAsync(TimeSpan.FromSeconds(15));
             BindingRequire(dialog.InstallationText.StartsWith("Installed local copy") &&
@@ -360,6 +524,12 @@ public partial class MainWindow
             BindingRequire(stopped == 2 && opened == 1 && dialog.StatusText == "No access granted",
                 "A delayed pairing response reopened the plugin after emergency stop.");
         }
-        finally { dialog.Close(); }
+        finally
+        {
+            dialog.Shutdown();
+            ConnectionsHost.Content = connections;
+            AssistantSummary.Text = previousSummary;
+            if (currentPage == "Connections") GoBack();
+        }
     }
 }

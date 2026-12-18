@@ -11,6 +11,28 @@ from verify_published_upgrade import validate_upgrade_result
 from release_trust import acceptance_version, migration_matrix, rotated, upgrade_matrix
 
 
+def visible_update(report, case, package_sha256):
+    """Keep the per-client proof, excluding host paths and verbose progress text."""
+    previous, current, platform = case["from_version"], case["to_version"], case["platform"]
+    channel = report.get("publisher_channel", {})
+    levels = report.get("visible_progress", [])
+    if (any(report.get(key) is not True for key in
+            ("passed", "trial_only", "desktop_ready", "committed", "normal_desktop_close", "stable_launcher_unchanged"))
+            or report.get("live_delivery_tested") is not False
+            or report.get("published_upgrade") is not False
+            or report.get("from_version") != previous or report.get("to_version") != current
+            or report.get("platform") != platform or report.get("portable", {}).get("archive_sha256") != case["sha256"]
+            or channel.get("platform") != platform or channel.get("engine_version") != previous
+            or channel.get("staged_version") != current or channel.get("package_sha256") != package_sha256
+            or channel.get("signed_release_verified") is not True or channel.get("package_verified") is not True
+            or channel.get("transport") != "httpx.MockTransport"
+            or not all(type(n) is int and 0 <= n <= 100 for n in levels)
+            or 100 not in levels or not any(90 <= n < 100 for n in levels)):
+        raise ValueError("Signed updater progress or restart evidence differs from the published client transition.")
+    return {"transport": channel["transport"], "live_delivery_tested": False, "visible_progress": levels,
+            "desktop_ready": True, "committed": True, "stable_launcher_unchanged": True}
+
+
 def collect(directory, version):
     directory = Path(directory)
     expected = upgrade_matrix(version)["include"] if rotated(version) else previous_client_matrix(version)["include"]
@@ -18,6 +40,10 @@ def collect(directory, version):
     actual = {path.name for path in directory.glob("upgrade-from-*.json")}
     if actual != names:
         raise ValueError("Published upgrade evidence does not cover the exact historical client population.")
+    require_progress = version_components(version) >= (0, 9, 2)
+    if require_progress and ({path.name for path in directory.glob("visible-update-*.json")}
+                             != {"visible-update-" + item["case"] + ".json" for item in expected}):
+        raise ValueError("Missing or unexpected signed updater progress receipts.")
     receipts = []
     for item in expected:
         target = item.get("to_version", version)
@@ -27,6 +53,9 @@ def collect(directory, version):
             raise ValueError("Published upgrade evidence differs from its required historical client identity.")
         if result.get("update_sha256") != sha256_file(directory / update_asset(target, item["platform"])):
             raise ValueError("Published upgrade evidence authenticated different update bytes.")
+        if require_progress:
+            path = directory / ("visible-update-" + item["case"] + ".json")
+            result["interactive_restart"] = visible_update(json.loads(path.read_bytes()), item, result["update_sha256"])
         if item["from_version"] not in ("0.1.0", "0.2.0"):
             expected_mode = item["execution_mode"]
             validate_upgrade_result(result, item["platform"], item["from_version"], target,

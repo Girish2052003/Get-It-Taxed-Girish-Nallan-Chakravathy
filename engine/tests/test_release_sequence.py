@@ -14,6 +14,7 @@ from getittaxed import __version__
 
 
 REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY / "scripts"))
 SPEC = importlib.util.spec_from_file_location(
     "release_sequence", REPOSITORY / "scripts/published_release_history.py")
 HISTORY = importlib.util.module_from_spec(SPEC)
@@ -158,7 +159,7 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2", "0.8.3", "0.9.0"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2", "0.8.3", "0.9.0", "0.9.1"})
         self.assertEqual(set(history["0.6.0"]), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
         self.assertEqual(len(HISTORY.previous_client_matrix("0.7.0", published_version="0.6.0")["include"]), 21)
         current = HISTORY.previous_client_matrix("0.7.1", published_version="0.7.0")["include"]
@@ -190,6 +191,26 @@ class ReleaseSequenceTests(unittest.TestCase):
         cases = HISTORY.previous_client_matrix("0.9.1", published_version="0.9.0")["include"]
         self.assertEqual({(item["from_version"], item["platform"]) for item in cases},
                          {("0.9.0", "win-x64"), ("0.9.0", "win-arm64")})
+
+    def test_092_requires_every_stable_v3_client_and_isolates_the_successor(self):
+        from release_trust import activation_paths, migration_matrix, upgrade_matrix
+        from verify_candidate_transition import baseline
+        windows = {"win-x64", "win-arm64"}
+        cases = upgrade_matrix("0.9.2")["include"]
+        self.assertEqual(len(cases), 4)
+        self.assertEqual({(item["from_version"], item["platform"]) for item in cases},
+                         {(old, platform) for old in ("0.9.0", "0.9.1") for platform in windows})
+        self.assertEqual(baseline("0.9.2"), "0.9.1")
+        self.assertEqual(set(HISTORY.load_published_installers()["0.9.1"]), windows)
+        for case in cases:
+            self.assertEqual(case["to_version"], "0.9.2")
+            self.assertEqual(case["execution_mode"], "native")
+            previous = HISTORY.PUBLISHED_CLIENTS[case["from_version"]][case["platform"]]
+            self.assertEqual((case["asset"], case["sha256"]), (previous["asset"], previous["sha256"]))
+        self.assertEqual({(case["platform"], case["acceptance_version"])
+                          for case in migration_matrix("0.9.2")["include"]},
+                         {(platform, "0.9.3") for platform in windows})
+        self.assertEqual([path.name for path in activation_paths("0.9.2")], ["stable-v3.json"])
 
     def test_072_upgrade_includes_the_original_071_published_clients(self):
         cases = HISTORY.previous_client_matrix("0.7.2", published_version="0.7.1")["include"]
@@ -320,7 +341,8 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertEqual({(i["from_version"], i["platform"]) for i in cases}, {("0.8.3", p) for p in windows})
         self.assertEqual({i["runner"] for i in cases}, {"windows-2025","windows-11-arm"})
         self.assertTrue(all(i["execution_mode"] == "native" for i in cases))
-        self.assertEqual({i["platform"] for i in migration_matrix("0.9.0")["include"]}, windows)
+        with self.assertRaisesRegex(ValueError, "actually published"):
+            migration_matrix("0.9.0")  # Its original acceptance-only version is now a real release.
         self.assertEqual([p.name for p in activation_paths("0.9.0")], ["stable-v3.json", "stable-v2.json"])
         self.assertEqual([p.name for p in activation_paths("0.9.1")], ["stable-v3.json"])
         metadata, combined = self.multi_arch_fixture("0.9.0")

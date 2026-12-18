@@ -10,7 +10,7 @@ import threading
 import time
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from getittaxed import __version__, chat_bridge
 from getittaxed.assistant_connection import _selection
@@ -52,26 +52,44 @@ class ChatBridgeTests(unittest.TestCase):
 
     def start(self, **options):
         result = self.app.dispatch("assistant.chat.start", {"confirmed": True, **options})
-        self.assertEqual(set(result), {"active", "url"})
+        self.endpoint(result, options.get("remember", False), options.get("site_origin", chat_bridge.ORIGIN))
+        return result
+
+    def endpoint(self, result, remembered=True, expected=chat_bridge.ORIGIN):
+        self.assertEqual(set(result), {"active", "url", "grant_id"} if remembered else {"active", "url"})
+        if remembered:
+            self.assertRegex(result["grant_id"], r"^[a-f0-9]{32}$")
         self.assertTrue(result["active"])
         origin, fragment = result["url"].split("/#bridge=")
-        self.assertEqual(origin, options.get("site_origin", "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site"))
+        self.assertEqual(origin, expected)
         port, self.secret = fragment.split(".")
         self.port = int(port)
         self.assertEqual(("127.0.0.1", self.port), self.app.chat_bridge.server_address)
         self.assertRegex(self.secret, r"^[A-Za-z0-9_-]{43}$")
 
-    def connect(self):
+    def connect(self, **options):
         self.app.start_desktop_assistant()
         self.app.dispatch("assistant.pair", self.pairing)
-        self.start()
+        return self.start(**options)
+
+    def restart(self):
+        root = self.app.data_dir
+        self.app.shutdown()
+        self.app = Application(root)
+        self.addCleanup(self.app.shutdown)
+        self.app.start_desktop_assistant()
+
+    def chat(self, action, **params):
+        return self.app.dispatch("assistant.chat." + action, params)
 
     def status(self):
         return self.app.dispatch("assistant.chat.status", {})
 
     def unverified(self, active):
         return {"version": __version__, "active": active, "connected": False, "site_origin": chat_bridge.ORIGIN,
-                "last_contact_utc": "", "tool_success_recent": False, "last_verified_utc": ""}
+                "last_contact_utc": "", "tool_success_recent": False, "last_verified_utc": "",
+                "remembered": False, "paused": False, "expired": False, "auto_reconnect": True,
+                "idle": {"value": "0", "unit": "minutes"}, "lifetime": {"value": "0", "unit": "years"}}
 
     def fetch(self, path="/v1/ping", body=None, *, method="POST", changes=None, extra=()):
         client = HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -114,6 +132,205 @@ class ChatBridgeTests(unittest.TestCase):
         self.app.dispatch("assistant.disconnect", {"confirmed": True})
         with self.assertRaises(ValueError):
             self.start()
+
+    def test_default_does_not_time_out_or_survive_restart_without_consent(self):
+        self.connect()
+        self.app.chat_policy.started -= 365 * 86400 * 10**9
+        self.app.chat_policy.last_action -= 365 * 86400 * 10**9
+        self.assertEqual(self.fetch()[0], 200)
+        self.assertTrue(self.call("info")[1]["ok"])
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.assertTrue(self.status()["active"])
+        self.restart()
+        self.assertEqual(self.status(), self.unverified(False))
+        for action in ("resume", "restore"):
+            self.assertEqual(self.chat(action), {"active": False})
+
+    def test_fresh_bearer_same_approved_site_and_separate_grant_on_new_start(self):
+        custom = "https://get-it-taxed-chat-3.private7.chatgpt.site"
+        initial = self.connect(remember=True, site_origin=custom)
+        secret = self.secret
+        grant = json.loads(self.selection.read_bytes())
+        prefs = self.selection.parent / "chat-connection.json"
+        for value in (secret, grant["id"], grant["owner"], grant["pipe_secret"], initial["url"]):
+            self.assertNotIn(value, prefs.read_text())
+        self.assertNotIn(initial["grant_id"], json.dumps(self.status()))
+        self.assertNotIn(secret, json.dumps(self.status()))
+        self.assertTrue(self.status()["remembered"])
+        (self.selection.parent / "chat-origin.json").write_text(json.dumps({"site_origin": chat_bridge.ORIGIN}))
+        self.restart()
+        state = self.status()
+        self.assertEqual(state["site_origin"], custom)
+        self.assertFalse(state["active"])
+        self.assertTrue(state["remembered"])
+        restored = self.chat("restore")
+        self.endpoint(restored, expected=custom)
+        self.assertNotEqual(secret, self.secret)
+        self.assertEqual(initial["grant_id"], restored["grant_id"])
+        self.assertEqual(self.fetch(changes={"Origin": custom, "Authorization": "Bearer " + secret})[0], 403)
+        self.assertEqual(self.fetch(changes={"Origin": custom})[0], 200)
+        self.assertEqual(self.fetch()[0], 403)
+        replacement = self.start(remember=True)
+        self.assertNotEqual(initial["grant_id"], replacement["grant_id"])
+
+    def test_pause_resume_repair_and_stop_respect_user_choice_across_restarts(self):
+        initial = self.connect(remember=True)
+        self.assertTrue(self.call("info")[1]["ok"])
+        old = self.app.chat_bridge
+        paused = self.chat("pause")
+        self.assertTrue(old.stopped.is_set())
+        self.assertEqual(paused, {**self.unverified(False), "remembered": True, "paused": True})
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.restart()
+        self.assertEqual(self.status(), paused)
+        self.app.dispatch("assistant.repair", {"confirmed": True})
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.assertTrue(self.chat("configure", confirmed=True, auto_reconnect=False)["paused"])
+        resumed = self.chat("resume")
+        self.endpoint(resumed)
+        self.assertNotEqual(initial["url"], resumed["url"])
+        self.assertEqual(initial["grant_id"], resumed["grant_id"])
+        self.assertFalse(self.status()["paused"])
+        self.assertFalse(self.status()["tool_success_recent"])
+        self.assertTrue(self.call("info")[1]["ok"])
+        self.restart()
+        self.assertFalse(self.status()["auto_reconnect"])
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.endpoint(self.chat("resume"))
+        stopped = self.chat("stop")
+        self.assertFalse(stopped["remembered"])
+        self.assertTrue(self.app.dispatch("assistant.status", {})["connected"])
+        self.restart()
+        self.assertFalse(self.status()["auto_reconnect"])
+        for action in ("resume", "restore"):
+            self.assertEqual(self.chat(action), {"active": False})
+
+    def test_wire_stop_rejects_restoration_and_stale_stop_cannot_kill_new_listener(self):
+        self.connect(remember=True)
+        old = self.app.chat_bridge
+        self.endpoint(self.chat("restore"))
+        old.withdraw()
+        self.assertTrue(self.status()["remembered"])
+        self.assertEqual(self.fetch("/v1/stop")[0], 200)
+        self.assertFalse(self.status()["remembered"])
+        self.restart()
+        self.assertEqual(self.chat("restore"), {"active": False})
+
+    def test_user_deadlines_support_one_million_years_and_no_digit_conversion_ceiling(self):
+        self.connect(remember=True)
+        million = {"value": "1000000", "unit": "years"}
+        large = {"value": "9" * 5000, "unit": "hours"}
+        state = self.chat("configure", confirmed=True, lifetime=million, idle=large)
+        self.assertEqual((state["lifetime"], state["idle"]), (million, large))
+        self.restart()
+        self.endpoint(self.chat("restore"))
+        self.assertEqual(self.status()["idle"], large)
+        self.assertEqual(self.status()["lifetime"], million)
+        self.app.chat_policy.started -= 999999 * 365 * 86400 * 10**9
+        self.assertEqual(self.fetch()[0], 200)
+        self.app.chat_policy.started -= 365 * 86400 * 10**9
+        self.assertTrue(self.status()["expired"])
+        self.assertFalse(self.status()["remembered"])
+        self.chat("configure", confirmed=True, lifetime={"value": "0", "unit": "years"})
+        self.restart()
+        self.assertTrue(self.status()["expired"])
+        for action in ("resume", "restore"):
+            self.assertEqual(self.chat(action), {"active": False})
+        self.start(remember=True)
+        self.assertFalse(self.status()["expired"])
+
+    def test_paused_time_and_downtime_count_against_deadlines_without_renewal(self):
+        self.connect(remember=True)
+        self.chat("configure", confirmed=True, lifetime={"value": "1", "unit": "days"})
+        self.chat("pause")
+        with patch("getittaxed.chat_policy.time.time_ns", return_value=time.time_ns() + 86401 * 10**9):
+            self.restart()
+            self.assertEqual(self.chat("resume"), {"active": False})
+            self.assertTrue(self.status()["expired"])
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.start(remember=True)
+        self.app.chat_policy.started -= 3601 * 10**9
+        self.endpoint(self.chat("restore"))
+        state = self.chat("configure", confirmed=True, lifetime={"value": "1", "unit": "hours"})
+        self.assertTrue(state["expired"])
+        self.assertFalse(state["active"])
+
+    def test_idle_renews_on_tools_only_and_persists_across_refresh(self):
+        self.connect(remember=True)
+        self.chat("configure", confirmed=True, idle={"value": "1", "unit": "minutes"})
+        policy = self.app.chat_policy
+        prior = policy.last_action = policy.last_action - 45 * 10**9
+        self.assertEqual(self.fetch()[0], 200)
+        self.endpoint(self.chat("restore"))
+        self.assertEqual(policy.last_action, prior)
+        self.assertTrue(self.call("info")[1]["ok"])
+        self.assertGreater(policy.last_action, prior)
+        policy.last_action -= 61 * 10**9
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.assertTrue(self.status()["expired"])
+
+    def test_tampering_grant_replacement_and_owner_loss_fail_closed(self):
+        self.connect(remember=True)
+        prefs = self.selection.parent / "chat-connection.json"
+        data = json.loads(prefs.read_bytes())
+        data["data"]["session"]["origin"] = "https://get-it-taxed-chat.another.chatgpt.site"
+        prefs.write_text(json.dumps(data))
+        self.restart()
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.start(remember=True)
+        saved = prefs.read_bytes()
+        self.app.dispatch("assistant.pair", {**self.pairing, "source_path": "incomplete-selection"})
+        prefs.write_bytes(saved)
+        self.restart()
+        self.assertEqual(self.chat("restore"), {"active": False})
+        self.start(remember=True)
+        with patch.object(self.app.memory, "_namespace", return_value=("other", "identity")):
+            self.assertFalse(self.status()["remembered"])
+        self.assertEqual(self.chat("restore"), {"active": False})
+        for action in ("assistant.disconnect", "assistant.stop"):
+            self.start(remember=True)
+            self.chat("pause")
+            self.app.dispatch(action, {"confirmed": True})
+            self.assertFalse(prefs.exists())
+            self.app.dispatch("assistant.pair", self.pairing)
+            self.assertEqual(self.chat("restore"), {"active": False})
+
+    def test_bad_preferences_do_not_mutate_or_open_consent(self):
+        self.connect(remember=True)
+        expected = self.status()
+        for bad in (None, {}, [], "1", 1, True, {"value": 1, "unit": "years"},
+                    {"value": "-1", "unit": "days"}, {"value": "1.5", "unit": "minutes"},
+                    {"value": "1", "unit": "ticks"}, {"value": "1", "unit": []},
+                    {"value": "1", "unit": "hours", "extra": False}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.chat("configure", confirmed=True, idle=bad)
+        for changes in ({"auto_reconnect": True}, {"confirmed": 1, "auto_reconnect": True},
+                        {"confirmed": True}, {"confirmed": True, "auto_reconnect": 1},
+                        {"confirmed": True, "remember": True}):
+            with self.assertRaises(ValueError):
+                self.chat("configure", **changes)
+        with self.assertRaises(ValueError):
+            self.start(remember=1)
+        for action in ("restore", "resume", "pause", "stop"):
+            with self.assertRaises(ValueError):
+                self.chat(action, site_origin=chat_bridge.ORIGIN)
+        self.assertEqual(self.status(), expected)
+
+    def test_no_call_count_cutoff_or_replay_eviction_even_after_rotation(self):
+        self.connect()
+        first = str(uuid4())
+        self.assertTrue(self.call("info", uid=first)[1]["ok"])
+        # Exercise the actual temporary replay table across the old 8192 limit.
+        policy = self.app.chat_policy
+        with policy.lock:
+            for n in range(1, 8194):
+                self.assertTrue(policy.claim(UUID(int=n)))
+        self.assertTrue(self.call("info")[1]["ok"])
+        self.assertEqual(self.call("info", uid=first)[0], 409)
+        self.chat("pause")
+        self.endpoint(self.chat("resume"), remembered=False)
+        self.assertEqual(self.call("info", uid=first)[0], 409)
+        self.assertTrue(self.call("info")[1]["ok"])
 
     def test_browser_preflight_and_ping_never_expose_private_fields(self):
         self.connect()
@@ -255,7 +472,7 @@ class ChatBridgeTests(unittest.TestCase):
         self.assertFalse(self.status()["connected"])
         self.assertFalse(self.call("info", {"unexpected": True})[1]["ok"])
         self.assertEqual(self.call("search", {"query": "assistant.chat."})[1]["result"]["total"], 0)
-        for action in ("start", "status", "stop"):
+        for action in ("start", "status", "stop", "configure", "pause", "resume", "restore"):
             self.assertFalse(self.call("execute", {"operation": "assistant.chat." + action})[1]["ok"])
 
     def test_discovery_reads_writes_and_live_additions_use_the_same_desktop(self):
@@ -308,10 +525,12 @@ class ChatBridgeTests(unittest.TestCase):
 
     def test_idle_deadline_absolute_deadline_and_grant_replacement(self):
         self.connect()
-        self.app.chat_bridge.last_action -= chat_bridge.IDLE + 1
+        self.chat("configure", confirmed=True, idle={"value": "15", "unit": "minutes"},
+                  lifetime={"value": "4", "unit": "hours"})
+        self.app.chat_policy.last_action -= 901 * 10**9
         self.assertFalse(self.status()["active"])
         self.start()
-        self.app.chat_bridge.started -= chat_bridge.LIFETIME + 1
+        self.app.chat_policy.started -= 14401 * 10**9
         self.assertFalse(self.status()["active"])
         self.start()
         self.app.dispatch("assistant.pair", {**self.pairing, "source_path": "incomplete-selection"})

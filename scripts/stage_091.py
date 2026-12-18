@@ -1,4 +1,4 @@
-"""Stage or recheck the Windows 0.9.1 patch. Never signs or publishes a package."""
+"""Stage or recheck the Windows 0.9.2 patch. Never signs or publishes a package."""
 from __future__ import annotations
 
 import argparse
@@ -21,16 +21,16 @@ from verify_v07_matrix import (CANDIDATE, WINDOWS, check_installers, check_paylo
                                demand, fields, installed)
 from verify_windows_090 import INSTALLED
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 ARCHES = ("x64", "arm64")
 OLDER = "x64-nt10-20348"
 CASES = (*WINDOWS, OLDER)
 SETUP = f"GetItTaxed-{VERSION}-Setup.exe"
 ALIAS = "GetItTaxed-Setup.exe"
 PATCH = "patch-validation.json"
-SCOPE = ("Windows x64 and ARM64, four installer cases, local control and isolated recovery. "
+SCOPE = ("Windows x64 and ARM64, four installer cases, connection controls, background behavior and isolated recovery. "
          "Production signing, live ChatGPT connections and financial acceptance are separate.")
-# Only the replacement 0.9.1 candidate exercises these installed WPF paths.
+# Require the 0.9.1 regression checks alongside the new installed 0.9.2 controls.
 # A previous build or a static UI inventory cannot substitute for either host.
 PATCH_CHECKS = (
     "windows_form_bindings.taskbar_minimize_restore",
@@ -38,6 +38,13 @@ PATCH_CHECKS = (
     "windows_form_bindings.page_back_update_guard",
     "windows_form_bindings.live_activity.assistant_live_evidence",
     "windows_form_bindings.live_activity.assistant_access_editor",
+    "windows_form_bindings.live_activity.assistant_inline_connections",
+    "windows_form_bindings.live_activity.assistant_background_controls",
+    "windows_form_bindings.live_activity.assistant_user_duration",
+    "windows_form_bindings.live_activity.account_pin_isolation",
+    "windows_form_bindings.background_preference_roundtrip",
+    "windows_form_bindings.taskbar_restore_hidden",
+    "windows_form_bindings.background_exit_guards",
     "text_selection.drag_range", "text_selection.reverse_drag", "text_selection.binding_preserved",
     "text_selection.stale_cleared", "text_selection.native_controls_unchanged",
 )
@@ -89,7 +96,7 @@ def installers(records, assembly, portables, source, run):
 
 
 def validate(release, report, repository):
-    demand(CANDIDATE == VERSION, "Patch gate can only release 0.9.1")
+    demand(CANDIDATE == VERSION, "Patch gate can only release 0.9.2")
     source, run = report["source"], report["run"]
     demand(re.fullmatch("[a-f0-9]{40}", source) and type(run) is int and run > 0, "Invalid source identity")
     fields(report, schema=1, version=VERSION, repository=repository, scope=SCOPE,
@@ -108,6 +115,12 @@ def validate(release, report, repository):
         demand(portable == item["portable"], "Native portable differs from its test receipt")
         fields(item["runtime"], passed=True, platform=platform, native_execution=True)
         installed(platform, item["desktop"], item["installed"], portable, {})
+        fields(item["desktop"]["windows_form_bindings"]["workspace"]["responsive_layout"], guided_pages=11)
+        # A runner without the optional Evergreen Runtime can verify the package
+        # and account pin. Its receipt must distinguish that from a live WebView.
+        activity = item["desktop"]["windows_form_bindings"]["live_activity"]
+        demand(type(activity.get("embedded_webview_probe")) is bool,
+               f"Missing WebView2 runtime observation on {platform}")
         previous_checks = ("windows_form_bindings." + name for group in INSTALLED.values() for name in group.split())
         for check in (*previous_checks, *PATCH_CHECKS):
             value = item["desktop"]

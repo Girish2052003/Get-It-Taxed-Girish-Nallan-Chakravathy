@@ -91,6 +91,7 @@ def main():
         # No installation paths, identifiers, private config or generated commands.
         fields = ("candidate_only", "ephemeral_test_key", "operations", "passed", "platform",
                   "from_version", "to_version", "verified", "stages", "plugin_pairing_retained",
+                  "paired_before_update", "paired_during_rollback",
                   "native_execution", "old_portable_sha256", "checks", "upgrade_performed", "execution_mode")
         record = {k:receipt[k] for k in fields}
         record["candidate_sha256"] = prepared["archive_sha256"]

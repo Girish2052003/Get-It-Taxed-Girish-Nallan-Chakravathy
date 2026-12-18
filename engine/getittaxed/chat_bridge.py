@@ -1,6 +1,6 @@
-"""One explicitly approved browser tab can use the live desktop's six tools.
+"""One explicitly approved desktop relay can use the live desktop's six tools.
 
-The engine never contacts the relay. The browser receives a short-lived URL
+The engine never contacts the relay. The app receives a one-session URL
 fragment via the desktop and presents the bearer on authenticated loopback
 requests. The listener retains only its digest. No remote application RPC.
 """
@@ -21,6 +21,7 @@ from uuid import UUID
 
 from . import __version__
 from .assistant_connection import _authorized, _read_selection, _selection
+from .chat_policy import Policy, forget, preferences
 from .config import atomic_json, unique_fields
 from .control_pipe import MAX_REQUEST, MAX_RESPONSE, revocation_receipt
 from .control_service import Control
@@ -29,12 +30,9 @@ from .mcp_workspace import ToolError, _check
 
 ORIGIN = "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site"
 _SITE = re.compile(r"https://get-it-taxed-chat(?:-[0-9]{1,45})?\.[a-z0-9]{1,63}\.chatgpt\.site")
-IDLE = 15 * 60
-LIFETIME = 4 * 60 * 60
 CONNECTED = 90
 VERIFIED = 120
 ACTION_TIMEOUT = 300
-_MAX_ACTIONS = 8192
 _TOOLS = frozenset(PREFIX + name for name in ("info", "search", "describe", "query", "execute", "fragment"))
 
 
@@ -52,7 +50,7 @@ def validate_origin(value):
 
 
 def _saved_origin(data_dir):
-    """A display preference only. Starting always requires fresh consent."""
+    """A display preference only. It never authorizes or redirects a restore."""
     from .desktop_plugin import _read_checked, BAD_SOURCE
     try:
         raw = _read_checked(data_dir / "assistant" / "chat-origin.json", 512)
@@ -64,21 +62,113 @@ def _saved_origin(data_dir):
     return ORIGIN
 
 
-def status(bridge, data_dir):
-    active = bridge is not None and bridge.approved()
+def status(bridge, data_dir, policy):
+    # desktop_request already validated the live grant and both deadlines.
+    active = bridge is not None and not bridge.stopped.is_set()
     contact = bridge.last_contact if active else None
     success = bridge.last_verified if active else None
     now = time.monotonic()
     return {"active": active, "connected": contact is not None and 0 <= now - contact[0] < CONNECTED,
-            "site_origin": bridge.origin if active else _saved_origin(data_dir),
+            "site_origin": policy.origin or _saved_origin(data_dir),
             "last_contact_utc": contact[1] if contact else "",
             "tool_success_recent": success is not None and 0 <= now - success[0] < VERIFIED,
             "last_verified_utc": success[1] if success else "",
-            "version": __version__}
+            "version": __version__, **policy.status()}
 
 
 def _digest(data):
     return hashlib.sha256(data).digest()
+
+
+def _grant(app):
+    try:
+        raw = _read_selection(_selection(app.data_dir))
+        grant = json.loads(raw, object_pairs_hook=unique_fields)
+        binding = _digest(raw)
+        if (all(grant[k] is True for k in ("full_control", "share_results", "autonomous", "confirmed"))
+                and _authorized(grant, app.memory._namespace())
+                and app.control_pipe.current is not None and app.control_pipe.binding == binding):
+            return grant, binding
+    except Exception:
+        pass
+    raise ValueError("Pair this desktop with full app control and private sharing before opening ChatGPT.")
+
+
+def close(app, *, revoke=False):
+    """Desktop exit drops the endpoint. Explicit revocation also forgets consent."""
+    policy = app.chat_policy
+    if policy is not None:
+        with policy.lock:
+            app._stop_chat()
+            policy.close_ledger()
+            app.chat_policy = None
+    if revoke:
+        forget(app.data_dir)
+
+
+def desktop_request(app, method, params):
+    """Called under the desktop pairing lock, never exposed as a tool."""
+    action = method.removeprefix("assistant.chat.")
+    if action == "start":
+        if (set(params) - {"confirmed", "site_origin", "remember"} or params.get("confirmed") is not True
+                or type(params.get("remember", False)) is not bool):
+            raise ValueError("Confirm private sharing with ChatGPT on this desktop.")
+        origin = validate_origin(params.get("site_origin", ORIGIN))
+    elif action == "configure":
+        if params.get("confirmed") is not True:
+            raise ValueError("Confirm connection preferences on this desktop.")
+        changes = preferences({k: v for k, v in params.items() if k != "confirmed"})
+    elif params:
+        raise ValueError("This operation takes no parameters.")
+    try:
+        grant, binding = _grant(app)
+    except ValueError:
+        if app.chat_policy is not None or action == "stop":
+            close(app, revoke=True)
+        if action in ("resume", "restore"):
+            return {"active": False}
+        if action in ("status", "stop", "pause"):
+            return status(None, app.data_dir, Policy(app.data_dir, b""))
+        raise
+    policy = app.chat_policy
+    if policy is None or policy.binding != binding or policy.root != app.data_dir:
+        if policy is not None:
+            close(app, revoke=True)
+        policy = app.chat_policy = Policy.load(app.data_dir, binding, validate_origin)
+    with policy.lock:
+        current = policy.current()
+        if not current:
+            app._stop_chat()
+        if action == "stop":
+            app._stop_chat()
+            policy.end()
+        elif action == "pause" and current:
+            app._stop_chat()
+            policy.pause()
+        elif action == "configure":
+            policy.configure(changes)
+            if policy.expired:
+                app._stop_chat()
+        elif action in ("start", "resume", "restore"):
+            if action != "start":
+                if not current or (action == "restore" and (
+                        policy.paused or not policy.remembered or not policy.options["auto_reconnect"])):
+                    return {"active": False}
+            app._stop_chat()
+            try:
+                if action == "start":
+                    policy.start(origin, params.get("remember", False))
+                else:
+                    policy.paused = False
+                    policy.save()
+                app.chat_bridge, result = ChatBridge.open(app, grant, policy)
+                if policy.remembered:
+                    result["grant_id"] = policy.grant_id
+                return result
+            except Exception:
+                policy.end()
+                raise
+        return status(app.chat_bridge, app.data_dir, policy)
 
 
 class ChatBridge(ThreadingMixIn, TCPServer):
@@ -87,19 +177,10 @@ class ChatBridge(ThreadingMixIn, TCPServer):
     timeout = .5
 
     @classmethod
-    def open(cls, app, origin=ORIGIN):
-        validate_origin(origin)
-        try:
-            raw = _read_selection(_selection(app.data_dir))
-            grant = json.loads(raw, object_pairs_hook=unique_fields)
-            if (not all(grant[k] is True for k in ("full_control", "share_results", "autonomous", "confirmed"))
-                    or not _authorized(grant, app.memory._namespace())
-                    or app.control_pipe.current is None or app.control_pipe.binding != _digest(raw)):
-                raise ValueError()
-        except Exception:
-            raise ValueError("Pair this desktop with full app control and private sharing before opening ChatGPT.") from None
+    def open(cls, app, grant, policy):
+        origin = policy.origin
         secret = secrets.token_urlsafe(32)
-        bridge = cls(app, grant, _digest(raw), _digest(("Bearer " + secret).encode()), origin)
+        bridge = cls(app, grant, policy, _digest(("Bearer " + secret).encode()))
         try:
             preference = app.data_dir / "assistant" / "chat-origin.json"
             _check(preference, file=True, missing_ok=True)
@@ -110,15 +191,12 @@ class ChatBridge(ThreadingMixIn, TCPServer):
             raise
         return bridge, {"active": True, "url": f"{origin}/#bridge={bridge.server_address[1]}.{secret}"}
 
-    def __init__(self, app, grant, binding, bearer, origin):
+    def __init__(self, app, grant, policy, bearer):
         self.app, self.root, self.pipe = app, app.data_dir, app.control_pipe
-        self.origin = origin
-        self.binding, self.bearer = binding, bearer
+        self.origin, self.policy, self.bearer = policy.origin, policy, bearer
         self.stopped = threading.Event()
         self.slots = threading.BoundedSemaphore(8)
-        self.action = threading.Lock()
-        self.seen = set()
-        self.started = self.last_action = time.monotonic()
+        self.action = policy.action
         self.last_contact = self.last_verified = None
         # Never pass the local pipe secret or the pairing ID to the tool layer.
         self.control = Control(app, {key: grant[key] for key in (
@@ -137,21 +215,29 @@ class ChatBridge(ThreadingMixIn, TCPServer):
         # lock. An in-flight operation will recheck this flag before returning.
         self.stopped.set()
 
+    def withdraw(self):
+        with self.policy.lock:
+            if not self.stopped.is_set():
+                self.stop()
+                self.policy.end()
+
     def approved(self):
-        now = time.monotonic()
         if self.stopped.is_set():
             return False
         try:
-            if (now - self.last_action < IDLE and now - self.started < LIFETIME
-                    and self.app.data_dir == self.root and self.app.control_pipe is self.pipe
-                    and self.pipe.current is not None and self.pipe.binding == self.binding):
-                raw = _read_selection(_selection(self.root))
-                if (hmac.compare_digest(_digest(raw), self.binding)
-                        and _authorized(json.loads(raw, object_pairs_hook=unique_fields), self.app.memory._namespace())):
-                    return not self.stopped.is_set()
+            _, binding = _grant(self.app)
+            with self.policy.lock:
+                if (self.app.data_dir == self.root and self.app.control_pipe is self.pipe
+                        and hmac.compare_digest(binding, self.policy.binding)):
+                    if self.stopped.is_set():
+                        return False
+                    if self.policy.current() and not self.policy.paused:
+                        return True
+                    self.stop()
+                    return False
         except Exception:
             pass  # Lost or unreadable local state revokes the session.
-        self.stop()
+        self.withdraw()
         return False
 
     def _serve(self):
@@ -203,18 +289,19 @@ class ChatBridge(ThreadingMixIn, TCPServer):
         if not self.action.acquire(False):
             return 409, {"ok": False, "error": "An action is in progress. Inspect its outcome before retrying."}
         try:
-            if uid in self.seen:
-                return 409, {"ok": False, "error": "Repeated action ID. Check desktop activity before retrying."}
-            if len(self.seen) >= _MAX_ACTIONS or not self.approved():
-                self.stop()
+            if not self.approved():
                 return 410, {"ok": False, "error": "Reconnect from Get It Taxed."}
-            self.seen.add(uid)
-            self.last_contact = _stamp()
-            self.last_action = time.monotonic()
+            with self.policy.lock:
+                control = self.control
+                if self.stopped.is_set() or control is None or not self.policy.current():
+                    return 410, {"ok": False, "error": "Reconnect from Get It Taxed."}
+                if not self.policy.claim(uid):
+                    return 409, {"ok": False, "error": "Repeated action ID. Check desktop activity before retrying."}
+                self.last_contact = _stamp()
             # Control.call validates the tool schema, checks authority again
             # after local review and records only ordinary activity metadata.
             try:
-                result = self.control.call(name, args)
+                result = control.call(name, args)
             except ToolError as exc:
                 if self.approved():
                     return 200, {"ok": False, "error": str(exc)}
@@ -322,17 +409,15 @@ class _Request(BaseHTTPRequestHandler):
             if not self.server.approved():
                 return self._reply(410, {"ok": False, "error": "Reconnect from Get It Taxed."}, cors=True)
             if self.path == "/v1/stop":
-                self.server.stop()
+                self.server.withdraw()
                 return self._reply(200, {"ok": True}, cors=True)
             if self.path == "/v1/ping":
                 self.server.last_contact = _stamp()
                 return self._reply(200, {"version": __version__}, cors=True)
 
-            def expire_call():
-                self.server.stop()
-                self._expire()
-
-            timer = threading.Timer(ACTION_TIMEOUT, expire_call)
+            # A stalled request can lose its reply, but cannot terminate the
+            # user's connection or cause the original action to be replayed.
+            timer = threading.Timer(ACTION_TIMEOUT, self._expire)
             timer.start()
             try:
                 code, data = self.server.call(body)

@@ -46,10 +46,38 @@ def receipt(platform="linux-arm64", previous="0.3.0", current="0.4.0", *, wow64=
                           "new_memory_bytes_retained_through_rollback", "new_memory_retrieved_after_reupgrade")}}
     if history.version_components(current) >= (0, 5, 0):
         value["verified"].update({name: True for name in ("legacy_memory_schema_retained", *gate.LEARNING_CHECKS)})
+    if gate.checks_pairing(platform, previous, current):
+        value.update(plugin_pairing_retained=True, paired_before_update=True, paired_during_rollback=True, operations=13)
     return value
 
 
 class PublishedUpgradeGateTests(unittest.TestCase):
+    def test_signed_progress_receipt_must_match_each_client_and_package(self):
+        for case in collector.upgrade_matrix("0.9.2")["include"]:
+            channel = dict(platform=case["platform"], engine_version=case["from_version"], staged_version="0.9.2",
+                           package_sha256="b" * 64, signed_release_verified=True, package_verified=True,
+                           transport="httpx.MockTransport")
+            report = dict(passed=True, trial_only=True, desktop_ready=True, committed=True, normal_desktop_close=True,
+                          stable_launcher_unchanged=True, live_delivery_tested=False, published_upgrade=False,
+                          from_version=case["from_version"], to_version="0.9.2", platform=case["platform"],
+                          portable=dict(archive_sha256=case["sha256"]), publisher_channel=channel,
+                          visible_progress=[92, 100])
+            self.assertTrue(collector.visible_update(report, case, "b" * 64)["committed"])
+            for change in (dict(visible_progress=[100]), dict(visible_progress=[92]), dict(committed=False),
+                           dict(live_delivery_tested=True), dict(portable=dict(archive_sha256="f" * 64)),
+                           dict(from_version="0.8.3"), dict(publisher_channel={**channel, "package_sha256": "a" * 64})):
+                with self.subTest(case=case["case"], change=change), self.assertRaises(ValueError):
+                    collector.visible_update({**report, **change}, case, "b" * 64)
+
+    def test_patch_requires_an_existing_pairing_across_every_activation(self):
+        for previous in ("0.9.0", "0.9.1"):
+            for platform in ("win-x64", "win-arm64"):
+                value = receipt(platform, previous, "0.9.2")
+                gate.validate_upgrade_result(value, platform, previous, "0.9.2")
+                for key in ("paired_before_update", "paired_during_rollback", "plugin_pairing_retained", "operations"):
+                    with self.subTest(previous=previous, platform=platform, missing=key), self.assertRaisesRegex(ValueError, "pairing"):
+                        gate.validate_upgrade_result({**value, key: False}, platform, previous, "0.9.2")
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "The private Linux upgrade bus is platform-specific")
     def test_linux_upgrade_session_cannot_autostart_an_unowned_credential_service(self):
         observations = []

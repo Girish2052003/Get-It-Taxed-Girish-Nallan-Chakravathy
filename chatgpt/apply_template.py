@@ -6,6 +6,7 @@ import shutil
 
 HERE = Path(__file__).resolve().parent
 FILES = ("app/globals.css", "app/layout.tsx", "app/page.tsx", "app/panel.tsx",
+         "app/desktop/page.tsx", "app/desktop/desktop.tsx", "app/desktop/transport.ts",
          "db/schema.ts", "worker/relay.ts", "worker/catalog.json")
 ANCHOR = "let binding = ctx.props?.CONNECTORS;"
 HANDLER = 'if (path === "/mcp" || path === "/mcp/" || path === "/api/link") return routeChat(request, env);'

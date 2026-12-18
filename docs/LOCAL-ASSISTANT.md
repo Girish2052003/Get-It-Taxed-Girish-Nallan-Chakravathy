@@ -1,35 +1,37 @@
 # Connect Get It Taxed to ChatGPT or Codex
 
-Use [Get It Taxed 0.9.1](FIRST-START.md#install-or-update-091) on 64-bit Windows 10 or 11. Choose the plugin for the chat you are using.
+Use [Get It Taxed 0.9.2](FIRST-START.md#install-or-update-092) on 64-bit Windows 10 or 11. Choose the plugin for the chat you are using.
 
 | Where you are chatting | Choose | What needs to run on the Windows PC |
 |---|---|---|
-| Regular ChatGPT on the web, desktop or phone, where supported | **Get It Taxed Chat** on the private plugin owner's account | Get It Taxed and the signed-in browser tab |
+| Regular ChatGPT on the web, desktop or phone, where supported | **Get It Taxed Chat** on the private plugin owner's account | Get It Taxed, including when minimized to tray |
 | Local Codex on this PC | **Get It Taxed** from the personal marketplace | A client that can launch the local program |
 
-**Why can I see the name but get no results?** The local plugin launches a Windows program. ChatGPT can show the name or read its instructions in a chat that cannot launch that program. Uploading the same ZIP again cannot add this capability. The separate private plugin lets the tab on your PC carry requests and replies between ChatGPT and your app. You do not need to forward a router port.
+**Why can I see the name but get no results?** The local plugin launches a Windows program. ChatGPT can show the name or read its instructions in a chat that cannot launch that program. Uploading the same ZIP again cannot add this capability. The separate private plugin lets the Windows app carry requests and replies between ChatGPT and your app. You do not need to forward a router port.
 
 ## Approve access on the PC
 
 1. Open Get It Taxed from its installed shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from its permanent folder. To include a regular audit, first select a template, a source folder and a separate output folder under **Template audit**.
-2. Choose **Connect to ChatGPT** in the sidebar. If the panel already shows **Full app control** and **Private sharing on**, skip to your preferred connection below.
+2. Choose **Connections** in the sidebar. If the panel already shows **Full app control** and **Private sharing on**, skip to your preferred connection below.
 3. Review the paths and [what you authorize](#understand-what-you-authorize). Choose **Connect without audit files** to skip file selection or if files moved. This still permits sharing private results and history. Choose **Allow app access** only if you authorize both app control and private data sharing. This replaces any earlier, narrower access. Choose **Change audit access** later to replace the saved selection.
 
 ## Regular ChatGPT
 
 This version uses a **private** plugin. It is available only to its owner's ChatGPT account, subject to client, plan and workspace support. Installing Get It Taxed on another PC does not give a different ChatGPT account access.
 
-**Setting up another account, such as a family member's?** Open **Regular ChatGPT → Set up another account → Copy setup message** and paste the message into a chat on that account. Follow the [private setup guide](../chatgpt/SETUP.md). Use **Copy site URL for Windows** on the resulting site. Paste that bare address in the account section. Check the exact site and its owner before confirming. This remembers a site preference. It cannot grant ongoing access by itself. Each user signs in to their own account. A phone or iPad on the same account normally uses the same cloud plugin, subject to client support.
-
-1. On the **Windows PC**, sign in to that account in your default browser. In Get It Taxed, choose **Connect to ChatGPT → Regular ChatGPT → Start ChatGPT session**.
-2. Check the account in the tab that opens. The default publisher site is `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. For another account, match the exact site address you chose in Windows. Choose **Connect this PC**. If the browser asks for local network access, allow it only on this page so it can reach the app on this PC. Never copy the session link into a chat. If sign-in interrupted setup, finish signing in and choose **Reopen chat tab** in Get It Taxed.
-3. Keep the PC awake, the app running and the browser tab open. You can now use a different device for the chat. Open a new regular chat on that same account and workspace. Select **Get It Taxed Chat** from the available plugins. Send this message.
+1. In **Connections**, choose **Connect ChatGPT**. With **Keep running in the system tray** on, the window can close without ending your connection.
+2. Check the email in the app. Choose **Connect this account** only for your own plugin. The default private site belongs to the publisher. If another account will use the PC, choose the account option and follow the [private setup guide](../chatgpt/SETUP.md) for that account first. Never authorize a stranger’s site.
+3. Close Chrome. Leave the PC awake, online and running Get It Taxed. Start a regular chat on that account and select **Get It Taxed Chat**. Send this message.
 
 > Use Get It Taxed Chat to check the installed app version and list my audit modes. Call get_it_taxed_info and query audit.modes. Do not start a run or send workbook contents.
 
-Check that the tool calls succeeded and that the returned **app version** matches **Updates** on the PC. A plugin version such as 1.0.0 identifies a different component. A name, a connection indicator or an answer from memory cannot verify access. Try this read-only check on each device you want to use.
+Check for a successful call and compare the version with **Updates**. The plugin and Windows app can have different version numbers. Test on each supported client you use, including a phone or iPad.
 
-The browser sends commands and replies through an online service to ChatGPT. They can include private financial data. The service uses a temporary encrypted queue. Replies shared in chat may remain there after the session ends. The PC listens only on its own loopback address. A phone uses ChatGPT to reach the connected tab and needs no copy of your session link. The session expires after 15 minutes without a desktop tool call or four hours in total. Start a fresh session after an app restart.
+**Connection preferences** defaults to **Never expire**, with no idle timeout and automatic reconnection on. To set your own limit, choose an amount and unit, then **Save preferences**. Pauses and time away count toward limits. A status check never renews an idle period. **Start with Windows** is optional. **Exit** from the tray fully quits Get It Taxed. Reopen the app to restore a remembered connection. The app can continue a running job while you watch a movie. A connected account does not independently start new ChatGPT conversations or guarantee unattended completion.
+
+The app’s embedded sign-in uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Providers may require sign-in again or block embedded login. For a provider that requires a browser, disconnect ChatGPT and choose **Open temporary tab**. In the tab, verify your account, choose **Connect this PC** and allow local access for the expected site. Only this fallback needs its tab kept open. Never share a session link.
+
+The private online service transfers requests and replies through a temporary encrypted queue. These can contain private financial information. Replies shared in chat may remain there. The PC listens only on its own loopback address. No router changes are needed.
 
 ## Codex on this PC
 
@@ -38,7 +40,7 @@ The browser sends commands and replies through an online service to ChatGPT. The
 
 > Use Get It Taxed to check my version and permissions. List the audit modes. Do not start a run or send any workbook contents.
 
-The local plugin can start the installed desktop when it is closed. Routine authorized changes reuse your saved approval. Some actions still require your attention on the PC. If you abandon setup after giving local approval, choose **Disconnect** to withdraw it.
+The local plugin can start the installed desktop when it is closed. Routine authorized changes reuse your saved approval. Some actions still require your attention on the PC. If you abandon setup after giving local approval, choose **Disconnect all** to withdraw it.
 
 ## Understand what you authorize
 
@@ -67,14 +69,14 @@ If you connected without audit files, ask ChatGPT to request **files.select** wi
 
 ## Check or repair the connection
 
-Open **Connect to ChatGPT**. Both sections refresh while the window is open and when you return from setup. **Refresh status** also runs a check on demand. A recent contact time and a successful tool call are different checks. The PC can see clients that contacted it. It cannot inspect the plugin list of every phone, browser or account.
+Open **Connections**. Both sections refresh while the window is open and when you return from setup. **Refresh status** also runs a check on demand. A recent contact time and a successful tool call are different checks. The PC can see clients that contacted it. It cannot inspect the plugin list of every phone, browser or account.
 
-**Change audit access** opens the editor. Browse to your template, source folder and separate output folder, or choose to proceed without files. Use **Save audit access** to apply your choice or **Cancel** to keep the previous one. Reconnect any session that lost access when you changed these settings. **Repair connection** rechecks the local marketplace entry. For the browser, use **Reconnect ChatGPT** after contact is lost.
+**Change audit access** opens the editor. Browse to your template, source folder and separate output folder, or choose to proceed without files. Use **Save audit access** to apply your choice or **Cancel** to keep the previous one. Reconnect any session that lost access when you changed these settings. **Repair connection** rechecks the local marketplace entry. For a remembered account, use **Reconnect ChatGPT** after contact is lost.
 
 | What you see | Next step |
 |---|---|
 | **No access granted** | Review permissions before choosing **Allow app access**. |
-| **Chat session off** | Choose **Start ChatGPT session** to open a fresh tab. |
+| **Chat session off** | Choose **Connect ChatGPT** and check the account shown. |
 | **Waiting for the browser tab** | Check sign-in, keep the tab active and allow local network access for the expected site. If setup was interrupted, choose **Reopen chat tab** and connect again. The earlier link stops working. |
 | **Browser connected recently** | The tab contacted this PC within 90 seconds. Try the version and modes request in a regular chat. |
 | Only **Get It Taxed** appears in a regular chat | Check that you have the private plugin owner's account and workspace. Look specifically for **Get It Taxed Chat**. A local repair cannot add it to another account. |
@@ -88,8 +90,8 @@ After an application update, Get It Taxed refreshes its managed local plugin fil
 
 ## Disconnect or stop work
 
-- **Stop chat session** ends access through the browser. The approved local plugin and active work remain available. Closing a chat alone leaves this separate browser session open.
-- **Disconnect** revokes both connections. Remove the plugin in your client too if you no longer want it listed. Changing the Get It Taxed learning user or organization also retires the app-control grant. Connect again for the new owner.
+- **Pause** blocks new ChatGPT requests until you choose **Resume**. **Disconnect ChatGPT** removes that approval and leaves local Codex available.
+- **Disconnect all** revokes both connections. Remove the plugin in your client too if you no longer want it listed. Changing the Get It Taxed learning user or organization also retires the app-control grant. Connect again for the new owner.
 - **Emergency stop** revokes access and requests cancellation of active work, including audits and workspace analysis. The app also tries supported cancellation for busy managed models, background learning and provisioning. Some work may finish before cancellation takes effect.
 
 These actions cannot recall data already shared. Check **Audit history** before retrying an interrupted action. Saved reports remain on the PC.

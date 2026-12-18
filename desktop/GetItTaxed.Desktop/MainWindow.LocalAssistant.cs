@@ -4,7 +4,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -15,7 +14,7 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
-    private bool assistantOpen;
+    private ConnectionsView connections = null!;
 
     private static JsonObject AssistantSelection(string template, string source, string output, string plan, string otherFolders)
     {
@@ -121,20 +120,12 @@ public partial class MainWindow
 
     private const string DefaultChatSite = "https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site";
     private const string AccountSetupMessage = "Create my private Get It Taxed Chat plugin from https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/tree/main/chatgpt. Follow SETUP.md, verify its connection and give me its Site URL.";
-    private static bool IsChatSite(string origin) => Regex.IsMatch(origin,
-        @"\Ahttps://get-it-taxed-chat(?:-[0-9]{1,45})?\.[a-z0-9]{1,63}\.chatgpt\.site\z");
+    private static bool IsChatSite(string origin) => ChatHandoff.IsSite(origin);
 
-    // The browser receives a temporary credential in the fragment. Validate the
-    // entire string before passing it to Windows. Never save or display it.
-    private static bool IsChatSessionLink(string value, string origin = DefaultChatSite)
-    {
-        if (!IsChatSite(origin)) return false;
-        string prefix = origin + "/#bridge=";
-        if (!value.StartsWith(prefix, StringComparison.Ordinal) || value.Length > prefix.Length + 49) return false;
-        var match = Regex.Match(value[prefix.Length..], @"\A([1-9][0-9]{3,4})\.[A-Za-z0-9_-]{43}\z");
-        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.None,
-            CultureInfo.InvariantCulture, out int port) && port is >= 1024 and <= 65535;
-    }
+    // Check the whole credential-bearing fragment against the approved origin
+    // before navigation. Never save, display or include this URL in an error.
+    private static bool IsChatSessionLink(string value, string origin = DefaultChatSite) =>
+        ChatHandoff.Parse(value)?.Origin == origin;
 
     private static void OpenChatTab(string link) =>
         Process.Start(new ProcessStartInfo(link) { UseShellExecute = true })?.Dispose();
@@ -169,6 +160,10 @@ public partial class MainWindow
         "assistant.chat.start" => RequestAsync("assistant.chat.start", parameters),
         "assistant.chat.status" => RequestAsync("assistant.chat.status"),
         "assistant.chat.stop" => RequestAsync("assistant.chat.stop"),
+        "assistant.chat.configure" => RequestAsync("assistant.chat.configure", parameters),
+        "assistant.chat.pause" => RequestAsync("assistant.chat.pause"),
+        "assistant.chat.resume" => RequestAsync("assistant.chat.resume"),
+        "assistant.chat.restore" => RequestAsync("assistant.chat.restore"),
         "assistant.pair" => RequestAsync("assistant.pair", parameters),
         "assistant.repair" => RequestAsync("assistant.repair", parameters),
         "assistant.export" => RequestAsync("assistant.export"),
@@ -177,47 +172,59 @@ public partial class MainWindow
         _ => throw new UserInputException("Choose a supported connection action.")
     };
 
-    private void OpenLocalAssistant_Click(object sender, RoutedEventArgs args)
+    private void InitializeConnections()
     {
-        if (assistantOpen || closing || !ready) return;
-        assistantOpen = true;
-        RefreshAuditAvailability();
-        try
+        connections = new ConnectionsView(this, null, false, RequestAssistantAsync, OpenAssistantSetup);
+        ConnectionsHost.Content = connections;
+        if (installationProbe) return;
+        Activated += async (_, _) =>
         {
-            var selection = AssistantPairingSelection(TemplatePath.Text, SourcePath.Text, OutputPath.Text,
-                PlanPath.Text, WsText(extraSourceFolders), out string explanation);
-            new AssistantDialog(this, selection, FirstRowHeadings.IsChecked == true,
-                RequestAssistantAsync, OpenAssistantSetup, explanation: explanation).ShowDialog();
-        }
-        catch (Exception ex) when (IsUiException(ex)) { ShowNotice(UserMessage(ex), error: true); }
-        finally { assistantOpen = false; RefreshAuditAvailability(); }
+            if (ready && !connecting && !closing && requiredVersion is null && !checkingPublisher) await connections.CheckAsync();
+        };
+        Closed += (_, _) => connections.Shutdown();
     }
 
-    private sealed class AssistantDialog : Window
+    private async void OpenLocalAssistant_Click(object sender, RoutedEventArgs args) => await OpenConnectionsAsync();
+
+    internal async Task OpenConnectionsAsync()
+    {
+        if (closing || applyingMandatoryUpdate || !VisualShell.IsEnabled || UpdateCurtain.Visibility == Visibility.Visible) return;
+        await ChoosePageAsync("Connections");
+        FinishPageChoice();
+    }
+
+    internal async Task PauseChatAsync()
+    {
+        if (closing || !ready) return;
+        await connections.PauseAsync();
+    }
+
+    private sealed partial class ConnectionsView : StackPanel
     {
         private readonly MainWindow host;
         private readonly Func<string, JsonObject, Task<JsonObject>> request;
         private readonly Func<JsonObject, string> open;
         private readonly Action<string> openTab;
-        private readonly Func<string, bool> confirmSite;
+        private readonly Func<string, bool>? confirmSite;
+        private readonly CheckBox confirmOwner;
         private readonly Func<string, string> revealPackage;
-        private readonly JsonObject? initialSelection;
-        private readonly bool initialHeadings;
+        private JsonObject? initialSelection;
+        private bool initialHeadings, selectionLoaded;
         private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(4) };
         private readonly TextBlock title, detail, note, access, config, feedback, selectionWarning,
             cacheNotice, chatState, localState, chatHint, consentTitle;
-        private readonly StackPanel chat, local, consent, fileEditor;
-        internal readonly Expander Account;
+        private readonly StackPanel chat, local, consent, fileEditor, siteEditor;
+        internal readonly Expander Account, Browser;
         internal readonly TextBox SiteOrigin;
-        private readonly TextBlock siteLabel;
+        private readonly TextBlock siteLabel, selectionNote;
         private bool siteEdited;
-        private readonly Expander advanced;
+        internal readonly Expander Advanced;
         private readonly Button reveal, copy;
         internal readonly Button Connect, Setup, Refresh, Repair, Export, Revoke, Stop, ChatStart, ChatStop,
             ChangeFiles, CancelFiles;
         internal readonly CheckBox WithoutFiles, ColumnHeadings;
         internal readonly TextBox TemplateField, Source, Output;
-        private bool replacingFiles;
+        private bool replacingFiles, recovering;
         private DateTimeOffset checkedAt;
         private JsonObject? chatStatus;
         internal string InstallationText => cacheNotice.Text;
@@ -232,59 +239,37 @@ public partial class MainWindow
         private int revision;
         private bool loaded, reading, changing, revoking, closed;
 
-        internal AssistantDialog(MainWindow host, JsonObject? selection, bool headings,
+        internal ConnectionsView(MainWindow host, JsonObject? selection, bool headings,
             Func<string, JsonObject, Task<JsonObject>> request, Func<JsonObject, string> open,
             Func<string, string>? revealPackage = null, string explanation = "", Action<string>? openTab = null,
-            Func<string, bool>? confirmSite = null)
+            Func<string, bool>? confirmSite = null, IChatAccountHost? embedded = null)
         {
             this.host = host;
             this.request = request;
             this.open = open;
+            account = embedded ?? new ChatAccountHost();
             this.openTab = openTab ?? OpenChatTab;
-            this.confirmSite = confirmSite ?? (origin => MessageBox.Show(this,
-                $"Only approve a Site you created and verified in your own ChatGPT account.\n\n{origin}\n\n" +
-                "This Site can control the app and read private audit results. Allow it for this session?",
-                "Confirm access for your Site", MessageBoxButton.YesNo, MessageBoxImage.Warning,
-                MessageBoxResult.No) == MessageBoxResult.Yes);
+            this.confirmSite = confirmSite;
             this.revealPackage = revealPackage ?? RevealPackage;
             initialSelection = selection;
             initialHeadings = headings;
-            Title = "Connect to ChatGPT";
-            Owner = host;
-            ShowInTaskbar = false;
-            WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            Width = Math.Min(1000, SystemParameters.WorkArea.Width);
-            Height = Math.Min(705, SystemParameters.WorkArea.Height);
-            Background = host.BrushFor(host.Palette.Background);
-            Foreground = host.BrushFor(host.Palette.Text);
-            FontFamily = host.FontFamily;
-            FontSize = host.FontSize;
-            FlowDirection = host.FlowDirection;
-            var shell = new DockPanel { Margin = new Thickness(14) };
-            Content = shell;
-            var footer = new StackPanel();
-            DockPanel.SetDock(footer, Dock.Bottom);
-            shell.Children.Add(footer);
-            feedback = WsLabel(footer, "");
-            AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
-            var safety = WsRow(footer);
-            Revoke = Action(safety, "Disconnect", "assistant.disconnect");
-            Stop = Action(safety, "Emergency stop", "assistant.stop");
-            Stop.ToolTip = "Revoke access and request cancellation of active work on this PC.";
-            safety.Children.Add(new Button { Content = "Close", IsCancel = true, Margin = new Thickness(0, 4, 0, 0) });
-            var body = new StackPanel();
-            shell.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            title = WsLabel(body, "Checking access on this PC…", 22);
-            AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
-            detail = WsLabel(body, "");
-            access = WsLabel(body, "");
-            selectionWarning = WsLabel(body, "");
-            AutomationProperties.SetLiveSetting(selectionWarning, AutomationLiveSetting.Polite);
+            var body = this;
             var controls = WsRow(body);
             Refresh = Action(controls, "Refresh status", "assistant.status");
             ChangeFiles = new Button { Content = "Change audit access", Margin = new Thickness(0, 4, 8, 4) };
             ChangeFiles.Click += (_, _) => EditFiles(true);
             controls.Children.Add(ChangeFiles);
+            Revoke = Action(controls, "Disconnect all", "assistant.disconnect");
+            Revoke.ToolTip = "Revoke access to this PC for ChatGPT and local clients.";
+            Stop = Action(controls, "Emergency stop", "assistant.stop");
+            Stop.ToolTip = "Revoke access and request cancellation of active work on this PC.";
+            feedback = WsLabel(body, "");
+            AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite);
+            title = WsLabel(body, "Checking access on this PC…", 16);
+            AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
+            access = WsLabel(body, "");
+            selectionWarning = WsLabel(body, "");
+            AutomationProperties.SetLiveSetting(selectionWarning, AutomationLiveSetting.Polite);
             consent = WsCard(body);
             consentTitle = WsLabel(consent, "Allow access on this PC", 18);
             WsLabel(consent, "Approving lets the assistant operate the app, use future registered features, edit settings and work with files. It can share private financial data, results, history and workspace content with ChatGPT.");
@@ -294,6 +279,19 @@ public partial class MainWindow
             consent.Children.Add(WithoutFiles);
             fileEditor = new StackPanel();
             consent.Children.Add(fileEditor);
+            var useSelection = new Button { Content = "Use files from Template audit", Margin = new Thickness(0, 4, 8, 4) };
+            useSelection.Click += (_, _) =>
+            {
+                var selected = CurrentFiles(out string warning);
+                if (selected is null)
+                {
+                    feedback.Text = warning.Length > 0 ? warning : "Choose the files in Template audit first.";
+                    return;
+                }
+                SetPaths(selected, host.FirstRowHeadings.IsChecked == true);
+                feedback.Text = "Review these paths before saving access.";
+            };
+            WsRow(fileEditor).Children.Add(useSelection);
             TemplateField = PathField("Template workbook", workbook: true);
             Source = PathField("Source folder");
             Output = PathField("Output folder");
@@ -303,7 +301,8 @@ public partial class MainWindow
             WithoutFiles.Checked += (_, _) => WsVisible(fileEditor, false);
             WithoutFiles.Unchecked += (_, _) => { WsVisible(fileEditor, true); ShowStep(TemplateField); };
             SetPaths(selection, headings);
-            if (explanation.Length > 0) WsLabel(consent, explanation);
+            selectionNote = WsLabel(consent, explanation);
+            WsVisible(selectionNote, explanation.Length > 0);
             WsLabel(consent, "Skipping files removes audit path access. Private sharing stays on. Changing access replaces the connection and may require reconnecting. Disconnect cannot recall data already shared.");
             var grantActions = WsRow(consent);
             Connect = Action(grantActions, "Allow app access", "assistant.pair", primary: true);
@@ -331,16 +330,29 @@ public partial class MainWindow
             routes.SizeChanged += (_, _) => ArrangeRoutes();
             ((Border)chat.Parent).IsVisibleChanged += (_, _) => ArrangeRoutes();
             ArrangeRoutes();
-            WsLabel(chat, "Regular ChatGPT", 19);
+            WsLabel(chat, "ChatGPT", 19);
             chatState = WsLabel(chat, "");
             AutomationProperties.SetLiveSetting(chatState, AutomationLiveSetting.Polite);
-            WsLabel(chat, "The default Site is private to the publisher. Use your own verified Site for another account. The signed-in account can control this app and receive private audit data.");
-            siteLabel = WsLabel(chat, "Selected Site · " + DefaultChatSite);
+            UseTray = new CheckBox { Content = "Keep running in the system tray when I close the window. Choose Exit in the tray to quit.",
+                ContentTemplate = (DataTemplate)host.FindResource("WrappedOption"), IsChecked = host.SuggestTrayOnFirstConnection };
+            chat.Children.Add(UseTray);
+            var mainActions = WsRow(chat);
+            LinkChat = Action(mainActions, "Connect ChatGPT", "link", primary: true);
+            Pause = Action(mainActions, "Pause", "assistant.chat.pause");
+            ChatStop = Action(mainActions, "Disconnect ChatGPT", "assistant.chat.stop");
+            ChatStop.ToolTip = "End ChatGPT access and forget this account. Local Codex access is unchanged.";
+            chatHint = WsLabel(chat, "");
+            var browser = OptionalSection(chat, "Use a browser session", out Browser);
+            Browser.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+
+            var sitePanel = OptionalSection(chat, "Choose another account", out Account);
+            Account.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            siteLabel = WsLabel(sitePanel, "Selected Site · " + DefaultChatSite);
+            var accountPanel = siteEditor = new StackPanel();
+            sitePanel.Children.Add(accountPanel);
+            WsLabel(accountPanel, "The default Site is private to its publisher. For another account, use a Site you created and verified.");
             siteLabel.FlowDirection = FlowDirection.LeftToRight;
             siteLabel.FontWeight = FontWeights.SemiBold;
-            var accountPanel = new StackPanel();
-            Account = new Expander { Header = "Set up another account", Content = accountPanel };
-            chat.Children.Add(Account);
             WsLabel(accountPanel, "Paste the setup message into ChatGPT on your account. Verify the Site you create before using it. Availability depends on your account and client.");
             var copySetup = new Button { Content = "Copy setup message", Margin = new Thickness(0, 4, 8, 4) };
             copySetup.Click += (_, _) =>
@@ -359,20 +371,28 @@ public partial class MainWindow
             SiteOrigin = new TextBox { Text = DefaultChatSite, FlowDirection = FlowDirection.LeftToRight,
                 TextWrapping = TextWrapping.Wrap, MaxLength = 180 };
             WsField(accountPanel, "Your verified HTTPS Site URL without a path", SiteOrigin);
+            confirmOwner = new CheckBox
+            {
+                Content = "I verified the Site above in my account and allow it to control this app and receive private audit data.",
+                ContentTemplate = (DataTemplate)host.FindResource("WrappedOption")
+            };
+            accountPanel.Children.Add(confirmOwner);
+            WsVisible(confirmOwner, false);
             SiteOrigin.TextChanged += (_, _) =>
             {
                 siteEdited = true;
+                confirmOwner.IsChecked = false;
+                WsVisible(confirmOwner, SiteOrigin.Text != DefaultChatSite);
                 UpdateSiteLabel();
             };
             var reset = new Button { Content = "Use publisher Site", Margin = new Thickness(0, 4, 8, 4) };
             reset.Click += (_, _) => { SiteOrigin.Text = DefaultChatSite; ShowStep(SiteOrigin); };
             WsRow(accountPanel).Children.Add(reset);
-            var chatActions = WsRow(chat);
-            ChatStart = Action(chatActions, "Start ChatGPT session", "assistant.chat.start", primary: true);
-            ChatStop = Action(chatActions, "Stop chat session", "assistant.chat.stop");
-            ChatStop.ToolTip = "End browser access only. Local access and running tasks are unaffected.";
-            chatHint = WsLabel(chat, "");
-            WsLabel(chat, "Keep this PC awake with the app and tab open. Sessions end after 15 minutes without a tool call or 4 hours in total.");
+            var chatActions = WsRow(browser);
+            ChatStart = Action(chatActions, "Open temporary tab", "assistant.chat.start");
+            tabHint = WsLabel(browser, "");
+            accountPanelHost = WsCard(body);
+            accountPanelHost.Children.Add(account.View);
             WsLabel(local, "Codex on this PC", 19);
             localState = WsLabel(local, "");
             AutomationProperties.SetLiveSetting(localState, AutomationLiveSetting.Polite);
@@ -383,27 +403,75 @@ public partial class MainWindow
             Repair = Action(localActions, "Repair connection", "assistant.repair");
             Repair.ToolTip = "Restore the local plugin, then check its registration and installed copy. Browser sessions are separate.";
             note = WsLabel(local, "");
-            Export = Action(WsRow(local), "Export plugin ZIP", "assistant.export");
+
             var tools = new StackPanel();
-            advanced = new Expander { Header = "Advanced local MCP connection", Content = tools, Margin = new Thickness(0, 8, 0, 10) };
-            local.Children.Add(advanced);
+            Advanced = new Expander { Header = "Advanced local MCP connection", Content = tools, Margin = new Thickness(0, 8, 0, 10) };
+            local.Children.Add(Advanced);
+            Export = Action(WsRow(tools), "Export plugin ZIP", "assistant.export");
             WsLabel(tools, "Only use this configuration with trusted local clients. Anyone using this connection gets the same access. Keep it private, including your clipboard history.");
             config = WsLabel(tools, "");
             config.FlowDirection = FlowDirection.LeftToRight;
             var actions = WsRow(tools);
             reveal = Action(actions, "Open config folder", "reveal");
             copy = Action(actions, "Copy MCP configuration", "copy");
-            WsLabel(body, "Disconnect revokes both connections. Emergency stop also requests cancellation of active work. GitHub changes need a separate connection.");
-            host.ApplyVisualTree(shell);
+            BuildPreferences(body);
+            detail = WsLabel(body, "");
+            account.Changed += AccountChanged;
             Render();
-            Loaded += (_, _) => { Pending = ReadAsync(); poll.Start(); };
-            Activated += async (_, _) => { if (IsLoaded && poll.IsEnabled) await ReadAsync(); };
             poll.Tick += async (_, _) =>
             {
-                if (reading || changing) Render(); // Do not keep a stale success while the engine is busy.
+                if (host.closing || !host.ready) { Offline(); return; }
+                if (reading || changing) Render();
                 else await ReadAsync();
             };
-            Closed += (_, _) => { closed = true; revision++; poll.Stop(); };
+        }
+
+        private JsonObject? CurrentFiles(out string warning) =>
+            AssistantPairingSelection(host.TemplatePath.Text, host.SourcePath.Text,
+                host.OutputPath.Text, host.PlanPath.Text, WsText(host.extraSourceFolders), out warning);
+
+        internal async Task OnVisitAsync()
+        {
+            if (!selectionLoaded)
+            {
+                selectionLoaded = true;
+                initialSelection = CurrentFiles(out string explanation);
+                initialHeadings = host.FirstRowHeadings.IsChecked == true;
+                SetPaths(initialSelection, initialHeadings);
+                selectionNote.Text = explanation;
+                WsVisible(selectionNote, explanation.Length > 0);
+            }
+            await CheckAsync();
+        }
+
+        internal Task CheckAsync()
+        {
+            if (closed || !host.ready || host.closing) return Task.CompletedTask;
+            if (!poll.IsEnabled) poll.Start();
+            if (reading || changing) return Pending;
+            return Pending = ReadAsync();
+        }
+
+        internal void Offline()
+        {
+            poll.Stop();
+            revision++;
+            loaded = changing = revoking = false;
+            chatStatus = null;
+            StopHost(false);
+            restorePending = true;
+            Render();
+            host.AssistantSummary.Text = "Status unavailable";
+            title.Text = "Reconnect to the audit engine to manage access.";
+        }
+
+        internal void Shutdown()
+        {
+            closed = true;
+            revision++;
+            poll.Stop();
+            account.Changed -= AccountChanged;
+            account.Dispose();
         }
 
         private Button Action(Panel panel, string label, string method, bool primary = false)
@@ -411,14 +479,18 @@ public partial class MainWindow
             var button = new Button { Content = label, Margin = new Thickness(0, 4, 8, 4),
                 ContentTemplate = (DataTemplate)host.FindResource("WrappedOption") };
             if (primary) button.Style = (Style)host.FindResource("PrimaryButton");
-            button.Click += (_, _) => Pending = method == "assistant.status" ? ReadAsync(manual: true) : RunAsync(method);
+            button.Click += (_, _) =>
+            {
+                string command = method == "link" && chatStatus.Flag("remembered") ? "assistant.chat.resume" : method;
+                Pending = command == "assistant.status" ? ReadAsync(manual: true) : RunAsync(command);
+            };
             panel.Children.Add(button);
             return button;
         }
 
         private static void ShowStep(FrameworkElement element)
         {
-            if (!element.IsLoaded) return;
+            if (!element.IsLoaded || !element.IsVisible) return;
             element.Focus();
             element.BringIntoView();
         }
@@ -428,8 +500,10 @@ public partial class MainWindow
             string active = chatStatus.Text("site_origin");
             string selected = IsChatSite(SiteOrigin.Text) ? "Selected Site · " + SiteOrigin.Text
                 : "Enter a valid Get It Taxed Chat Site URL.";
-            siteLabel.Text = chatStatus.Flag("active") && IsChatSite(active) && active != SiteOrigin.Text
-                ? "Current session · " + active + "\n" + selected : selected;
+            siteLabel.Text = chatStatus.Flag("remembered") && IsChatSite(active)
+                ? "Approved Site · " + active + "\nDisconnect ChatGPT before changing accounts."
+                : chatStatus.Flag("active") && IsChatSite(active) && active != SiteOrigin.Text
+                    ? "Current session · " + active + "\n" + selected : selected;
         }
 
         private TextBox PathField(string label, bool workbook = false)
@@ -454,12 +528,12 @@ public partial class MainWindow
                     if (workbook)
                     {
                         var picker = new OpenFileDialog { Title = label, Filter = "Excel workbooks|*.xlsx;*.xlsm;*.xltx", CheckFileExists = true };
-                        if (picker.ShowDialog(this) == true) box.Text = picker.FileName;
+                        if (picker.ShowDialog(host) == true) box.Text = picker.FileName;
                     }
                     else
                     {
                         var picker = new OpenFolderDialog { Title = label };
-                        if (picker.ShowDialog(this) == true) box.Text = picker.FolderName;
+                        if (picker.ShowDialog(host) == true) box.Text = picker.FolderName;
                     }
                     ShowStep(box);
                 }
@@ -538,7 +612,7 @@ public partial class MainWindow
         private void Render()
         {
             bool linked = status.Flag("connected");
-            bool available = loaded && !changing;
+            bool available = loaded && !changing && host.ready;
             bool repair = linked && status.Text("state") == "repair";
             bool market = linked && status.Flag("marketplace") && !repair;
             bool stale = !loaded || (DateTimeOffset.UtcNow - checkedAt).TotalSeconds > 12;
@@ -574,25 +648,15 @@ public partial class MainWindow
                 : localContact && localVerified ? "The local tool responded. Regular ChatGPT uses its own session."
                 : "In a local Codex chat, select Get It Taxed and ask it to list audit modes using audit.modes.";
             WsVisible((Border)consent.Parent, loaded && ((!market && !repair) || replacingFiles));
-            WsVisible((Border)chat.Parent, ChatAllowed);
+            WsVisible((Border)chat.Parent, ChatAllowed && !replacingFiles);
+            WsVisible((Border)local.Parent, linked && !replacingFiles);
+            WsVisible(title, !linked || !loaded);
+            WsVisible(Revoke, linked || !loaded || changing);
+            localState.Foreground = host.BrushFor(repair ? host.Palette.Warning :
+                localContact && localVerified ? host.Palette.Good : host.Palette.Text);
+
             UpdateSiteLabel();
-            bool chatActive = chatStatus.Flag("active");
-            bool tabContact = false, tabVerified = false;
-            chatState.Text = stale || chatStatus is null ? "Chat status unavailable. Checking again…"
-                : !chatActive ? "Chat session off" : Evidence(chatStatus, true, out tabContact, out tabVerified);
-            bool lost = !stale && chatActive && !tabContact && chatStatus.Text("last_contact_utc").Length > 0;
-            chatHint.Text = stale || chatStatus is null ? "Refresh status or disconnect to revoke access."
-                : lost ? "Browser contact lost. Check the tab on this PC or reconnect to replace the old session."
-                : chatActive && !tabContact ? "Allow the tab to connect to this PC. If sign-in interrupted setup, reopen the chat tab."
-                : tabVerified ? "A request succeeded through the browser. Keep the tab open for further requests."
-                : "In a supported web, desktop or mobile chat, select Get It Taxed Chat on the same account. Ask it to list audit modes using audit.modes.";
-            Caption(ChatStart, lost ? "Reconnect ChatGPT" : chatActive ? "Reopen chat tab" : "Start ChatGPT session");
-            ChatStart.ToolTip = chatActive ? "Invalidate the old session and open a fresh tab in your default browser."
-                : "Open the private account connection in your default browser.";
-            ChatStart.IsEnabled = available && ChatAllowed && chatStatus is not null && !replacingFiles;
-            Account.IsEnabled = !changing;
-            WsVisible(ChatStop, chatActive || chatStatus is null);
-            ChatStop.IsEnabled = !changing && ChatAllowed;
+            RenderChat(available, stale, localContact);
             WsVisible(ChangeFiles, (market || repair) && !replacingFiles);
             ChangeFiles.IsEnabled = available;
             consentTitle.Text = replacingFiles ? "Change audit access" : "Allow access on this PC";
@@ -602,25 +666,36 @@ public partial class MainWindow
             WsVisible(Setup, market);
             WsVisible(Repair, market || repair);
             WsVisible(Export, linked);
-            WsVisible(advanced, market);
+            WsVisible(Advanced, linked);
+            WsVisible(reveal, market);
+            WsVisible(copy, market);
+            if (!recovering && linked && !market) Advanced.IsExpanded = true;
+            if (recovering && (!linked || market)) Advanced.IsExpanded = false;
+            recovering = linked && !market;
             config.Text = AssistantConfigPath(status);
             if (config.Text.Length == 0) config.Text = "Repair the connection to restore the configuration.";
             Connect.IsEnabled = Setup.IsEnabled = Repair.IsEnabled = Export.IsEnabled = available;
             reveal.IsEnabled = copy.IsEnabled = available && AssistantConfigPath(status).Length > 0;
-            Refresh.IsEnabled = !reading && !changing;
+            Refresh.IsEnabled = host.ready && !reading && !changing;
             // Do not disable rescue actions during polling, setup or active audits.
-            Revoke.IsEnabled = !revoking && (linked || !loaded || changing);
-            Stop.IsEnabled = !revoking;
+            Revoke.IsEnabled = host.ready && !revoking && (linked || !loaded || changing);
+            Stop.IsEnabled = host.ready && !revoking;
+            RenderPreferences(available);
         }
 
         private async Task ReadChatAsync(int current)
         {
-            if (!ChatAllowed) { chatStatus = null; return; }
+            if (!ChatAllowed)
+            {
+                chatStatus = null;
+                if (attached) StopHost(true);
+                return;
+            }
             try
             {
                 var response = await request("assistant.chat.status", new());
                 if (closed || current != revision) return;
-                chatStatus = response;
+                AcceptChatStatus(response);
                 string origin = response.Text("site_origin", DefaultChatSite);
                 if (!siteEdited && IsChatSite(origin) && SiteOrigin.Text != origin)
                 {
@@ -650,8 +725,15 @@ public partial class MainWindow
                 await ReadChatAsync(current);
                 if (closed || current != revision) return;
                 checkedAt = DateTimeOffset.UtcNow;
-                if (manual) feedback.Text = ChatAllowed && chatStatus is null ? "Local access checked. Browser status unavailable."
-                    : "Checked desktop access, installed files and recent connection activity.";
+                if (manual) feedback.Text = ChatAllowed && chatStatus is null ? "Local access checked. ChatGPT status unavailable."
+                    : "Checked access, installed files and recent activity.";
+                if (restorePending && ChatAllowed && chatStatus is not null && host.requiredVersion is null && !host.checkingPublisher)
+                {
+                    restorePending = false;
+                    if (chatStatus.Flag("remembered") && chatStatus.Flag("auto_reconnect") &&
+                        !chatStatus.Flag("paused") && !chatStatus.Flag("expired"))
+                        await RunAsync("assistant.chat.restore");
+                }
             }
             catch (Exception ex) when (IsUiException(ex))
             {
@@ -668,82 +750,30 @@ public partial class MainWindow
             }
         }
 
-        private async Task StartChatAsync(int current)
-        {
-            string origin = SiteOrigin.Text;
-            if (!IsChatSite(origin))
-            {
-                Account.IsExpanded = true;
-                feedback.Text = "Enter the exact HTTPS Site URL with no path, link fragment or extra text.";
-                return;
-            }
-            var parameters = new JsonObject { ["confirmed"] = true };
-            if (origin != DefaultChatSite)
-            {
-                if (!confirmSite(origin))
-                {
-                    feedback.Text = "Site access was not approved. The current session is unchanged.";
-                    return;
-                }
-                if (closed || current != revision) return;
-                parameters["site_origin"] = origin;
-            }
-            var response = await request("assistant.chat.start", parameters);
-            if (closed || current != revision) return;
-            chatStatus = new() { ["active"] = response.Flag("active"), ["site_origin"] = origin };
-            string link = response.Text("url");
-            response.Remove("url");
-            try
-            {
-                if (!chatStatus.Flag("active") || !IsChatSessionLink(link, origin))
-                    throw new UserInputException("Invalid browser handoff.");
-                openTab(link);
-                siteEdited = false;
-                Account.IsExpanded = false;
-                feedback.Text = "Check your default browser. If asked, allow this site to connect to the app on this PC.";
-            }
-            catch (Exception ex) when (IsUiException(ex) || ex is System.Security.SecurityException or NotSupportedException)
-            {
-                // Shell exceptions can include the full launch URL.
-                await request("assistant.chat.stop", new());
-                if (closed || current != revision) return;
-                chatStatus = new();
-                feedback.Text = "Could not open a verified chat tab. Check your default browser and start a new session.";
-            }
-        }
-
         private async Task RunAsync(string method)
         {
             bool rescue = method is "assistant.disconnect" or "assistant.stop";
-            bool chatAction = method is "assistant.chat.start" or "assistant.chat.stop";
-            if (closed || revoking || (changing && !rescue)) return;
+            bool chatAction = method == "link" || method.StartsWith("assistant.chat.", StringComparison.Ordinal);
+            bool stoppingChat = method is "assistant.chat.pause" or "assistant.chat.stop";
+            if (closed || revoking || (changing && !rescue && !stoppingChat)) return;
             int current = ++revision;
             bool editing = replacingFiles;
             FrameworkElement? next = null;
             changing = true;
             revoking = rescue;
             Render();
+            WsVisible(feedback, true);
             feedback.Text = rescue ? "Revoking access…" : chatAction ? "Updating chat session…"
                 : method == "assistant.repair" ? "Restoring the local plugin and checking registration…"
                 : method == "assistant.pair" ? "Checking and saving access…" : "Checking local setup…";
             try
             {
-                if (method == "assistant.chat.start")
+                if (chatAction)
                 {
-                    await StartChatAsync(current);
-                    next = IsChatSite(SiteOrigin.Text) ? ChatStart : SiteOrigin;
+                    await ChangeChatAsync(method, current);
                     return;
                 }
-                if (method == "assistant.chat.stop")
-                {
-                    var stopped = await request(method, new());
-                    if (closed || current != revision) return;
-                    chatStatus = stopped;
-                    feedback.Text = stopped.Flag("active") ? "Check chat status and try stopping again."
-                        : "Chat session stopped. Local access is unchanged.";
-                    next = ChatStart;
-                    return;
-                }
+                if (rescue) StopHost(true);
                 var args = method switch
                 {
                     "assistant.pair" => Grant(),
@@ -751,8 +781,18 @@ public partial class MainWindow
                     _ => new JsonObject()
                 };
                 var response = await request(method is "open" or "copy" or "reveal" ? "assistant.status" : method, args);
-                if (rescue || method == "assistant.pair") host.ClearAssistantResult();
                 if (closed || revision != current) return;
+                if (rescue || method == "assistant.pair")
+                {
+                    host.ClearAssistantResult();
+                    // A no-op edit can keep the same grant and listener.
+                    // ReadChatAsync handles a genuinely replaced grant.
+                    confirmOwner.IsChecked = false;
+                    preferenceDraft = false;
+                    preferenceFeedback.Text = "";
+                    siteEdited = false;
+                    restorePending = false;
+                }
                 if (method == "assistant.repair")
                 {
                     response = await request("assistant.status", new());
@@ -765,13 +805,14 @@ public partial class MainWindow
                     if (method != "assistant.repair") replacingFiles = false;
                     await ReadChatAsync(current);
                     if (closed || current != revision) return;
+                    if (method == "assistant.pair" && !chatStatus.Flag("remembered")) StopHost(true);
                     checkedAt = DateTimeOffset.UtcNow;
                 }
                 bool repaired = status.Flag("marketplace") && status.Text("state") != "repair";
                 bool warning = status.Text("selection_warning").Length > 0;
                 next = method switch
                 {
-                    "assistant.pair" => warning ? ChangeFiles : ChatAllowed && chatStatus is not null ? ChatStart : Refresh,
+                    "assistant.pair" => warning ? ChangeFiles : ChatAllowed && chatStatus is not null ? LinkChat : Refresh,
                     "assistant.repair" => repaired ? Setup : Export,
                     "assistant.disconnect" or "assistant.stop" => WithoutFiles,
                     _ => null
@@ -781,7 +822,7 @@ public partial class MainWindow
                     "assistant.pair" when warning => "Connected without files. Use Change audit access to choose available paths.",
                     "assistant.pair" when editing => (status.Text("template_path").Length > 0
                         ? "Audit paths saved." : "Access saved without audit files.") + " Check both connections below.",
-                    "assistant.pair" => "Access approved. Choose Regular ChatGPT or Codex on this PC.",
+                    "assistant.pair" => "Access approved. Choose Connect ChatGPT or Open Codex setup.",
                     "open" when status.Flag("marketplace") && status.Text("state") != "repair" => open(status),
                     "open" => "Plugin setup needs attention. Review the recovery options.",
                     "assistant.repair" when !repaired => "Local registration could not be verified. Export the ZIP or check the personal marketplace.",
@@ -801,8 +842,9 @@ public partial class MainWindow
                     if (chatAction) chatStatus = null;
                     if (method == "assistant.pair")
                         next = new[] { TemplateField, Source, Output }.FirstOrDefault(box => string.IsNullOrWhiteSpace(box.Text)) ?? TemplateField;
-                    if (method == "assistant.repair") next = Export;
-                    feedback.Text = chatAction ? "Chat session could not be updated. Refresh status or disconnect to revoke access."
+                    if (method == "assistant.repair") { Advanced.IsExpanded = true; next = Export; }
+                    if (method == "assistant.chat.configure") preferenceFeedback.Text = "Could not save your preferences. Check access and try again.";
+                    feedback.Text = chatAction ? "ChatGPT could not be updated. Refresh status or disconnect to revoke access."
                         : host.UserMessage(ex) + (method == "assistant.repair" ? " Check local registration or export the ZIP." : "");
                 }
             }
