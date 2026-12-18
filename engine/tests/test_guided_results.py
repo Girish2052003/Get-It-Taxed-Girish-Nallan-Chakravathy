@@ -12,6 +12,14 @@ from getittaxed.guided_results import folder_name, delivery_rows, _overview
 
 
 class GuidedDelivery(unittest.TestCase):
+    def test_numeric_and_repair_failures_have_distinct_review_actions(self):
+        from getittaxed.guided_results import _outcome
+        for category, label, action in (("excel_precision", "Excel number limit", "exact source"),
+                                        ("repair_failed", "Repair failed", "earlier attempt")):
+            title, instruction = _outcome("unresolved", None, "", category, False)
+            self.assertEqual(label, title)
+            self.assertIn(action, instruction)
+
     def wait(self, app, run):
         deadline = time.monotonic() + 90
         while run in app.active and time.monotonic() < deadline:

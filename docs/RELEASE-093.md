@@ -3,9 +3,12 @@
 ## What changed
 
 - A blank spacer between a setting and its declared value no longer drops a supported row filter. If the selected value is unclear, the affected amount stays open for review.
+- A blank detail grid and its grouped summary can share one literal selection when their headings identify a single source table. Both sheets preserve the columns and use the same selected records.
+- Worksheets with several native Excel tables now share one data scan. A temporary local database holds the rows until the reader finishes the worksheet.
+- An unsupported formula or error beyond the last populated column outside a table now keeps its original cell address. The reader can index the remaining records and flag the affected field.
+- When a later repair fails, the affected cell retains an earlier warning about Excel's 15 significant digits. Rounding still requires a specific instruction.
 - Source grids compare potential totals using exact integer units. If an audit reaches its time limit, the app retains the last known stage and any available worksheet row count.
 - Chat reports why a workbook is unavailable. Resuming an audit invalidates the previous workbook listing when its publication changes. List results again before downloading the new copy.
-
 - In a supported grid, a total next to a row identifier now uses that identifier as a filter. Previously a row could receive the total for the whole table. A missing or ambiguous match stays visible for review.
 - A row total can also use an explicit field and text value from a settings table. For example, when the same reference appears in two regions, selecting West keeps the East amount out of the West total. A calculated heading that cannot apply a relevant setting stays open for review.
 - Local planning can read additional explicit calculations in column headings. The engine checks the original headings, inputs and operations before accepting a result.

@@ -88,6 +88,8 @@ jobs:
     - name: Exercise all bounded workbook cases in the three audit modes
       shell: bash
       run: python -B scripts/bounded_workbook_checks.py --frozen-commit "$GITHUB_SHA" --output artifacts/v06-requirements/bounded-workbook-checks.json
+    - name: Reopen multi-file totals with and without explicit rounding in all modes
+      run: python -B scripts/check_multifile_delivery.py
     - name: Exercise post-checkout randomized financial oracles in each execution mode
       run: python scripts/universal_acceptance.py --frozen-commit "$GITHUB_SHA" --output artifacts/v06-requirements/universal-acceptance.json
     - run: python -m getittaxed demo --data-dir artifacts/linux-demo

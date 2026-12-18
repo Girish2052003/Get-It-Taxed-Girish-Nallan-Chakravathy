@@ -38,3 +38,16 @@ The regression workbook has two rows for the same West identifier and an additio
 The solver reads the emitted equality predicates for three specific settings layouts. It checks each matched identifier's contribution for any region string and integer amount in cents. A negative control drops the region predicate and admits an out-of-scope contribution. The proof also compares the 601 decimal unit factors produced by the source grid reader against exact arithmetic for arbitrary integer coefficients and prior scaled sums. Unit tests check parsing against a separate rational oracle. These checks cover arithmetic and the stated layouts. They cannot establish the meaning of arbitrary user instructions, provider behavior or completion within a time limit.
 
 The transfer tests exercise the publication decision over 351 combinations of metadata. They also withdraw an old workbook, replace it under the same name, and change a digest during a read. A new publication must be listed again before transfer. Active, failed and demonstration runs return a safe next action when there is no transferable workbook.
+
+## Blank grids and multiple files
+
+The blank detail and summary sheets share one literal selection. The solver checks the two predicates emitted for this example against an arbitrary row and checks its contribution to a running group sum. Separate tests change the field, filter, scope, grouping, references and destination. They check that the verifier rejects the changes even without compiler metadata.
+
+Run these checks to compare the indexed data and reopen both copies of the saved reports.
+
+```sh
+PYTHONPATH=engine python -m unittest engine.tests.test_multitable_scan
+python -B scripts/check_multifile_delivery.py --files 31 --rows 1000
+```
+
+The reader test compares one data scan with separate scans on a sheet with native tables, totals, outside records and unavailable values. The multi-file test generates 31 independent workbooks. It checks every numeric input against the worksheet XML and compares output values with an independent sum in cents. A second population introduces a fraction of a cent that takes the total beyond Excel's precision. Without a rounding instruction, the count remains available and the sum and dependent formula cache stay empty. With explicit half-up rounding, the saved total must be 1,047,157.80 and the formula must yield 2,094,315.60 at the default size. Each scenario runs in all three modes with a scripted loopback provider.

@@ -436,10 +436,16 @@ def grid_tables(rows, sheet, fmt):
             extend(len(vals))
             unavailable = extra.get("unavailable_cells", {})
             if unavailable:
-                extra["unavailable_fields"] = {
-                    columns[wb.coordinates(loc)[1]-1]: {"cell": loc,
+                # Masking native tables can trim trailing nulls. A formula
+                # or error still occupies a column even without a cached value.
+                fields = {}
+                for loc, value in unavailable.items():
+                    column = wb.coordinates(loc)[1]
+                    if column > len(columns):
+                        extend(column)
+                    fields[columns[column - 1]] = {"cell": loc,
                         "category": "unsupported" if value.startswith("=") else "processing_failure", "detail": value}
-                    for loc, value in unavailable.items()}
+                extra["unavailable_fields"] = fields
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      (sheet is not None and bool(preamble)) or bool(meta.get("preamble_count")))

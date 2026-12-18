@@ -808,14 +808,20 @@ def _heading_tables(sheets, entries, inventory, original):
         if inline:
             intent["heading_equations"] = True
             intent["heading_operands"] = sorted(operands)
-        from .keyed_rows import external_condition, has_external_settings
+        from .keyed_rows import _external_settings, _setting_filters, external_condition
         required = operands if inline else needed if measures else keys & available
         source_fields = {field for schema in names if required <= schema for field in schema}
-        if has_external_settings(original, name, source_fields) or any(
+        selection = _external_settings(original, name, source_fields)
+        if selection is None or selection and (inline or len(selection) != 1) or any(
                 ref["sheet"] != name and not cell.get("formula") and
                 external_condition(ref["text"], source_fields) for ref, cell in entries):
             intent["error"] = {"category": "ambiguous",
                                "reason": "A condition on another worksheet could restrict this report."}
+        elif selection:
+            intent["setting_refs"] = list(selection[0])
+            intent["filters"] = _setting_filters(selection)
+            intent["coverage"].extend({"text": ref["text"], "kind": "selection", "status": "inferred"}
+                                      for ref in selection[0])
         if not measures and not any((keys & available) <= schema for schema in names):
             intent["error"] = {"category": "ambiguous",
                                "reason": "The requested headings span different source tables without a declared join."}
@@ -993,6 +999,10 @@ def discover(template, *, inventory=None):
         requirements.append(req)
     for place, (requirement, intent) in layouts.items():
         if place not in intents:
+            # Settings may be shared between several independent output grids.
+            # Add them only after ownership of each heading has been resolved.
+            if intent.get("setting_refs"):
+                requirement["refs"].extend(intent["setting_refs"])
             requirements.append(requirement)
             intents[place] = intent
     # Resolve collisions only after scanning every sheet, so moving a caption

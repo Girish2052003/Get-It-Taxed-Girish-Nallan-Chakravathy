@@ -11,11 +11,12 @@ import os
 import posixpath
 import re
 import shutil
+import sqlite3
 import stat
 import tempfile
 import zipfile
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from decimal import Decimal
 from time import monotonic as _progress_clock
@@ -439,6 +440,65 @@ def _show_rows(rows, emit):
         yield row
 
 
+@contextmanager
+def _native_streams(sheet_rows, ranges):
+    """Read a multi-table sheet once, preserving native table order and context.
+
+    Each native iterator needs its own body and every unowned row above
+    its heading. Keep those rows in separate ordered streams so a late
+    table never walks the bodies of all earlier tables. A single native
+    table retains the original streaming path without scratch storage.
+    """
+    if len(ranges) == 1:
+        def single(first, last):
+            for row in sheet_rows():
+                if row[0] > last:
+                    break
+                yield _outside_native_row(row, ranges) if row[0] < first else row
+
+        yield single, lambda: (_outside_native_row(row, ranges) for row in sheet_rows())
+        return
+
+    # An empty SQLite filename creates one private temporary database that
+    # SQLite removes on close. Bound its page cache independently of sheet
+    # length. Only strings, booleans and nulls occur in decoded cell data.
+    with closing(sqlite3.connect("")) as spool:
+        spool.execute("PRAGMA cache_size=-2048")
+        spool.execute("CREATE TABLE body(n INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+        spool.execute("CREATE TABLE residual(n INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+        pending = iter(sorted(ranges))
+        following = next(pending, None)
+        active = []
+        for number, values, evidence in sheet_rows():
+            active = [area for area in active if area[2] >= number]
+            while following is not None and following[0] <= number:
+                if following[2] >= number:
+                    active.append(following)
+                following = next(pending, None)
+            if not values and not evidence.get("unavailable_cells"):
+                continue
+            if active:
+                spool.execute("INSERT INTO body VALUES(?, ?)", (number, encoded([values, evidence])))
+            _, remaining, info = _outside_native_row((number, values, evidence), active)
+            if any(_exists(value) for value in remaining) or info.get("unavailable_cells"):
+                spool.execute("INSERT INTO residual VALUES(?, ?)", (number, encoded([remaining, info])))
+        spool.commit()
+
+        def residual(before=1048577):
+            for number, data in spool.execute("SELECT n,payload FROM residual WHERE n < ? ORDER BY n", (before,)):
+                values, evidence = json.loads(data)
+                yield number, values, evidence
+
+        def native(first, last):
+            yield from residual(first)
+            for number, data in spool.execute(
+                    "SELECT n,payload FROM body WHERE n BETWEEN ? AND ? ORDER BY n", (first, last)):
+                values, evidence = json.loads(data)
+                yield number, values, evidence
+
+        yield native, residual
+
+
 def _xlsx_tables(path, fmt):
     from .workbook_features import RowCoverage, RowDependencies, inspect_computations, unavailable_detail, unresolved_populations
 
@@ -551,93 +611,88 @@ def _xlsx_tables(path, fmt):
                 if any(ar1 <= br2 and ar2 >= br1 and ac1 <= bc2 and ac2 >= bc1
                        for br1, bc1, br2, bc2 in ranges[i + 1:]):
                     raise ValueError("Overlapping native Excel tables duplicate source cells")
-            for table_part, tbl in table_parts:
-                r1, c1, r2, c2 = wb.bounds(tbl.get("ref"))
-                header_count = int(tbl.get("headerRowCount", "1"))
-                totals = int(tbl.get("totalsRowCount", "0"))
-                headings = [
-                    item.get("name") for item in tbl.iter(wb.tag("tableColumn"))
-                ]
-                if (
-                    len(headings) != c2 - c1 + 1
-                    or not all(headings)
-                    or len(set(headings)) != len(headings)
-                ):
-                    raise ValueError("Invalid native Excel table column definitions")
-                if not 0 <= header_count <= 1 or not 0 <= totals <= 1:
-                    raise ValueError("Unsupported native table header or total layout")
-                meta = {
-                    "format": fmt[1:],
-                    "record_type": "table",
-                    "structural_counts": {},
-                    "ambiguous_structure_count": 0,
-                    "native_name": tbl.get("displayName"),
-                    "native_range": tbl.get("ref"),
-                    "header_row": r1 if header_count else None,
-                    "column_positions": dict(zip(headings, range(c1, c2 + 1))),
-                    "preamble": [],
-                    "limitations": "Population uses declared Excel table bounds; populated cells outside all named tables are indexed separately.",
-                }
+            with _native_streams(sheet_rows, ranges) as (native_rows, residual_rows):
+                for table_part, tbl in table_parts:
+                    r1, c1, r2, c2 = wb.bounds(tbl.get("ref"))
+                    header_count = int(tbl.get("headerRowCount", "1"))
+                    totals = int(tbl.get("totalsRowCount", "0"))
+                    headings = [
+                        item.get("name") for item in tbl.iter(wb.tag("tableColumn"))
+                    ]
+                    if (
+                        len(headings) != c2 - c1 + 1
+                        or not all(headings)
+                        or len(set(headings)) != len(headings)
+                    ):
+                        raise ValueError("Invalid native Excel table column definitions")
+                    if not 0 <= header_count <= 1 or not 0 <= totals <= 1:
+                        raise ValueError("Unsupported native table header or total layout")
+                    meta = {
+                        "format": fmt[1:],
+                        "record_type": "table",
+                        "structural_counts": {},
+                        "ambiguous_structure_count": 0,
+                        "native_name": tbl.get("displayName"),
+                        "native_range": tbl.get("ref"),
+                        "header_row": r1 if header_count else None,
+                        "column_positions": dict(zip(headings, range(c1, c2 + 1))),
+                        "preamble": [],
+                        "limitations": "Population uses declared Excel table bounds; populated cells outside all named tables are indexed separately.",
+                    }
 
-                def records():
-                    for row, vals, extra in sheet_rows():
-                        if row < r1 + header_count:
-                            if row < r1:
-                                context_row, context_values, context_evidence = _outside_native_row((row, vals, extra), ranges)
-                                if any(_exists(value) for value in context_values) or context_evidence.get("unavailable_cells"):
-                                    meta["preamble"].append({"row": context_row, "values": context_values, **context_evidence})
-                            continue
-                        if row > r2:
-                            break
-                        record = {
-                            h: vals[c - 1] if c <= len(vals) else None
-                            for c, h in enumerate(headings, c1)
-                        }
-                        unavailable = {}
-                        for loc, value in extra.get("unavailable_cells", {}).items():
-                            _, c = wb.coordinates(loc)
-                            if c1 <= c <= c2:
-                                unavailable[headings[c - c1]] = {
-                                    "cell": loc,
-                                    "category": "unsupported"
-                                    if value.startswith("=")
-                                    else "processing_failure",
-                                    "detail": value,
-                                }
-                        if any(_exists(v) for v in record.values()) or unavailable:
-                            evidence = {"unavailable_fields": unavailable} if unavailable else {}
-                            fixed_width = {loc: detail for loc, detail in extra.get("fixed_width_cells", {}).items()
-                                           if c1 <= wb.coordinates(loc)[1] <= c2}
-                            if fixed_width:
-                                evidence["fixed_width_cells"] = fixed_width
-                            if row > r2 - totals:
-                                evidence.update(row_role="declared_total", role_reason="Native Excel table totalsRowCount")
-                                meta["structural_counts"]["declared_total"] = 1
-                            yield row, record, evidence
+                    def records():
+                        for row, vals, extra in native_rows(r1, r2):
+                            if row < r1 + header_count:
+                                if row < r1:
+                                    if any(_exists(value) for value in vals) or extra.get("unavailable_cells"):
+                                        meta["preamble"].append({"row": row, "values": vals, **extra})
+                                continue
+                            record = {
+                                h: vals[c - 1] if c <= len(vals) else None
+                                for c, h in enumerate(headings, c1)
+                            }
+                            unavailable = {}
+                            for loc, value in extra.get("unavailable_cells", {}).items():
+                                _, c = wb.coordinates(loc)
+                                if c1 <= c <= c2:
+                                    unavailable[headings[c - c1]] = {
+                                        "cell": loc,
+                                        "category": "unsupported"
+                                        if value.startswith("=")
+                                        else "processing_failure",
+                                        "detail": value,
+                                    }
+                            if any(_exists(v) for v in record.values()) or unavailable:
+                                evidence = {"unavailable_fields": unavailable} if unavailable else {}
+                                fixed_width = {loc: detail for loc, detail in extra.get("fixed_width_cells", {}).items()
+                                               if c1 <= wb.coordinates(loc)[1] <= c2}
+                                if fixed_width:
+                                    evidence["fixed_width_cells"] = fixed_width
+                                if row > r2 - totals:
+                                    evidence.update(row_role="declared_total", role_reason="Native Excel table totalsRowCount")
+                                    meta["structural_counts"]["declared_total"] = 1
+                                yield row, record, evidence
 
-                body = (r1 + header_count, c1, r2 - totals, c2) if r1 + header_count <= r2 - totals else None
-                yield from with_features([(name, headings, meta, records())], native_part=table_part, native_body=body)
-            # A named table does not turn the rest of the worksheet into an
-            # authorized exclusion. Mask only declared cells, leaving physical
-            # positions and unavailable formula locations intact.
-            outside = (
-                _outside_native_row(row, ranges)
-                for row in sheet_rows()
-            )
-            for sheet, columns, meta, records in with_features(_grid_tables(outside, name, fmt[1:]), excluded=ranges):
-                first = next(records, None)
-                # A sole title above all native ranges already exists verbatim
-                # in each native table's preamble. It is context, not a second
-                # empty transaction population. Every other residual stays.
-                context_only = (
-                    first is None and meta["header_row"] is not None and meta["header_row"] < min(r[0] for r in ranges)
-                    and sum(_exists(v) for v in meta["header_values"]) == 1
-                    and not meta.get("header_evidence", {}).get("unavailable_cells")
-                )
-                if context_only:
-                    continue
-                meta["outside_native_ranges"] = [tbl.get("ref") for tbl in native]
-                yield sheet, columns, meta, itertools.chain(() if first is None else (first,), records)
+                    body = (r1 + header_count, c1, r2 - totals, c2) if r1 + header_count <= r2 - totals else None
+                    yield from with_features([(name, headings, meta, records())], native_part=table_part, native_body=body)
+                # A named table does not turn the rest of the worksheet into an
+                # authorized exclusion. Mask only declared cells, leaving physical
+                # positions and unavailable formula locations intact.
+                outside = residual_rows()
+                for sheet, columns, meta, records in with_features(_grid_tables(outside, name, fmt[1:]), excluded=ranges):
+                    first = next(records, None)
+                    # A sole title above all native ranges already exists verbatim
+                    # in each native table's preamble. It is context, not a second
+                    # empty transaction population. Every other residual stays.
+                    context_only = (
+                        first is None and meta["header_row"] is not None and meta["header_row"] < min(r[0] for r in ranges)
+                        and sum(_exists(v) for v in meta["header_values"]) == 1
+                        and not meta.get("header_evidence", {}).get("unavailable_cells")
+                    )
+                    if context_only:
+                        continue
+                    meta["outside_native_ranges"] = [tbl.get("ref") for tbl in native]
+                    yield sheet, columns, meta, itertools.chain(() if first is None else (first,), records)
 
 
 def _json_decoder():
