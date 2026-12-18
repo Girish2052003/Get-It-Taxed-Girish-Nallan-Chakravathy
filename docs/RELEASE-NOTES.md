@@ -1,3 +1,9 @@
+# Windows 0.9.1
+
+[Setup](FIRST-START.md) · [Changes](RELEASE-091.md) · [Application control](LOCAL-ASSISTANT.md) · [Chat requirements](specs/chatgpt-chat-091.md)
+
+Version 0.9.1 adds a browser connection for the private **Get It Taxed Chat** plugin on its owner's account. In **Connect to ChatGPT** choose **Start ChatGPT session** after approving app access. Check the account and choose **Connect this PC**. Keep the app and tab open. The local **Get It Taxed** plugin remains available in Codex on this PC. Use the [connection guide](LOCAL-ASSISTANT.md) to check which plugin can run your request.
+
 # Windows 0.9.0
 
 [Setup](FIRST-START.md) · [Changes](RELEASE-090.md) · [Application control](LOCAL-ASSISTANT.md) · [Acceptance criteria](specs/control-090.md)

@@ -835,6 +835,7 @@ class Application:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.desktop_state = {"pages": [], "current_page": "", "navigation_locked": True}
         self.control_pipe = None
+        self.chat_bridge = None
         from .control_extensions import ControlExtensions
         self.control_extensions = ControlExtensions(self)
         self.fresh_install = not (self.data_dir / "settings.json").exists() and not (self.data_dir / "intelligence").exists()
@@ -2256,6 +2257,20 @@ class Application:
             self.desktop_state = {**extra, "pages": pages, "current_page": params["current_page"],
                                   "navigation_locked": params.get("navigation_locked", False), "pace": params.get("pace", "Medium")}
             return {"registered": True}
+        if method in {"assistant.chat.start", "assistant.chat.status", "assistant.chat.stop"}:
+            from .chat_bridge import ChatBridge, status
+            with self.lock:
+                if method == "assistant.chat.start":
+                    if set(params) != {"confirmed"} or params["confirmed"] is not True:
+                        raise ValueError("Confirm private sharing with ChatGPT on this desktop.")
+                    self._stop_chat()
+                    self.chat_bridge, result = ChatBridge.open(self)
+                    return result
+                if params:
+                    raise ValueError("This operation takes no parameters.")
+                if method == "assistant.chat.stop":
+                    self._stop_chat()
+                return status(self.chat_bridge)
         if method in {"assistant.connect", "assistant.disconnect", "assistant.status", "assistant.pair",
                       "assistant.repair", "assistant.export", "assistant.stop"}:
             from .assistant_connection import dispatch
@@ -2266,6 +2281,9 @@ class Application:
                         method == "assistant.connect" and params.get("full_control")):
                     context["namespace"] = self.memory._namespace()
                 result = dispatch(self.data_dir, method, params, **context)
+                if self.chat_bridge is not None and method not in {"assistant.status", "assistant.export"}:
+                    if method in {"assistant.disconnect", "assistant.stop"} or not self.chat_bridge.approved():
+                        self._stop_chat()
                 if self.control_pipe is not None and method not in {"assistant.status", "assistant.export"}:
                     self.control_pipe.refresh()
                 if method == "assistant.stop":
@@ -2552,7 +2570,13 @@ class Application:
         except Exception:
             self.emit({"event": "assistant.unavailable", "data": {"message": "Recreate the local assistant connection."}})
 
+    def _stop_chat(self):
+        if self.chat_bridge is not None:
+            self.chat_bridge.stop()
+            self.chat_bridge = None
+
     def shutdown(self):
+        self._stop_chat()
         if self.control_pipe is not None:
             self.control_pipe.close()
         with self.lock:

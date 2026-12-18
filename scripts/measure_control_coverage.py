@@ -42,6 +42,9 @@ LOCAL = {
     "updates.automatic.check": "Only the desktop initiates its required-update prompt. The existing paired fetch and install operations retain their original scope.",
     "assistant.connect": "Consent boundary. Issuing or replacing an earlier ZIP grant requires the local user. A connected client cannot authorize itself.",
     "assistant.pair": "Consent boundary. Only the local user can grant app control and financial sharing. Chat cannot create its own grant.",
+    "assistant.chat.start": "Opening browser access and issuing its temporary credential requires fresh consent on this PC.",
+    "assistant.chat.status": "Only the desktop can inspect the status of an independent browser connection.",
+    "assistant.chat.stop": "The local user controls the independent browser connection. A browser can close its own session.",
     "assistant.desktop": "Host state. The Windows window owns its actual pages, navigation lock and selection. Use desktop.status and navigation requests instead of asserting a fictitious UI state.",
     "intelligence.behavior.activity": "Host state. Only the desktop can report observed idle time. Letting a client forge inactivity would bypass background-work safeguards.",
     "intelligence.provisioning.configure": "Publisher trust. Choosing executable library suppliers changes the trust boundary. Review suppliers locally before using approved provisioning operations.",
@@ -243,9 +246,10 @@ class Measurement:
             using_fake = (trace.fixture or type(self.app) is not Application or
                           getattr(self.app.dispatch, "__func__", None) is not trace.dispatch or
                           isinstance(self.app.__dict__.get("_launch"), Mock))
+            caller = sys._getframe(1).f_globals.get("__name__")
             event = {"test":trace.test,"tool":tool,"paired":self._autonomous(),
                      "simulated":bool(using_fake),"invoked":False,"review":None,"postcondition":False,
-                     "transport":"pipe" if sys._getframe(1).f_globals.get("__name__")=="getittaxed.control_pipe" else "direct"}
+                     "transport":{"getittaxed.control_pipe":"pipe", "getittaxed.chat_bridge":"loopback"}.get(caller, "direct")}
             prior = getattr(trace.thread,"event",None)
             trace.thread.event = event
             try:
@@ -341,7 +345,7 @@ def validate_receipt(coverage, suite, commit, run, platform):
             seen.add(event["test"])
             require(set(event) == {"test","tool","paired","simulated","invoked","review","postcondition","transport","outcome"}
                     and event["test"] in statuses and event["tool"] in ("query", "execute")
-                    and event["transport"] in ("direct","pipe")
+                    and event["transport"] in ("direct","pipe","loopback")
                     and all(type(event[k]) is bool for k in ("paired","simulated","invoked","postcondition"))
                     and (event["review"] is None or type(event["review"]) is bool)
                     and event["outcome"] in ("returned","acknowledged","preview","negative_reply","refused","failed")
@@ -409,7 +413,7 @@ def main():
     patterns = (["test_full_control.py","test_control_workflows.py","test_control_authorization.py",
                  "test_control_catalog.py","test_measure_control_coverage.py","test_control_reads.py"] if args.direct_only else
                 ["test_*control*.py","test_desktop_plugin.py","test_personal_marketplace.py","test_assistant_connection.py"])
-    patterns += ["test_session_files.py", "test_plugin_lifecycle.py", "test_paired_*.py"]
+    patterns += ["test_session_files.py", "test_plugin_lifecycle.py", "test_paired_*.py", "test_chat_bridge.py"]
     suite=unittest.TestSuite(loader.discover(str(tests),pattern=p) for p in patterns)
     with Measurement() as trace:
         result=unittest.TextTestRunner(resultclass=trace.result_class(RecordedResult)).run(suite)

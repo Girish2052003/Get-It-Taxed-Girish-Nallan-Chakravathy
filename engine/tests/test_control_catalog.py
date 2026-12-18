@@ -188,6 +188,7 @@ def dispatch(method, params):
         self.assertNotIn("api_key", OPERATIONS["settings.save"].schema["properties"])
         self.assertEqual({name for name, op in OPERATIONS.items() if op.effect == "local"}, {
             "assistant.connect", "assistant.pair", "assistant.desktop", "intelligence.behavior.activity",
+            "assistant.chat.start", "assistant.chat.status", "assistant.chat.stop",
             "intelligence.provisioning.configure", "updates.automatic.check"})
         for method in ("assistant.disconnect", "assistant.status", "assistant.stop", "assistant.repair",
                        "assistant.export", "credentials.unlock", "updates.automatic.install", "updates.automatic.fetch",

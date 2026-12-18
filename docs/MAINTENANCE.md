@@ -1,8 +1,14 @@
 # Publishing and maintaining Get It Taxed
 
+## Windows 0.9.1
+
+Follow [the current installation guide](FIRST-START.md#install-or-update-091). The signed 0.9.1 update advances `updates/stable-v3.json` for current clients. Preserve `updates/stable-v2.json` at the corrected 0.9.0 transition and leave `updates/stable.json` unchanged. The hashes in `packaging/published-clients.json` identify the corrected 0.9.0 installers in release history. Upgrade checks use the corrected portable ZIPs and verify their hashes. Keep the disposable successor trial out of the public update feeds.
+
+Windows installation and private plugin availability are separate. Check signed-in clients using the [regular chat checklist](specs/chatgpt-chat-091.md#live-client-checks) before claiming a given client works.
+
 ## Corrected Windows 0.9.0 installer
 
-The [current installer](FIRST-START.md#install-or-update-090) accepts x64 and ARM64 Windows 10 from build 10240 and Windows 11 without filtering by edition. The ARM64 launcher includes its own runtime. Users with an earlier 0.9.0 copy need to run the corrected installer because the updater accepts only a higher version. Match test results and checksums to the specific build.
+The [corrected 0.9.0 installer](FIRST-START.md#install-or-update-090) accepts x64 and ARM64 Windows 10 from build 10240 and Windows 11 without filtering by edition. The ARM64 launcher includes its own runtime. Users with an earlier 0.9.0 copy need to run the corrected installer because the updater accepts only a higher version. Match test results and checksums to the specific build.
 
 The 0.8.3 in-app updater replaces only the application folder. Run the corrected installer to replace the launcher. If startup restores 0.8.3, use the [recovery steps](FIRST-START.md#if-the-app-returns-to-083).
 

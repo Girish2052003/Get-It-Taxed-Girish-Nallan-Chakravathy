@@ -1,0 +1,108 @@
+name: Build and verify Windows ML supplements
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  optional-ml-models:
+    name: Build pinned portable pretrained model assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install model packaging dependencies
+      run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Build complete licensed model and tokenizer with pinned bytes
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --model-assets --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: artifacts/optional-ml/
+        if-no-files-found: error
+        retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-model-assets
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error
+  optional-ml-packs:
+    name: Build checked optional ML packs (${{ matrix.platform }})
+    needs: optional-ml-models
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: win-x64
+          runner: windows-2025
+          architecture: x64
+        - platform: win-arm64
+          runner: windows-11-arm
+          architecture: arm64
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+        architecture: ${{ matrix.architecture }}
+    - uses: actions/download-artifact@v4
+      with:
+        name: Optional-ML-model-assets
+        path: portable-model-assets
+    - name: Install native builder dependencies
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" = Windows ]; then
+          python scripts/windows_runtime.py requirements --architecture '${{ matrix.architecture }}' --requirements engine/requirements.txt --output optional-builder-requirements.txt
+          python -m pip install -r optional-builder-requirements.txt
+        else
+          python -m pip install -r engine/requirements.txt
+        fi
+        python -m pip install -r engine/requirements-dev.txt
+    - name: Build binary-only libraries and verify admitted worker execution
+      shell: bash
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        python scripts/build_optional_ml_catalogue.py --output artifacts/optional-ml --release-base-url "https://github.com/${{ github.repository }}/releases/download/v$version" --model-catalogue portable-model-assets/optional-ml-catalogue-model-assets.json
+    - name: Exercise authorized model then library provisioning with actual archive bytes
+      shell: bash
+      env:
+        NATIVE_PLATFORM: ${{ matrix.platform }}
+      run: |
+        python - <<'PY'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        directory = Path('artifacts/optional-ml')
+        paths = list(directory.glob('optional-ml-catalogue-' + os.environ['NATIVE_PLATFORM'] + '-*.json'))
+        assert len(paths) == 1, 'Expected one exact native catalogue'
+        native = json.loads(paths[0].read_text())
+        output = directory / ('pretrained-provisioning-' + os.environ['NATIVE_PLATFORM'] + '.json')
+        if any(pack.get('algorithms') == ['sentence_transformer'] for pack in native['packs']):
+            subprocess.run([sys.executable, 'scripts/verify_pretrained_provisioning.py', '--native-catalogue', str(paths[0]),
+                            '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(output)], check=True)
+            paired = directory / ('paired-asset-evaluation-' + os.environ['NATIVE_PLATFORM'] + '.json')
+            subprocess.run([sys.executable, 'scripts/verify_paired_native_assets.py', '--native-catalogue', str(paths[0]),
+                            '--model-catalogue', 'portable-model-assets/optional-ml-catalogue-model-assets.json', '--output', str(paired)], check=True)
+        else:
+            output.write_text(json.dumps({'status': 'unavailable', 'passed': None, 'runtime': os.environ['NATIVE_PLATFORM'],
+                'reason': 'No sentence encoder CPU pack was qualified for this exact native process runtime.'}, indent=2) + '\n')
+        PY
+    - name: Preserve optional library packages and availability evidence
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Optional-ML-${{ matrix.platform }}
+        path: artifacts/optional-ml/
+        if-no-files-found: warn
+        retention-days: 30
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ML-receipts-${{ matrix.platform }}
+        path: artifacts/optional-ml/*.json
+        if-no-files-found: error

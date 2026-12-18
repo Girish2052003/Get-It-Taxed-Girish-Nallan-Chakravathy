@@ -1,17 +1,42 @@
-# Connect Get It Taxed to ChatGPT Desktop
+# Connect Get It Taxed to ChatGPT or Codex
 
-Use the [corrected 0.9.0 installer](FIRST-START.md#install-or-update-090) for 64-bit Windows 10 or 11 on x64 or ARM64. ChatGPT Desktop has its own Windows requirements. Install it on the same PC if supported and use an account and workspace that allow local plugins. **Normal setup uses the personal marketplace. You do not need to handle a ZIP.**
+Use [Get It Taxed 0.9.1](FIRST-START.md#install-or-update-091) on 64-bit Windows 10 or 11. Choose the plugin for the chat you are using.
 
-## Connect once on this PC
+| Where you are chatting | Choose | What needs to run on the Windows PC |
+|---|---|---|
+| Regular ChatGPT on the web, desktop or phone, where supported | **Get It Taxed Chat** on the private plugin owner's account | Get It Taxed and the signed-in browser tab |
+| Local Codex on this PC | **Get It Taxed** from the personal marketplace | A client that can launch the local program |
 
-1. Open Get It Taxed from its installed shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from its permanent folder. To include a regular audit, first select a template, one source folder and a separate output folder under **Template audit**. Choose **Connect without audit files** to skip this step. If a location no longer works, setup leaves the whole file selection out and warns you. Choose **Change audit access** later to replace the saved selection.
-2. Choose **Connect to ChatGPT** in the sidebar or under **Template audit**. Read **What you allow** and check any paths shown. Choose **Connect to ChatGPT** in the panel only if you authorize full supported app control **and** private data sharing. If you already have narrower access, this replaces it.
-3. Allow Windows to open the desktop plugin setup. Review the **Get It Taxed** plugin and complete any installation, enablement or permission steps that ChatGPT shows. If it does not appear, quit and restart ChatGPT Desktop, then choose **Open plugin setup** in Get It Taxed.
-4. In a local chat on this PC, select Get It Taxed and send the first message below. Return to the connection panel and choose **Refresh status**. Look for **Recent plugin call verified** and the expected version.
+**Why can I see the name but get no results?** The local plugin launches a Windows program. ChatGPT can show the name or read its instructions in a chat that cannot launch that program. Uploading the same ZIP again cannot add this capability. The separate private plugin lets the tab on your PC carry requests and replies between ChatGPT and your app. You do not need to forward a router port.
+
+## Approve access on the PC
+
+1. Open Get It Taxed from its installed shortcut. For a portable copy, start **GetItTaxed.Launcher.exe** from its permanent folder. To include a regular audit, first select a template, a source folder and a separate output folder under **Template audit**.
+2. Choose **Connect to ChatGPT** in the sidebar. If the panel already shows **Full app control** and **Private sharing on**, skip to your preferred connection below.
+3. Review the paths and [what you authorize](#understand-what-you-authorize). Choose **Connect without audit files** to skip file selection or if files moved. This still permits sharing private results and history. Choose **Allow app access** only if you authorize both app control and private data sharing. This replaces any earlier, narrower access. Choose **Change audit access** later to replace the saved selection.
+
+## Regular ChatGPT
+
+This version uses a **private** plugin. It is available only to its owner's ChatGPT account, subject to client, plan and workspace support. Installing Get It Taxed on another PC does not give a different ChatGPT account access.
+
+1. On the **Windows PC**, sign in to that account in your default browser. In Get It Taxed, choose **Connect to ChatGPT → Regular ChatGPT → Start ChatGPT session**.
+2. Check the account in the tab that opens. The expected site is `https://get-it-taxed-chat.opalescentsaffron256.chatgpt.site`. Choose **Connect this PC**. If the browser asks for local network access, allow it only on this page so it can reach the app on this PC. Never copy the session link into a chat. If sign-in interrupted setup, finish signing in and choose **Reopen chat tab** in Get It Taxed.
+3. Keep the PC awake, the app running and the browser tab open. You can now use a different device for the chat. Open a new regular chat on that same account and workspace. Select **Get It Taxed Chat** from the available plugins. Send this message.
+
+> Use Get It Taxed Chat to check the installed app version and list my audit modes. Call get_it_taxed_info and query audit.modes. Do not start a run or send workbook contents.
+
+Check that the tool calls succeeded and that the returned **app version** matches **Updates** on the PC. A plugin version such as 1.0.0 identifies a different component. A name, a connection indicator or an answer from memory cannot verify access. Try this read-only check on each device you want to use.
+
+The browser sends commands and replies through an online service to ChatGPT. They can include private financial data. The service uses a temporary encrypted queue. Replies shared in chat may remain there after the session ends. The PC listens only on its own loopback address. A phone uses ChatGPT to reach the connected tab and needs no copy of your session link. The session expires after 15 minutes without a desktop tool call or four hours in total. Start a fresh session after an app restart.
+
+## Codex on this PC
+
+1. Under **Codex on this PC**, choose **Open Codex setup**. Review **Get It Taxed** and finish any installation, enablement or permission steps your client displays. If needed, quit and restart Codex. The local plugin needs no browser session or manual ZIP in normal use.
+2. Open a chat in Codex on this computer, choose **Get It Taxed** and send the message below. Return to the app, choose **Refresh status** and look under **Codex on this PC** for **Recent local plugin call verified**.
 
 > Use Get It Taxed to check my version and permissions. List the audit modes. Do not start a run or send any workbook contents.
 
-The connection can start the installed desktop when it is closed. After setup, ordinary authorized work uses your saved approval. Some actions still require your attention on the PC. If you abandon setup after giving local approval, choose **Disconnect** to withdraw it even if ChatGPT never opened.
+The local plugin can start the installed desktop when it is closed. Routine authorized changes reuse your saved approval. Some actions still require your attention on the PC. If you abandon setup after giving local approval, choose **Disconnect** to withdraw it.
 
 ## Understand what you authorize
 
@@ -34,40 +59,46 @@ Start with synthetic or approved files. Ask for the result of the action as well
 
 > Read recent assistant activity. Explain why the last audit stopped and whether a separate verified workbook is available. Do not retry the run.
 
-Closing the chat does not cancel saved desktop work. Check **History** or ask for status before retrying an interrupted action. Review partial reports against the original evidence.
+Closing the chat does not cancel saved desktop work. Check **Audit history** or ask for status before retrying an interrupted action. Review partial reports against the original evidence.
 
 If you connected without audit files, ask ChatGPT to request **files.select** with your chosen template, input folder and separate report folder. Review those locations on the PC once. This choice lasts until you close Get It Taxed or disconnect. It leaves the saved pairing unchanged. Access to other private results still follows the sharing decision you made when connecting.
 
 ## Check or repair the connection
 
-Open **Connect to ChatGPT** and choose **Refresh status**. A successful tool request establishes local use. It cannot identify the ChatGPT account or prove that an audit finished.
+Open **Connect to ChatGPT** and choose **Refresh status**. Check the section for the connection you are using.
 
-| What the panel says | What to do |
+| What you see | Next step |
 |---|---|
-| **No access granted** | No local grant is active. Connect only if you want to authorize access. |
-| **Ready for the first plugin call** | The local setup is prepared. Finish client installation, select the plugin and ask for the version. |
-| **Recent plugin call verified** | A tool request succeeded within the last two minutes. Check the last successful call and version. |
-| **Previously used on this PC** | The last successful request is older. Ask for the version again to check the connection. |
-| **Earlier plugin authorized** | Your original permissions are still in effect. Keep using them or explicitly replace them with the new grant. |
-| **Connection needs repair** | Read the local explanation. Choose **Repair connection**, restart ChatGPT Desktop if necessary and try the version check again. |
+| **No access granted** | Review permissions before choosing **Allow app access**. |
+| **Chat session off** | Choose **Start ChatGPT session** to open a fresh tab. |
+| **Waiting for the browser tab to reach this PC…** | Check sign-in, keep the tab active and allow local network access for the expected site. If setup was interrupted, choose **Reopen chat tab** and connect again. The earlier link stops working. |
+| **Browser tab reached this PC recently** | The tab contacted this PC within 90 seconds. Try the version and modes request in a regular chat. |
+| Only **Get It Taxed** appears in a regular chat | Check that you have the private plugin owner's account and workspace. Look specifically for **Get It Taxed Chat**. A local repair cannot add it to another account. |
+| **Local files prepared. No verified plugin call yet.** | Finish Codex setup, select the local plugin and ask for the version. |
+| **Recent local plugin call verified** | A local plugin request succeeded within two minutes. Check the returned version. |
+| **Previously used on this PC** | Ask for the version again to check the current connection. |
+| **Earlier plugin authorized** | Your original permissions are still in effect. Keep using them or explicitly replace them. |
+| **Local plugin needs repair** | Read the local explanation. Choose **Repair connection**, restart Codex if necessary and try the version check again. |
 
-After an application update, Get It Taxed refreshes its managed plugin files. It checks its own known cached copies without editing them. A warning about a stale or duplicate copy means the host may need to refresh it. A client may still hold an older copy. Restart ChatGPT Desktop, reopen setup and start a fresh local chat. If there is no link handler, check that the desktop client is installed and that your workspace permits local plugins. Repair can restore app-managed files. It cannot change a workspace policy or grant withdrawn access.
+After an application update, Get It Taxed refreshes its managed local plugin files. It checks its own known cached copies without editing them. A stale or duplicate copy may require a client refresh. Restart Codex, reopen setup and start a fresh local chat. If the setup link fails, check that the client is installed and that your workspace permits local plugins.
 
 ## Disconnect or stop work
 
-- **Disconnect** revokes further use of the local connection. Remove the plugin in ChatGPT too if you no longer want it listed. Changing the Get It Taxed learning user or organization also retires the app-control grant. Connect again for the new owner.
-- **Emergency stop** revokes access and requests cancellation of active work, including audits and workspace analysis. The app also tries supported cancellation for busy managed models, background learning and provisioning. Check job status before starting over. Some work may finish before cancellation takes effect.
-- Neither action recalls data already shared. Saved reports remain available on the PC.
+- **Stop chat session** ends access through the browser. The approved local plugin and active work remain available. Closing a chat alone leaves this separate browser session open.
+- **Disconnect** revokes both connections. Remove the plugin in your client too if you no longer want it listed. Changing the Get It Taxed learning user or organization also retires the app-control grant. Connect again for the new owner.
+- **Emergency stop** revokes access and requests cancellation of active work, including audits and workspace analysis. The app also tries supported cancellation for busy managed models, background learning and provisioning. Some work may finish before cancellation takes effect.
+
+These actions cannot recall data already shared. Check **Audit history** before retrying an interrupted action. Saved reports remain on the PC.
 
 ## Recovery options
 
-**Export plugin ZIP** creates a personal recovery copy of the approved connection. Keep it private. The launch path can include your Windows account name. On [ChatGPT web](https://chatgpt.com), use **Plugins → Add ZIP file** if available. Use the same account and workspace in the desktop client. A manually imported copy may need a fresh export and import after a change.
+**Export plugin ZIP** creates a personal recovery copy of the approved local connection. Keep it private. The launch path can include your Windows account name. Use this archive only with a trusted client that can launch local tools. A manually imported copy may need a fresh export and import after a change.
 
-**Advanced MCP connection** offers **Open config folder** and **Copy MCP configuration** for a trusted local client that supports standard input and output. Use the exact command, arguments and working directory. Anyone able to use this configuration on the approved PC can exercise the same grant. Protect clipboard history. Revoke the connection if the configuration is exposed.
+**Advanced local MCP connection** offers **Open config folder** and **Copy MCP configuration** for a trusted local client that supports standard input and output. Use the exact command, arguments and working directory. Anyone able to use this configuration on the approved PC can exercise the same grant. Protect clipboard history. Revoke the connection if the configuration is exposed.
 
 ### Keep a selected-audit connection
 
-An existing 0.8.3 ZIP keeps its original selected-audit permissions after an app update. It uses local rules on the previously approved inputs, cannot change your app settings and can cancel only runs it started. Workbook transfer remains conditional on the original sharing choice. Keep its local chat active during a run. Replacing the approval invalidates the old connection. **Connect to ChatGPT** grants wider access, so skip that action if you want to retain the selected-audit scope.
+An existing 0.8.3 ZIP keeps its original selected-audit permissions after an app update. It uses local rules on the previously approved inputs, cannot change your app settings and can cancel only runs it started. Workbook transfer remains conditional on the original sharing choice. Keep its local chat active during a run. Replacing the approval invalidates the old connection. **Allow app access** grants wider access, so skip that action if you want to retain the selected-audit scope.
 
 ### Ask for a GitHub fix
 
@@ -87,4 +118,4 @@ This command uses its supplied paths and ends when the client closes it. It does
 
 ## Reference
 
-See OpenAI's [personal marketplace setup](https://developers.openai.com/plugins/build/plugins), [desktop plugin links](https://learn.chatgpt.com/docs/app/commands), [app permissions](https://help.openai.com/en/articles/20001495-managing-app-permissions-in-chatgpt) and [ZIP recovery guidance](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt). Local protocol and simulated setup checks cannot verify installation in a particular ChatGPT account. The [acceptance checklist](specs/chatgpt-plugin-090.md#live-client-checklist) explains how to verify it on each target.
+See OpenAI's [personal marketplace setup](https://developers.openai.com/plugins/build/plugins), [desktop plugin links](https://learn.chatgpt.com/docs/app/commands), [app permissions](https://help.openai.com/en/articles/20001495-managing-app-permissions-in-chatgpt) and [ZIP recovery guidance](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt). Local protocol and simulated setup checks cannot verify installation in a particular ChatGPT account. See the [local plugin checklist](specs/chatgpt-plugin-090.md#live-client-checklist) and [regular ChatGPT checks](specs/chatgpt-chat-091.md) for separate tests.

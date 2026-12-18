@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from source_identity import capture
+from published_release_history import windows64_only
 from verify_v06_requirements import (CANDIDATE, DESKTOP_CHECKS, PLATFORMS, demand, finite_measurement,
                                      positive_integer, verify_scale_receipts)
 from verify_v07_requirements import PARTIAL, PASS, WAIT, reconcile, load, REGISTER
@@ -489,7 +490,7 @@ def review(directory, sha, run):
                               read(folder,"installed-native-architecture.json"), portables[p],
                               {} if windows else read(folder,"posix-build.json"))
         native[p]["update_recovery"] = check_update(p,read(folder,"update-validation.json"))
-        if windows and CANDIDATE == "0.9.0":
+        if windows and windows64_only(CANDIDATE):
             from verify_candidate_transition import review_trial
             native[p]["candidate_transition"] = review_trial(
                 read("Transition-validation-evidence-" + p[4:], "candidate-transition.json"), p, portables[p]["archive_sha256"], controls[p]["route"])

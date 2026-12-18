@@ -2,13 +2,15 @@
 
 Use an Excel template to run an audit, or ask a question about a file. You can do both without an AI account.
 
-**[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.0 changes](docs/RELEASE-090.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
+**[Latest published Windows release](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/latest)** · [0.9.1 changes](docs/RELEASE-091.md) · [Install or update](docs/FIRST-START.md) · [Connect ChatGPT](docs/LOCAL-ASSISTANT.md)
 
-**[Download the corrected 0.9.0 installer for Windows 10 and 11](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.0/GetItTaxed-0.9.0-Windows-10-11-Setup.exe).** If you saw “This program does not support the version of Windows your computer is running,” open this new download. The first installer blocked Windows 10. The version number stays at 0.9.0, so an existing 0.9.0 installation needs this installer to receive the correction.
+**[Download GetItTaxed-0.9.1-Setup.exe](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/releases/download/v0.9.1/GetItTaxed-0.9.1-Setup.exe)** for 64-bit Windows 10 or 11. Leave the installer on **Automatic** for x64 or ARM64. If you have the corrected 0.9.0 installed, use **Updates → Check online**.
 
-**Connect to ChatGPT in 0.9.0.** On the same Windows PC, choose **Connect to ChatGPT** in the sidebar. Review the one-time authorization for app control and private data sharing. Finish installation in ChatGPT Desktop and restart it if needed. Normal setup needs no ZIP. Existing connections keep their earlier permissions. [Setup, recovery and emergency stop](docs/LOCAL-ASSISTANT.md) · [Plugin requirements and acceptance](docs/specs/chatgpt-plugin-090.md)
+**Using regular ChatGPT?** Version 0.9.1 adds an optional connection for the owner of the private **Get It Taxed Chat** plugin. On your PC, choose **Connect to ChatGPT**, review app access and choose **Start ChatGPT session**. In the browser, check your account and choose **Connect this PC**. Keep the PC awake with the app and tab open. Select **Get It Taxed Chat** in a supported web, desktop or mobile chat on that same account. [Connect and test your first message](docs/LOCAL-ASSISTANT.md)
 
-**Still seeing 0.8.3 after an upgrade?** Finish your audit, back up your data and close the app. Run the corrected installer above in the same program folder. An in-app update from 0.8.3 keeps the old launcher. Open Get It Taxed from its Start menu shortcut and check the version in **Updates**. [Recovery steps](docs/FIRST-START.md#if-the-app-returns-to-083)
+**Using Codex on this PC?** Keep the local **Get It Taxed** plugin. Its tools run on the Windows PC. A regular chat can display its name without being able to run its tools. Installing the Windows app does not add the private plugin to other ChatGPT accounts.
+
+**Still seeing 0.8.3 after an upgrade?** Finish your audit, back up your data and close the app. Run the installer above in the same program folder. An in-app update from 0.8.3 keeps the old launcher. Open Get It Taxed from its Start menu shortcut and check the version in **Updates**. [Recovery steps](docs/FIRST-START.md#if-the-app-returns-to-083)
 
 **Future updates are required.** The app checks for newer signed releases when it opens. You can also choose **Updates → Check online**. Finish any active work, then choose **Download and install** once. The app shows the current step and percentage, verifies the files and restarts without a second prompt. [What happens offline](docs/FIRST-START.md#maintain-the-application)
 
@@ -16,7 +18,7 @@ Use an Excel template to run an audit, or ask a question about a file. You can d
 
 **Upgrading after a missed archive?** Start a fresh template audit. The original run keeps its saved file list. In each branch workbook, **Audit status** now links directly to the first verified cell on each tab. [Help with an empty report or paused AI](docs/FIRST-START.md#when-a-report-looks-empty)
 
-**Starting a new AI-led audit?** Leave **Prepare local Excel results before asking AI** on. You can open the local workbook while the AI checks continue. To run a local audit from chat, [connect ChatGPT Desktop](docs/LOCAL-ASSISTANT.md).
+**Starting a new AI-led audit?** Leave **Prepare local Excel results before asking AI** on. You can open the local workbook while the AI checks continue. To run a local audit from chat, [choose a connection](docs/LOCAL-ASSISTANT.md).
 
 ## Find your way around
 

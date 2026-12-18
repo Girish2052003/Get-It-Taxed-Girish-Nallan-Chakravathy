@@ -158,7 +158,7 @@ class ReleaseSequenceTests(unittest.TestCase):
 
     def test_published_registry_retains_old_windows_and_every_real_six_platform_client(self):
         history = HISTORY.load_published_clients()
-        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2", "0.8.3"})
+        self.assertEqual(set(history), {"0.1.0", "0.2.0", "0.3.0", "0.4.1", "0.5.0", "0.6.0", "0.7.0", "0.7.1", "0.7.2", "0.8.0", "0.8.1", "0.8.2", "0.8.3", "0.9.0"})
         self.assertEqual(set(history["0.6.0"]), {"win-x64", "win-arm64", "win-x86", "linux-x64", "linux-arm64"})
         self.assertEqual(len(HISTORY.previous_client_matrix("0.7.0", published_version="0.6.0")["include"]), 21)
         current = HISTORY.previous_client_matrix("0.7.1", published_version="0.7.0")["include"]
@@ -180,6 +180,16 @@ class ReleaseSequenceTests(unittest.TestCase):
         self.assertTrue(all(case["sha256"] == history[case["from_version"]][case["platform"]]["sha256"] for case in matrix))
         with self.assertRaisesRegex(ValueError, "must be newer.*0.3.0"):
             HISTORY.require_newer_release("0.3.0")
+
+    def test_091_starts_from_the_reissued_windows_10_compatible_packages(self):
+        corrected = json.loads((REPOSITORY / "publisher/v0.9.0/compatibility.json").read_bytes())["sha256"]
+        for population in (HISTORY.load_published_clients(), HISTORY.load_published_installers()):
+            self.assertEqual(set(population["0.9.0"]), {"win-arm64", "win-x64"})
+            for item in population["0.9.0"].values():
+                self.assertEqual(item["sha256"], corrected[item["asset"]])
+        cases = HISTORY.previous_client_matrix("0.9.1", published_version="0.9.0")["include"]
+        self.assertEqual({(item["from_version"], item["platform"]) for item in cases},
+                         {("0.9.0", "win-x64"), ("0.9.0", "win-arm64")})
 
     def test_072_upgrade_includes_the_original_071_published_clients(self):
         cases = HISTORY.previous_client_matrix("0.7.2", published_version="0.7.1")["include"]

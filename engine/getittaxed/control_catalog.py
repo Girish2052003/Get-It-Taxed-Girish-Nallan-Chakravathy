@@ -156,6 +156,12 @@ def _add(name, effect, description, fields="", *, private=True, network=False, c
 _APPROVAL = "template_path source_path output_dir first_row_headings:boolean share_results:boolean confirmed:boolean full_control:boolean?"
 _add("assistant.connect", "local", "Approve access and create the personal plugin on this PC.", _APPROVAL)
 _add("assistant.pair", "local", "Pair this account and grant routine control on this PC.", _APPROVAL)
+_add("assistant.chat.start", "local", "Open a temporary browser connection after local consent.", "confirmed:boolean",
+     returns="active:boolean url")
+_add("assistant.chat.status", "local", "Check the browser connection on this PC.",
+     returns="active:boolean connected:boolean version")
+_add("assistant.chat.stop", "local", "Revoke the browser connection on this PC.",
+     returns="active:boolean connected:boolean version")
 _add("assistant.repair", "write", "Repair the existing local registration without changing permissions.",
      "confirmed:boolean", paired_only=True,
      returns="connected:boolean state version marketplace:boolean exported:boolean")

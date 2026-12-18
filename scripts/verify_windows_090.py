@@ -25,8 +25,8 @@ INSTALLED = {
 }
 
 
-def review(directory, matrix, commit, run):
-    report = review_installed(directory, matrix, commit, run, version="0.9.0",
+def review(directory, matrix, commit, run, *, version="0.9.0"):
+    report = review_installed(directory, matrix, commit, run, version=version,
                               platforms=TARGETS, installer_cases=CASES, engine=CHECKS, native_checks=INSTALLED)
     # verify_v07_matrix already reconciled every test identity and outcome.
     # Require each supported architecture to execute these new tests itself.
@@ -40,4 +40,9 @@ def review(directory, matrix, commit, run):
 
 
 if __name__ == "__main__":
-    main(review)
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+    from getittaxed import __version__
+    from functools import partial
+    main(partial(review, version=__version__))

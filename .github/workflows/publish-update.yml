@@ -113,6 +113,31 @@ jobs:
               with path.open('rb') as stream:
                   assert hashlib.file_digest(stream, 'sha256').hexdigest() == hashes[path.name], 'Candidate portable differs from its native build receipt.'
           PY
+      - name: Require 0.9.1 patch evidence for the exact release and successful workflow
+        if: steps.release.outputs.version == '0.9.1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v0.9.1 --pattern patch-validation.json --pattern universal-build.json \
+            --pattern 'GetItTaxed-*-Setup.exe' --pattern GetItTaxed-Setup.exe --dir tested
+          python scripts/stage_091.py verify --release tested --repository "$GH_REPO"
+          run=$(python -c 'import json; print(json.load(open("tested/patch-validation.json"))["run"])')
+          gh api "repos/$GH_REPO/actions/runs/$run" > tested/patch-run.json
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          report = json.loads(Path("tested/patch-validation.json").read_bytes())
+          run = json.loads(Path("tested/patch-run.json").read_bytes())
+          assert run["head_sha"] == report["source"] and run["id"] == report["run"]
+          assert run["repository"]["full_name"] == os.environ["GH_REPO"]
+          assert run["path"] == ".github/workflows/windows-091-release.yml" and run["head_branch"] == "main"
+          assert run["status"] == "completed" and run["conclusion"] == "success"
+          PY
+          gh run download "$run" -R "$GH_REPO" -n Offline-signing-receipts -D committed
+          for file in BUILD-RECEIPT.txt SHA256SUMS.txt patch-validation.json; do
+            cmp "committed/$file" "tested/$file"
+          done
       - name: Reconstruct and verify every declared signed platform update
         env:
           VERSION: ${{ steps.release.outputs.version }}
@@ -179,6 +204,17 @@ jobs:
           PREVIOUS: ${{ matrix.from_version }}
           PORTABLE: ${{ matrix.asset }}
         run: gh release download "v$PREVIOUS" --pattern "$PORTABLE" --dir tested
+      - name: Rehearse the signed updater with real progress, restart and private engine confirmation
+        if: matrix.to_version == '0.9.1'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PORTABLE: ${{ matrix.asset }}
+        run: |
+          archive=GetItTaxed-0.9.1.gitu
+          if [[ "$PLATFORM" == win-arm64 ]]; then archive=GetItTaxed-0.9.1-Windows-arm64.gitu; fi
+          python -B scripts/trial_update.py "tested/$PORTABLE" "tested/$archive" publisher/v0.9.1/feed.json \
+            "tested/visible-update-$PLATFORM.json" --platform "$PLATFORM" --base 0.9.0
       - name: Exercise actual signed upgrade, rollback and retained user data
         shell: bash
         env:
@@ -208,7 +244,9 @@ jobs:
         if: always()
         with:
           name: previous-version-upgrade-evidence-${{ matrix.case }}
-          path: tested/upgrade-from-${{ matrix.case }}.json
+          path: |
+            tested/upgrade-from-${{ matrix.case }}.json
+            tested/visible-update-*.json
           if-no-files-found: warn
   migration:
     name: Actual publisher installer handoff (${{ matrix.platform }}; ${{ matrix.execution_mode }})
@@ -369,7 +407,11 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: python scripts/collect_upgrade_evidence.py tested "$VERSION" tested/previous-upgrade-validation.json
+      # 0.9.1 is the isolated Windows ChatGPT transport patch. Its four-case
+      # installed evidence was required in prepare. Do not relabel the older
+      # full product/financial assessment as a run against these new binaries.
       - name: Require all 145 source-bound requirement and native release acceptance checks
+        if: needs.prepare.outputs.version != '0.9.1'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -416,7 +458,9 @@ jobs:
               gh release upload "v$VERSION" "tested/$asset"
             fi
           done
-          for evidence in previous-upgrade-validation.json v06-requirements-release.json native-package-x64.json native-package-arm64.json; do
+          receipts=(previous-upgrade-validation.json native-package-x64.json native-package-arm64.json)
+          if [[ "$VERSION" != 0.9.1 ]]; then receipts+=(v06-requirements-release.json); fi
+          for evidence in "${receipts[@]}"; do
             python scripts/publish_release_evidence.py "tested/$evidence" "$VERSION" --repository "$GH_REPO"
           done
       - name: Publish the authenticated and upgrade-tested draft
@@ -428,6 +472,24 @@ jobs:
           TESTED_MAIN: ${{ github.sha }}
         run: |
           python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
+          if [[ "$VERSION" == 0.9.1 ]]; then
+            gh release view "v$VERSION" --json assets,targetCommitish > tested/draft-assets.json
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          tested = Path("tested")
+          release = json.loads((tested / "draft-assets.json").read_bytes())
+          assert "Source commit: " + release["targetCommitish"] in (tested / "BUILD-RECEIPT.txt").read_text().splitlines()
+          names = {asset["name"] for asset in release["assets"]}
+          expected = {"GetItTaxed-0.9.1.gitu", "GetItTaxed-0.9.1-Windows-arm64.gitu"}
+          assert {name for name in names if name.endswith(".gitu")} == expected
+          assert not any("0.9.2" in name for name in names)
+          assert "ML-Catalogue.json" in names and "patch-validation.json" in names
+          assert all(line.split("  ", 1)[1] in names for line in (tested / "SHA256SUMS.txt").read_text().splitlines())
+          PY
+            gh release download "v$VERSION" --pattern '*.gitu' --dir published
+            for package in published/*.gitu; do cmp "$package" "tested/$(basename "$package")"; done
+          fi
           gh release edit "v$VERSION" --draft=false --prerelease=false --latest
           gh release view "v$VERSION" --json isDraft,isPrerelease,tagName > tested/published-release.json
           python - <<'PY'

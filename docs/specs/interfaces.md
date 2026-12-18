@@ -447,3 +447,14 @@ connections have access to the shared desktop dispatcher. Each request must
 pass operation discovery, argument validation and user-grant checks at execution.
 The new desktop registers its navigation targets through assistant.desktop.
 The private assistant.changed event refreshes the desktop after a change.
+
+## 0.9.1 regular ChatGPT
+
+These requests use the private desktop protocol. They are unavailable to
+assistant tools. See the [browser session contract](chatgpt-chat-091.md).
+
+| Request | Successful reply |
+|---|---|
+| `assistant.chat.start {"confirmed":true}` | `{active:true,url}` for the default browser. A new session invalidates the previous link. Never log the URL. |
+| `assistant.chat.status {}` | `{active,connected,version}`. Recent browser contact alone cannot verify a ChatGPT tool call. |
+| `assistant.chat.stop {}` | `{active:false,connected:false,version}`. Leave the local plugin grant intact. |

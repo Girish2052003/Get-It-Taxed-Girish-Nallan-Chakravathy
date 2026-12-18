@@ -104,3 +104,12 @@ installer replaces older launchers and applies same-version corrections.
 
 R52–R66 cover the shared engine, personal plugin, security, testing,
 financial assurance and acceptance evidence in [control-090.md](control-090.md).
+
+R67–R79 cover the [local plugin](chatgpt-plugin-090.md).
+R80–R85 add [control and acceptance requirements](control-amendments-090.md).
+
+## 0.9.1 regular ChatGPT access
+
+R86–R89 add an optional [private browser connection](chatgpt-chat-091.md)
+for supported regular chats. Preserve local Codex access, the current Windows
+targets, update policy, desktop permissions and offline audit operation.

@@ -15,17 +15,24 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sign_release import canonical, write_signed_archive
 from getittaxed import __version__
 from getittaxed.updates import verify_signature, UpdateError
-from published_release_history import TRANSITION_BASE, FIRST_WINDOWS64, PUBLISHED_CLIENTS
+from published_release_history import PUBLISHED_CLIENTS, minimum_client, version_components, windows64_only
 from verify_installer_architecture import prepare_portable
 from verify_published_upgrade import verify, _validate_transition
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def baseline(version):
+    if not windows64_only(version):
+        raise ValueError("A native Windows 64-bit candidate is required.")
+    return max((prior for prior in PUBLISHED_CLIENTS if version_components(prior) < version_components(version)),
+               key=version_components)
+
+
 def test_archive(root, destination, pinned):
     manifest = json.loads((root / "manifest.json").read_bytes())
     bundled = (root / "app/engine/getittaxed/release-public-key.txt").read_text().strip()
-    if not pinned or bundled != pinned or manifest.get("min_engine_version") != TRANSITION_BASE:
+    if not pinned or bundled != pinned or manifest.get("min_engine_version") != minimum_client(manifest["version"], manifest["platform"]):
         raise ValueError("The candidate must retain the approved publisher key and transition policy")
     k = Ed25519PrivateKey.generate()
     public = base64.b64encode(k.public_key().public_bytes_raw()).decode("ascii")
@@ -41,17 +48,18 @@ def test_archive(root, destination, pinned):
     return public
 
 
-def review_trial(record, target, archive_sha256, routes):
+def review_trial(record, target, archive_sha256, routes, *, version=__version__):
+    previous = baseline(version)
     if (record.get("ephemeral_test_key") is not True or record.get("candidate_only") is not True
             or record.get("native_execution") is not True
             or record.get("plugin_pairing_retained") is not True
             or record.get("operations") != routes or not routes
             or record.get("verified", {}).get("production_publisher_signature") is not False
-            or record.get("old_portable_sha256") != PUBLISHED_CLIENTS[TRANSITION_BASE][target]["sha256"]
+            or record.get("old_portable_sha256") != PUBLISHED_CLIENTS[previous][target]["sha256"]
             or record.get("candidate_sha256") != archive_sha256):
         raise ValueError("Isolated transition differs from the candidate or misstates the signing identity")
-    _validate_transition(record, target, TRANSITION_BASE, FIRST_WINDOWS64, False, "ephemeral_signature")
-    return {"from": TRANSITION_BASE, "to": FIRST_WINDOWS64, "verified_rollback": True,
+    _validate_transition(record, target, previous, version, False, "ephemeral_signature")
+    return {"from": previous, "to": version, "verified_rollback": True,
             "plugin_pairing_retained": True, "operations": routes, "ephemeral_test_key": True,
             "production_publisher_signature": False}
 
@@ -63,9 +71,8 @@ def main():
     args = parser.parse_args()
     base = args.artifacts.resolve(strict=True)
     target = "win-" + args.architecture
-    if __version__ != FIRST_WINDOWS64:
-        raise ValueError("Select the applicable migration baseline for the next release")
-    old = base / PUBLISHED_CLIENTS[TRANSITION_BASE][target]["asset"]
+    previous = baseline(__version__)
+    old = base / PUBLISHED_CLIENTS[previous][target]["asset"]
     new = base / f"GetItTaxed-{__version__}-Windows-{args.architecture}.zip"
     evidence = base / "candidate-transition.json"
     pin = (ROOT / "engine/getittaxed/release-public-key.txt").read_text().strip()
@@ -76,7 +83,7 @@ def main():
         package = root / "trial.gitu"
         public = test_archive(source, package, pin)
         receipt = verify(old, package, root / "app-test", root / "private.json", platform=target,
-                         previous=TRANSITION_BASE, current=__version__, rehearsal_key=public)
+                         previous=previous, current=__version__, rehearsal_key=public)
         if (receipt.get("plugin_pairing_retained") is not True
                 or receipt["verified"]["production_publisher_signature"] is not False
                 or receipt["verified"]["ephemeral_signature"] is not True):

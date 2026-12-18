@@ -1,0 +1,121 @@
+name: Build Get It Taxed 0.9.1 for Windows
+on:
+  push:
+    branches: [main]
+    paths: ['updates/reports/0.9.1-build.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-091-release
+  cancel-in-progress: false
+jobs:
+  prepare-upgrade:
+    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Prepare disposable successor packages for rollback tests
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
+        next=$(PYTHONPATH=scripts python -c 'from release_trust import acceptance_version; import sys; print(acceptance_version(sys.argv[1]))' "$version")
+        gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY" \
+          --ref main -f source_commit="$GITHUB_SHA" -f production_version="$version" -f acceptance_version="$next"
+  native:
+    uses: ./.github/workflows/windows-090-compatibility.yml
+    with:
+      patch: true
+  supplements:
+    uses: ./.github/workflows/windows-ml.yml
+  regression:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - name: Check release history, signing, native distribution and ChatGPT transport
+      env:
+        PYTHONPATH: engine
+      run: |
+        python -B -m unittest -v engine.tests.test_{chat_bridge,mcp,desktop_plugin,plugin_lifecycle,assistant_connection,control_catalog,control_pipe,control_authorization,measure_control_coverage,candidate_transition,feed_publication_gate,release_sequence,offline_release_signing,published_upgrade_gate,publisher_trust_gates,windows_64_delivery,stage_091}
+  stage:
+    needs: [native, prepare-upgrade, regression, supplements]
+    if: github.ref == 'refs/heads/main' && github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      RELEASE_COMMIT: ${{ github.sha }}
+      RELEASE_RUN_ID: ${{ github.run_id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - run: python -m pip install -r engine/requirements.txt -r engine/requirements-dev.txt
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: Optional-ML-*
+        path: optional-ml-evidence
+        merge-multiple: true
+    - name: Verify native ML packs for this source
+      run: |
+        mkdir release-files
+        python scripts/build_optional_ml_catalogue.py --merge optional-ml-evidence/optional-ml-catalogue-*.json --require-model-assets --output release-files/ML-Catalogue.json
+        python scripts/verify_pretrained_release.py --catalogue release-files/ML-Catalogue.json --directory optional-ml-evidence
+        python - <<'PYCODE'
+        import json, os, shutil
+        from pathlib import Path
+        catalogue = json.loads(Path('release-files/ML-Catalogue.json').read_text())
+        assert catalogue['source_commit'] == os.environ['RELEASE_COMMIT']
+        assert catalogue['source_dirty'] is False
+        assert {runtime['platform'] for runtime in catalogue['runtimes']} == {'win-x64', 'win-arm64'}
+        assert len(catalogue['runtimes']) == 2
+        for pack in catalogue['packs']:
+            shutil.copyfile(Path('optional-ml-evidence') / pack['filename'], Path('release-files') / pack['filename'])
+        for path in Path('optional-ml-evidence').glob('optional-ml-catalogue-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        for path in Path('optional-ml-evidence').glob('pretrained-provisioning-*.json'):
+            shutil.copyfile(path, Path('release-files') / path.name)
+        PYCODE
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: '{GetItTaxed-*,*-evidence-*}'
+        path: incoming
+    - name: Require 64-bit packages, interactive restart, previous upgrade and installer receipts
+      run: |
+        python scripts/stage_091.py stage --incoming incoming --release release-files --source "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY"
+        python scripts/stage_091.py verify --release release-files --repository "$GITHUB_REPOSITORY"
+    - name: Create the 0.9.1 draft for offline signing
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        python scripts/delete_merged_branches.py --tested-main "$RELEASE_COMMIT" --require-only-main --receipt release-files/branch-publication-check.json
+        gh release create v0.9.1 --target "$GITHUB_SHA" --draft --title "Get It Taxed 0.9.1" --notes-file docs/RELEASE-091.md release-files/*
+    - name: Preserve draft commitments
+      uses: actions/upload-artifact@v4
+      with:
+        name: Offline-signing-receipts
+        path: |
+          release-files/BUILD-RECEIPT.txt
+          release-files/SHA256SUMS.txt
+          release-files/patch-validation.json
+        if-no-files-found: error
+        retention-days: 30

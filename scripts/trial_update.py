@@ -1,4 +1,4 @@
-"""Rehearse a signed 0.9.0 -> 0.9.1 trial on a disposable Windows Actions runner.
+"""Rehearse a signed patch upgrade on a disposable Windows Actions runner.
 
 Run at the repository root with its usual Windows verification dependencies.
 
@@ -21,7 +21,7 @@ import sys
 import tempfile
 import zipfile
 
-BASE, TARGET = "0.9.0", "0.9.1"
+UPGRADES = {"0.9.0": "0.9.1", "0.9.1": "0.9.2"}
 
 
 def require(condition, message):
@@ -38,7 +38,8 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def stage(root, package, feed, platform):
+def stage(root, package, feed, platform, base):
+    target = UPGRADES[base]
     # This process runs only under the freshly extracted private interpreter.
     import httpx
     import getittaxed
@@ -48,7 +49,7 @@ def stage(root, package, feed, platform):
     engine = root / "app/engine"
     require((engine / "python.exe").samefile(sys.executable)
             and (engine / "getittaxed/__init__.py").samefile(getittaxed.__file__)
-            and getittaxed.__version__ == BASE, "Wrong private interpreter or initial engine")
+            and getittaxed.__version__ == base, "Wrong private interpreter or initial engine")
     wire = feed.read_bytes()
     catalogue = json.loads(wire)
     wrapped = "releases" not in catalogue
@@ -57,7 +58,7 @@ def stage(root, package, feed, platform):
         wire = b'{"releases":{"' + platform.encode("ascii") + b'":' + wire + b'}}'
     envelope = json.loads(wire)["releases"][platform]
     release = envelope["release"]
-    require(release["version"] == TARGET and release["platform"] == platform,
+    require(release["version"] == target and release["platform"] == platform,
             "The supplied envelope must target the requested trial and architecture")
 
     def chunks():
@@ -88,16 +89,16 @@ def stage(root, package, feed, platform):
     channel.progress = events.append
     discovered = channel.discover()
     require(discovered["available"] and not discovered["recovery_hold"]
-            and discovered["version"] == TARGET and discovered["platform"] == platform,
+            and discovered["version"] == target and discovered["platform"] == platform,
             "Automatic discovery did not offer the trial")
     fetched = channel.fetch()
-    require(fetched["ready"] and fetched["version"] == TARGET and fetched["platform"] == platform,
+    require(fetched["ready"] and fetched["version"] == target and fetched["platform"] == platform,
             "The updater did not accept the signed package")
     verified, cache = channel.pending
     require(verified["verified"] and digest(Path(cache)) == release["sha256"] == digest(package),
             "Cached package differs from the signed delivery bytes")
     result = channel.stage_pending()
-    require(result["restart_required"] and result["version"] == TARGET
+    require(result["restart_required"] and result["version"] == target
             and (root / "GetItTaxed.Launcher.exe").samefile(result["activation_executable"]),
             "Wrong activation handoff")
     require(requests == ["feed", "feed", "package"], "Expected fresh discovery, fetch and download")
@@ -119,10 +120,11 @@ def stage(root, package, feed, platform):
                 "package_verified": True, "discovered": discovered, "fetched": fetched,
                 "staged_version": result["version"], "progress_events": events}
     (root.parent / "staged.json").write_text(json.dumps(evidence), encoding="utf-8")
-    print("Private engine staged", TARGET, "with", len(events), "events", phases, flush=True)
+    print("Private engine staged", target, "with", len(events), "events", phases, flush=True)
 
 
 def verify(args):
+    base, target = args.base, UPGRADES[args.base]
     sys.path.insert(0, str(Path.cwd() / "scripts"))
     from verify_installer_architecture import prepare_portable
     from verify_interactive_windows_update import observe
@@ -138,14 +140,14 @@ def verify(args):
         for key in ("PYTHONSTARTUP", "PYTHONHOME", "PYTHONPATH", "GETITTAXED_UPDATE_RESULT",
                     "GETITTAXED_UPDATE_READY", "GETITTAXED_UPDATE_TARGET"):
             env.pop(key, None)
-        prepared = prepare_portable(portable, root, args.platform, BASE)
+        prepared = prepare_portable(portable, root, args.platform, base)
         python = root / "app/engine/python.exe"
         # The updater journals its own PID and its parent's. Both short-lived
         # processes must exit before the unmodified launcher waits for them.
         relay = ("import subprocess,sys;"
                  "sys.exit(subprocess.run(sys.argv[1:],timeout=900).returncode)")
         subprocess.run([sys.executable, "-I", "-B", "-c", relay, python, "-B", "-X", "utf8",
-                        Path(__file__).resolve(), "--stage", root, package, feed, args.platform],
+                        Path(__file__).resolve(), "--stage", root, package, feed, args.platform, base],
                        check=True, env=env, cwd=root, timeout=960)
         staged = read(work / "staged.json")
         with zipfile.ZipFile(package) as archive:
@@ -159,15 +161,15 @@ def verify(args):
             if log.is_file():
                 print(log.read_text(encoding="utf-8-sig")[-1200:], flush=True)
         record = log.read_text(encoding="utf-8-sig")
-        require("Restarted desktop confirmed settings and engine for version " + TARGET in record
-                and "Update committed after desktop/private-engine health verification. Version " + TARGET in record
+        require("Restarted desktop confirmed settings and engine for version " + target in record
+                and "Update committed after desktop/private-engine health verification. Version " + target in record
                 and not (root / "update-transaction.json").exists(), "Desktop confirmation or commit missing")
         require(digest(root / "GetItTaxed.Launcher.exe") == prepared["launcher_sha256"],
                 "The stable launcher changed during the trial")
         receipt = read(root / "app/installed-release.json")
         rollback = read(root / "rollback/installed-release.json")
-        require(receipt == signed and receipt["version"] == TARGET and receipt["platform"] == args.platform
-                and rollback["version"] == BASE and rollback["platform"] == args.platform
+        require(receipt == signed and receipt["version"] == target and receipt["platform"] == args.platform
+                and rollback["version"] == base and rollback["platform"] == args.platform
                 and rollback["files"] == read(root / "manifest.json")["files"], "Wrong release or recovery copy")
         for folder, manifest in (("app", receipt), ("rollback", rollback)):
             for name, expected in manifest["files"].items():
@@ -175,8 +177,8 @@ def verify(args):
                         f"Unexpected bytes in {folder} for {name}")
         version = subprocess.check_output([python, "-B", "-c", "import getittaxed; print(getittaxed.__version__)"],
                                           env=env, cwd=root, timeout=30, text=True).strip()
-        require(version == TARGET, "The committed private engine reports the wrong version")
-        report = {"passed": True, "platform": args.platform, "from_version": BASE, "to_version": version,
+        require(version == target, "The committed private engine reports the wrong version")
+        report = {"passed": True, "platform": args.platform, "from_version": base, "to_version": version,
                   "trial_only": True, "published_upgrade": False, "live_delivery_tested": False,
                   "portable": prepared, "publisher_channel": staged, "visible_progress": levels,
                   "desktop_ready": True, "committed": True, "normal_desktop_close": True,
@@ -184,17 +186,18 @@ def verify(args):
                   "rollback_files_verified": len(rollback["files"]), "stable_launcher_unchanged": True}
     args.evidence.parent.mkdir(parents=True, exist_ok=True)
     args.evidence.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print("Passed signed trial", args.platform, BASE, "->", TARGET, args.evidence)
+    print("Passed signed trial", args.platform, base, "->", target, args.evidence)
 
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--stage"]:
         require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows CI only")
-        stage(*map(Path, sys.argv[2:5]), sys.argv[5])
+        stage(*map(Path, sys.argv[2:5]), sys.argv[5], sys.argv[6])
     else:
         parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
         for name in ("portable", "package", "feed", "evidence"):
             parser.add_argument(name, type=Path)
+        parser.add_argument("--base", choices=tuple(UPGRADES), default="0.9.1")
         parser.add_argument("--platform", required=True, choices=["win-x64", "win-arm64"])
         arguments = parser.parse_args()
         require(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true", "Windows CI only")

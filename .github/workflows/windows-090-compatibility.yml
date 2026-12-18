@@ -4,6 +4,11 @@ on:
     branches: [main]
     paths: ['updates/reports/0.9.0-windows-compatibility.md']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      patch:
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
@@ -11,6 +16,7 @@ env:
   AVALONIA_TELEMETRY_OPTOUT: '1'
 jobs:
   reproduce:
+    if: inputs.patch != true
     name: Reproduce the original 0.8.3 rollback on NT 10 build 20348
     runs-on: windows-2022
     timeout-minutes: 18
@@ -74,7 +80,7 @@ jobs:
         PYTHONPATH: engine
       shell: pwsh
       run: |
-        python -B -m unittest -v engine.tests.test_architecture engine.tests.test_managed_runtime_windows_gate engine.tests.test_windows_runtime_packaging engine.tests.test_full_control engine.tests.test_installer_architecture engine.tests.test_windows_64_delivery engine.tests.test_update_architecture engine.tests.test_automatic_updates engine.tests.test_update_download_recovery engine.tests.test_paired_updates engine.tests.test_control_catalog engine.tests.test_control_authorization engine.tests.test_measure_control_coverage engine.tests.test_updates_release engine.tests.test_paired_loopback_delivery
+        python -B -m unittest -v engine.tests.test_architecture engine.tests.test_managed_runtime_windows_gate engine.tests.test_windows_runtime_packaging engine.tests.test_full_control engine.tests.test_installer_architecture engine.tests.test_windows_64_delivery engine.tests.test_update_architecture engine.tests.test_automatic_updates engine.tests.test_update_download_recovery engine.tests.test_paired_updates engine.tests.test_control_catalog engine.tests.test_control_authorization engine.tests.test_measure_control_coverage engine.tests.test_updates_release engine.tests.test_paired_loopback_delivery engine.tests.test_chat_bridge engine.tests.test_assistant_connection engine.tests.test_mcp engine.tests.test_plugin_lifecycle engine.tests.test_desktop_plugin engine.tests.test_control_pipe engine.tests.test_candidate_transition
         if ($LASTEXITCODE) { throw 'Windows compatibility checks failed.' }
         $os = Get-CimInstance Win32_OperatingSystem
         [ordered]@{ source = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID; os = $os.Caption; build = $os.BuildNumber; arch = '${{ matrix.architecture }}' } | ConvertTo-Json | Set-Content artifacts/build-host.json
@@ -136,6 +142,10 @@ jobs:
         - architecture: arm64
           runner: windows-11-arm
           execution: native
+  candidate-upgrade:
+    if: inputs.patch == true
+    needs: windows
+    uses: ./.github/workflows/windows-candidate-transition.yml
   universal-build:
     name: Assemble universal installer
     needs:
@@ -263,7 +273,9 @@ jobs:
         if ($LASTEXITCODE) { throw 'Dependency selection failed.' }
         python -m pip install -r tested/deps.txt
         if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
-        python -B scripts/verify_installer_architecture.py prepare-portable "tested/GetItTaxed-0.9.0-Windows-$arch.zip" probe --expected-platform "win-$arch" --version 0.9.0 --evidence tested/portable.json
+        $version = python -c "import sys; sys.path.insert(0,'engine'); from getittaxed import __version__; print(__version__)"
+        if ($LASTEXITCODE) { throw 'Version discovery failed.' }
+        python -B scripts/verify_installer_architecture.py prepare-portable "tested/GetItTaxed-$version-Windows-$arch.zip" probe --expected-platform "win-$arch" --version $version --evidence tested/portable.json
     - name: Verify an interactive restart with the installed launcher and desktop
       run: python -B scripts/verify_interactive_windows_update.py probe tested/interactive-${{ matrix.arch }}.json
     - uses: actions/upload-artifact@v4

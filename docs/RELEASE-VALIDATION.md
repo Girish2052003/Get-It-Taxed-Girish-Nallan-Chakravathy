@@ -1,3 +1,9 @@
+# Windows 0.9.1
+
+[Setup](FIRST-START.md) · [Changes](RELEASE-091.md) · [Application control](LOCAL-ASSISTANT.md) · [Chat requirements](specs/chatgpt-chat-091.md)
+
+The [0.9.1 patch workflow](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/.github/workflows/windows-091-release.yml) covers the desktop transport, permission checks, Windows x64 and ARM64, installation, optional learning packs and upgrade preparation. Check the exact release receipts, signed update and final installed version independently. These checks do not establish that a specific signed-in ChatGPT client can call the private plugin. Record each [client trial](specs/chatgpt-chat-091.md#live-client-checks) separately. Real financial reconciliation remains open.
+
 # Windows 0.9.0
 
 [Setup](FIRST-START.md) · [Changes](RELEASE-090.md) · [Application control](LOCAL-ASSISTANT.md) · [Acceptance criteria](specs/control-090.md)
