@@ -14,7 +14,7 @@ from .language import RuleError, aggregate, expression, field_key, heading_defin
 from .source_binding import SourceBinder
 
 
-COMPILER_CONTRACT = 19
+COMPILER_CONTRACT = 21
 
 
 def unresolved(requirement, category, reason, *, clause=None, candidates=None):
@@ -969,6 +969,7 @@ def compile_requirement(requirement, template, inventory, scope, *, intent=None,
                 "deterministic": {"compiler_contract": COMPILER_CONTRACT, "status": "compiled", "clause_coverage": intent.get("coverage", []),
                                   "bindings": bindings, "rules_sha256": fingerprint(intent),
                                   **({"keyed_row": True} if intent.get("keyed_row") else {}),
+                                  **({"filtered_grid": True} if intent.get("setting_refs") else {}),
                                   **({"heading_equations": True} if intent.get("heading_equations") else {}),
                                   **({"filter_parameters": intent["filter_parameters"]} if intent.get("filter_parameters") else {}),
                                   **({"partial_output_intents": [copy.deepcopy(column["unresolved"]) for column in operation.get("columns", []) if "unresolved" in column]}

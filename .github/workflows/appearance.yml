@@ -8,6 +8,11 @@ on:
       - 'branding/**'
       - 'packaging/installer.iss'
       - '.github/workflows/appearance.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/appearance.yml'
 permissions:
   contents: read
 jobs:
@@ -299,4 +304,7 @@ jobs:
         path: captures/
         if-no-files-found: warn
         retention-days: 30
-    if: github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))

@@ -95,6 +95,10 @@ def _review(category, reason, read_error=False):
         return "Source check failed", "Check the file opens and the folder is complete. Start a fresh audit."
     if category in {"processing_failure", "branch_processing_failure", "verification_failed", "execution_unverified"}:
         return "Check failed", "Open Details and check the failed step. The data may still be present."
+    if category == "excel_precision":
+        return "Excel number limit", "Check the exact source value and the calculation before using this figure."
+    if category == "repair_failed":
+        return "Repair failed", "Check the earlier attempt in Details. Confirm the instruction and its source."
     if category == "missing":
         if read_error:
             return "Source check incomplete", "Fix the source errors first. A failed read can hide available data."

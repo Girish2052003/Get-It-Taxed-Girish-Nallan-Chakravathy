@@ -293,14 +293,18 @@ def provider_answer(data, case):
              "description": case["declarations"][address], "refs": [refs[address]]}
             for target, metric, address in zip(case["targets"], ("sum", "count"), ("A1", "A2"), strict=True)]}
     families = document["sources"]["family_index"]["entries"]
-    table = next(entry["table_id"] for entry in families if case["heading"] in entry["columns"])
+    entry = next(entry for entry in families if case["heading"] in entry["columns"])
+    source = ({"relation": {"type": "family", "family_id": entry["family_id"]}}
+              if case.get("all_files") else {"table_id": entry["table_id"]})
     tasks, cells = [], []
     for obligation in document["requirements"]:
         sheet, target = obligation["sheet"], obligation["target"]
         key = sheet + "!" + target
-        operation = {"type": "aggregate", "table_id": table, "aggregate": "count"}
+        operation = {"type": "aggregate", **source, "aggregate": "count"}
         if target == case["targets"][0]:
             operation.update(aggregate="sum", field=case["heading"])
+            if case.get("round_cents"):
+                operation["rounding"] = {"places": 2, "mode": "half_up"}
         tasks.append({"id": key, "sheet": sheet, "target": target, "kind": "aggregate",
                       "depends_on": [], "requirement_refs": obligation["refs"], "operation": operation})
         cells.append({"sheet": sheet, "cell": target, "kind": "output", "task_id": key,

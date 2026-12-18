@@ -608,6 +608,9 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
             verify_row(task, current_cells(), policy, (context or {}).get("inventory"))
         if cites_equations(task):
             verify_equations(task, current_cells(), policy, (context or {}).get("inventory"))
+        from .deterministic.filtered_grids import check_grid_context, verify_filtered_grid
+        if check_grid_context(task, policy, template_cells is not None or (context or {}).get("template_path")):
+            verify_filtered_grid(task, current_cells(), policy, (context or {}).get("inventory"))
     except ValueError as exc:
         raise EvidenceError("ungrounded_requirement", str(exc)) from exc
 

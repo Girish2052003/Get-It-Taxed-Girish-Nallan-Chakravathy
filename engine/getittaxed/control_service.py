@@ -15,7 +15,7 @@ from . import __version__
 from .config import DEFAULTS, _reject_embedded_credentials, atomic_json
 from .control_tools import validate
 from .diagnostics import _run_id
-from .mcp_workspace import ToolError, Workspace, _check, _path, _diagnostics
+from .mcp_workspace import ToolError, Workspace, _check, _path, _diagnostics, _summary
 from .paths import within_protected_path
 from .workspace_catalog import APPEARANCE, PERMISSIONS
 
@@ -267,6 +267,7 @@ class Control:
         self.session_files = None
         self.log = app.data_dir / "assistant" / "activity.json"
         self.artifacts = Workspace(*(str(app.data_dir),) * 4, True, False)
+        self._publications = {}
 
     def _file_scope(self):
         with self.lock:
@@ -635,18 +636,65 @@ class Control:
         if method == "files.list":
             return self._list(params)
         if method in {"audit.read", "audit.workbooks"}:
-            run = params["run_id"]
-            if not _run_id(run) or params.get("offset", 0) < 0:
-                raise ToolError("Check the run ID and offset.")
-            record = app.dispatch("audit.status", {"run_id":run})
-            if not record.get("guided_root") or record.get("invocation_active"):
-                raise ToolError("Use a completed guided audit with a result folder.")
-            with self.lock:
-                self.artifacts.folders[run] = Path(record["guided_root"]).parent
-                if method == "audit.workbooks":
-                    return self.artifacts._results(run, record, params.get("offset", 0))
-                return self.artifacts._read_artifact(run, params["artifact_id"], params.get("offset", 0))
+            return self._workbooks(method, params)
         return app.dispatch(method, params)
+
+    @staticmethod
+    def _publication(record):
+        if (record.get("invocation_active") is not False or record.get("status") not in {"verified", "partial"}
+                or not record.get("guided_root") or not record.get("result_workbook")):
+            return None
+        # A resume can publish a different workbook under the same run ID and filename.
+        return tuple(record.get(key) for key in ("run_id", "status", "guided_root", "result_dir", "result_kind",
+                                                "result_workbook", "filled_templates", "result_sha256",
+                                                "execution_completed_monotonic"))
+
+    def _forget_publication(self, run):
+        self._publications.pop(run, None)
+        self.artifacts.folders.pop(run, None)
+        for path, _, _ in self.artifacts.artifacts.pop(run, ()):
+            self.artifacts._blocks.pop(path, None)
+
+    def _workbooks(self, method, params):
+        run, offset = params["run_id"], params.get("offset", 0)
+        if not _run_id(run) or offset < 0:
+            raise ToolError("Check the run ID and offset.")
+        record = self.app.dispatch("audit.status", {"run_id": run})
+        version = self._publication(record)
+        changed = "The audit results changed. List audit.workbooks again from offset zero."
+        with self.lock:
+            if self._publications.get(run) != version:
+                self._forget_publication(run)
+            if version is None:
+                if method == "audit.read":
+                    raise ToolError("Use an artifact listed by audit.workbooks for a completed guided audit.")
+                active = record.get("invocation_active") is True
+                if active:
+                    reason, action = "in_progress", "audit.status"
+                elif record.get("status") in {"verified", "partial"} and not record.get("guided_output"):
+                    reason, action = "not_guided", "audit.review"
+                else:
+                    reason, action = "no_publication", "control.explain"
+                return {**_summary(record), "active": active, "kind": "unavailable", "reason": reason,
+                        "next_operation": action, "total_artifacts": 0, "artifacts": []}
+            if method == "audit.workbooks" and offset == 0:
+                self.artifacts.folders[run] = Path(record["guided_root"]).parent
+                result = self.artifacts._results(run, record, offset)
+                self._publications[run] = version
+            elif run not in self._publications:
+                raise ToolError(changed)
+            elif method == "audit.workbooks":
+                result = self.artifacts._results(run, record, offset)
+            else:
+                result = self.artifacts._read_artifact(run, params["artifact_id"], offset)
+        # Hashing the workbook can take long enough for a resume to withdraw it.
+        latest = self.app.dispatch("audit.status", {"run_id": run})
+        if self._publication(latest) != version:
+            with self.lock:
+                if self._publications.get(run) == version:
+                    self._forget_publication(run)
+            raise ToolError(changed)
+        return result
 
     def _list(self, params):
         key = {"template":"template_path", "source":"source_path", "output":"output_dir"}[params["root"]]

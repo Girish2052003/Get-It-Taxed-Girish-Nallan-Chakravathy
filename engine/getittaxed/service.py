@@ -709,6 +709,22 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
     issue_by_task = {i["task_id"]: i for i in issues if i.get("task_id") in tasks}
     failure_evidence_refs = {issue.get("task_id"): (index, issue) for index, issue in enumerate(outcome["issues"])
                              if issue.get("task_id") in tasks and issue.get("evidence")}
+    # A rejected repair can supply a new terminal reason but no new measured
+    # evidence. Keep the two attempts distinct. Index once for large tables.
+    prior_precision = {}
+    for identity, (_, failure) in failure_evidence_refs.items():
+        attempt = failure.get("evidence_attempt")
+        latest = outcome.get("attempts", {}).get(identity)
+        if (failure.get("category") != "repair_failed" or type(attempt) is not int
+                or type(latest) is not int or not 1 <= attempt < latest
+                or not isinstance(failure["evidence"], dict)):
+            continue
+        checks = failure["evidence"].get("publication_checks")
+        for check in checks if isinstance(checks, list) else ():
+            if (isinstance(check, dict) and check.get("category") == "excel_precision"
+                    and check.get("precision_code") == "significant_digits"
+                    and isinstance(check.get("sheet"), str) and isinstance(check.get("cell"), str)):
+                prior_precision[identity, check["sheet"], check["cell"]] = attempt
     entries = []
     def unresolved_projection_entry(key, classification=None):
         unknown = partial_unknowns[key]
@@ -764,6 +780,12 @@ def final_accountability(plan, template, outcome, *, provisional_task=None):
                 index, failure = failure_evidence_refs[cell["task_id"]]
                 entry["evidence_ref"] = f"tasks.issues[{index}].evidence"
                 entry["evidence_attempt"] = failure.get("evidence_attempt")
+                earlier = prior_precision.get((cell["task_id"], *key))
+                if earlier and not outside_table and issue and issue["category"] == "repair_failed":
+                    entry["reason"] = (f"Attempt {earlier} produced more than 15 significant digits. "
+                                       "Excel cannot keep that value exact. Check the source and specify a "
+                                       "rounding method and places only if allowed. Later repair failed. "
+                                       + entry["reason"])
             issues.append({"category": issue.get("category", "unresolved") if issue else "unresolved",
                            "sheet": cell["sheet"], "cell": cell["cell"], "reason": entry["reason"], "task_id": cell.get("task_id")})
         entries.append(entry)
@@ -1229,13 +1251,29 @@ class Application:
                 events.join_thread()
                 changes = {"elapsed_seconds": elapsed + min(remaining, time.monotonic()-started), "invocation_started_at": None}
                 if reason:
-                    message = {"deadline": "The whole-audit execution deadline was reached. Completed checkpoints are retained; this run has no execution time remaining.",
-                               "cancelled": "Audit cancelled. Completed checkpoints and remaining repair budgets are retained.",
-                               "interrupted": "The audit worker stopped unexpectedly; completed checkpoints are retained."}[reason]
+                    from .audit_activity import deadline_message
                     previous = self.record(run_id)
+                    if reason == "deadline":
+                        message = deadline_message(previous)
+                    elif reason == "cancelled":
+                        message = "Audit cancelled. Completed checkpoints and remaining repair budgets are retained."
+                    else:
+                        message = "The audit worker stopped unexpectedly. Completed checkpoints are retained."
+                    issues = list(previous.get("issues", []))
+                    stop = {"category": "timeout" if reason == "deadline" else reason, "reason": message}
+                    if not issues or issues[-1] != stop:
+                        issues.append(stop)
+                    progress = {"message": message}
+                    if reason == "deadline" and isinstance(previous.get("progress"), dict):
+                        prior = previous["progress"]
+                        phase = prior.get("phase") or previous.get("status")
+                        if phase in ("queued", "indexing", "planning", "running", "reporting"):
+                            progress["phase"] = phase
+                        if phase == "indexing":
+                            progress.update({k: prior[k] for k in ("worksheet_rows", "feature_rows")
+                                             if type(prior.get(k)) is int and 0 < prior[k] <= 1048576})
                     changes.update(status="cancelled" if reason == "cancelled" else "failed" if reason == "deadline" else "interrupted",
-                                   issues=[*previous.get("issues", []), {"category": "timeout" if reason == "deadline" else reason, "reason": message}],
-                                   progress={"message": message})
+                                   issues=issues, progress=progress)
                 self._update(run_id, **changes)
                 if reason:
                     self._refresh_withheld_report_notice(run_id)

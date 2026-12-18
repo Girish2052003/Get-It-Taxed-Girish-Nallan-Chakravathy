@@ -16,7 +16,7 @@ from acceptance_artifacts import (installed_alia_source, native_receipts, sha256
 from getittaxed.control_catalog import OPERATIONS
 from getittaxed import publication
 from prepare_signed_release import verify_receipt
-from prove_workbook_coverage import OBLIGATIONS
+from prove_workbook_coverage import GRID_INPUTS, OBLIGATIONS
 from verify_candidate_transition import review_trial
 from verify_installer_architecture import checked_windows_assembly, inspect_portable
 from verify_v07_matrix import (CANDIDATE, WINDOWS, check_installers, check_payloads, check_update,
@@ -134,7 +134,8 @@ def verify_bounded(bounded, source, bundle_sha256):
 
 
 def verify_completion(proof):
-    fields(proof, source_sha256=sha256(ROOT / "engine/getittaxed/publication.py"),
+    fields(proof, grid_sha256={name: sha256(ROOT / "engine/getittaxed" / name) for name in GRID_INPUTS},
+           source_sha256=sha256(ROOT / "engine/getittaxed/publication.py"),
            proof_sha256=sha256(ROOT / "scripts/prove_workbook_coverage.py"), solver="4.13.4")
     checks = proof["checks"]
     demand(tuple(c["obligation"] for c in checks) == OBLIGATIONS

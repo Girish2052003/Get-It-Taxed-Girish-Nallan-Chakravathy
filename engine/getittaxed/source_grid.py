@@ -1,7 +1,5 @@
 """Loss-accountable heading and structural row inference for ordinary source grids."""
 from collections import Counter
-from decimal import Decimal
-from fractions import Fraction
 import itertools
 import json
 import re
@@ -125,15 +123,25 @@ def retained_header_candidate(metadata, following_rows):
             **metadata.get("header_evidence", {})}
 
 
+# Summary detection only compares column sums. Every accepted decimal is
+# an exact multiple of 10^-300, including scientific notation. Accumulate
+# in these units without reducing two rational fractions per source cell.
+# The original strings, units, and the financial engine are independent.
+_MAX_EXPONENT = 300
+_POWERS = tuple(10**n for n in range(2 * _MAX_EXPONENT + 1))
+
+
 def _numeric(value):
     if not isinstance(value, str) or not value or value[0] not in "+-.0123456789" or len(value) > 160:
         return None
     if not _NUM.fullmatch(value):
         return None
-    dec = Decimal(value)
-    if abs(dec.as_tuple().exponent) > 300:
+    mantissa, _, exponent = value.lower().partition("e")
+    whole, _, digits = mantissa.partition(".")
+    shift = _MAX_EXPONENT + int(exponent or "0") - len(digits)
+    if not 0 <= shift < len(_POWERS):
         return None
-    return Fraction(dec)
+    return int(whole + digits) * _POWERS[shift]
 
 
 def _numeric_fields(values):
@@ -428,10 +436,16 @@ def grid_tables(rows, sheet, fmt):
             extend(len(vals))
             unavailable = extra.get("unavailable_cells", {})
             if unavailable:
-                extra["unavailable_fields"] = {
-                    columns[wb.coordinates(loc)[1]-1]: {"cell": loc,
+                # Masking native tables can trim trailing nulls. A formula
+                # or error still occupies a column even without a cached value.
+                fields = {}
+                for loc, value in unavailable.items():
+                    column = wb.coordinates(loc)[1]
+                    if column > len(columns):
+                        extend(column)
+                    fields[columns[column - 1]] = {"cell": loc,
                         "category": "unsupported" if value.startswith("=") else "processing_failure", "detail": value}
-                    for loc, value in unavailable.items()}
+                extra["unavailable_fields"] = fields
             numeric = _numeric_fields(vals)
             role, reason = _row_role(vals, extra, values, rn or 0, preamble, numeric, sums, group, last_summary,
                                      (sheet is not None and bool(preamble)) or bool(meta.get("preamble_count")))

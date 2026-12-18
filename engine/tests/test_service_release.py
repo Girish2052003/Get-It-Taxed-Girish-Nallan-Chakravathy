@@ -433,6 +433,33 @@ class ServiceReleaseTests(unittest.TestCase):
         accountability = json.loads(next(Path(record["output_dir"]).glob("*-accountability.json")).read_text())
         self.assertEqual(next(c for c in accountability["cells"] if c["cell"] == "B2")["status"], "unresolved")
 
+    def test_repair_keeps_prior_precision_diagnosis_only_on_the_affected_cell(self):
+        _, plan, template, _ = self.fixture()
+        check = {"sheet": "Audit", "cell": "B2", "category": "excel_precision",
+                 "precision_code": "significant_digits", "exact": "12345678901234567.89"}
+        failure = {"task_id": "T", "category": "repair_failed", "reason": "Operation changed.",
+                   "evidence_attempt": 1, "evidence": {"publication_checks": [check]}}
+        outcome = {"results": {}, "attempts": {"T": 4}, "issues": [failure]}
+        entries, writes, issues, summary = final_accountability(plan, template, outcome)
+        cells = {c["cell"]: c for c in entries}
+        self.assertIn("Attempt 1", cells["B2"]["reason"])
+        self.assertIn("15 significant digits", cells["B2"]["reason"])
+        self.assertIn(failure["reason"], cells["B2"]["reason"])
+        self.assertNotIn(check["exact"], cells["B2"]["reason"])
+        self.assertEqual(failure["reason"], cells["C2"]["reason"])
+        self.assertEqual("repair_failed", next(i for i in issues if i.get("cell") == "B2")["category"])
+        self.assertEqual(0, summary["verified_cells"])
+        self.assertTrue(all(w["value"] is None for w in writes if w["kind"] == "value"))
+        for invalid in ([{**check, "sheet": "Other"}], [{**check, "precision_code": "numeric_range"}],
+                        [None], None, {}, "malformed"):
+            failure["evidence"]["publication_checks"] = invalid
+            entries = final_accountability(plan, template, outcome)[0]
+            self.assertEqual(failure["reason"], next(c for c in entries if c["cell"] == "B2")["reason"])
+        failure["evidence"]["publication_checks"] = [check]
+        failure["evidence_attempt"] = 4
+        entries = final_accountability(plan, template, outcome)[0]
+        self.assertEqual(failure["reason"], next(c for c in entries if c["cell"] == "B2")["reason"])
+
     def test_final_gate_rejects_writes_to_intentionally_preserved_cells(self):
         _, plan, template, _ = self.fixture()
         receipt = {"status": "computed", "value": [["changed"]], "evidence": {"matching_records": 1},

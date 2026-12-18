@@ -38,19 +38,21 @@ internal sealed class TaskbarShortcut : IDisposable
         _ = SetCurrentProcessExplicitAppUserModelID(Identity);
     }
 
-    private TaskbarShortcut(string profile, Application app)
+    private TaskbarShortcut(string profile, Application app, Window? isolatedWindow)
     {
         signal = new EventWaitHandle(false, EventResetMode.AutoReset, EventName(profile), Scope);
         listener = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
         {
+            // Normal startup registers before MainWindow is assigned. Resolve it
+            // on the dispatcher, but keep a separate probe tied to its own HWND.
             if (!app.Dispatcher.HasShutdownStarted)
-                app.Dispatcher.InvokeAsync(() => OnShortcut(app.MainWindow), DispatcherPriority.Normal);
+                app.Dispatcher.InvokeAsync(() => OnShortcut(isolatedWindow ?? app.MainWindow), DispatcherPriority.Normal);
         }, null, Timeout.Infinite, executeOnlyOnce: false);
     }
 
-    internal static TaskbarShortcut? Listen(string profile, Application app)
+    internal static TaskbarShortcut? Listen(string profile, Application app, Window? isolatedWindow = null)
     {
-        try { return new TaskbarShortcut(profile, app); }
+        try { return new TaskbarShortcut(profile, app, isolatedWindow); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
         { return null; }
     }
@@ -99,8 +101,8 @@ internal sealed class TaskbarShortcut : IDisposable
         if (target != IntPtr.Zero && IsWindowEnabled(target)) SetForegroundWindow(target);
     }
 
-    // Invoked only by the installed synthetic integration probe. Use a fresh
-    // isolated signal so the test cannot change a real user's running window.
+    // The installed check uses the main window. The layout check creates a
+    // second window while the screenshot host remains open on the same thread.
     internal static async Task VerifyWindowAsync(Window window)
     {
         var handle = new WindowInteropHelper(window).Handle;
@@ -109,7 +111,10 @@ internal sealed class TaskbarShortcut : IDisposable
             throw new InvalidOperationException("The desktop lacks its taskbar identity or minimize control.");
 
         string profile = Guid.NewGuid().ToString("N");
-        using var probe = Listen(profile, Application.Current)
+        var app = Application.Current;
+        var host = app.MainWindow;
+        var originalHost = (host.WindowState, host.IsVisible);
+        using var probe = Listen(profile, app, ReferenceEquals(host, window) ? null : window)
             ?? throw new InvalidOperationException("Could not register the isolated window signal.");
         var state = window.WindowState;
         SystemCommands.MinimizeWindow(window);
@@ -125,5 +130,7 @@ internal sealed class TaskbarShortcut : IDisposable
         for (int i = 0; i < 100 && !window.IsVisible; i++) await Task.Delay(25);
         if (!window.IsVisible || !window.ShowInTaskbar || IsIconic(handle) || window.WindowState != state)
             throw new InvalidOperationException("A fresh shortcut did not restore the hidden desktop.");
+        if (!ReferenceEquals(host, app.MainWindow) || (host.WindowState, host.IsVisible) != originalHost)
+            throw new InvalidOperationException("The isolated shortcut changed the host desktop.");
     }
 }
