@@ -57,6 +57,8 @@ PATCH_CHECKS = (
     "text_selection.drag_range", "text_selection.reverse_drag", "text_selection.binding_preserved",
     "text_selection.stale_cleared", "text_selection.native_controls_unchanged",
 )
+if VERSION == "0.9.3":
+    PATCH_CHECKS += ("windows_form_bindings.live_activity.audit_idle_policy",)
 EVIDENCE = ("native-architecture", "installed-native-architecture", "update-validation",
             "runtime-preparation", "crt-bundle-validation", "portable-integrity")
 

@@ -11,6 +11,8 @@
 - When a request times out, the app checks whether smaller sections would fit the remaining budget. A pause preserves checked proposals and reviews. Connection and upload failures no longer cause the app to split workbook pages.
 - The cell review includes source evidence for partial tables and failed calculations when available. It keeps missing fields distinct from genuine zeros.
 - Each branch must reconcile its own cell counts and report before the whole audit can be marked verified. The app distinguishes a checked empty selection from a workbook filled with values.
+- While the desktop has fresh confirmation that an audit is active, a plugged-in PC can postpone automatic idle sleep. It stops refreshing the timer for a paused or finished audit, battery use, low power or stale status. The display can turn off. Manual sleep, closing the lid and power settings still apply.
+- The companion chat update checks the same authorized session after a long interruption. It rejects commands delayed past the connection window. The private Site delivers this change separately from the desktop installer.
 
 ## Check a completed workbook
 

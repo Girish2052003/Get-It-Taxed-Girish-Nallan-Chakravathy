@@ -267,3 +267,87 @@ test("embedded transport works against private relay and resumes after lost netw
   await delay(30)
   assert.equal((await call("connection")).linked,false)
 })
+
+test("poll interrupted by standby refreshes only the original session before taking more work",async()=>{
+  for(const replaced of [false,true]){
+    const {link,call,db}=make()
+    let now=1, suspend=false, writes=0
+    const signals=[], actions=[]
+    const transport=desktopTransport({
+      tools:["get_it_taxed_execute"],now:()=>now,signal:s=>signals.push(s),
+      local:async a=>a==="ping"?{version}:{ok:true,result:{writes:++writes}},
+      cloud:async (action,payload)=>{
+        actions.push(action)
+        // Suspend after the freshness probe but before the poll reaches the relay.
+        if(suspend&&action==="poll"){
+          suspend=false
+          now+=120000
+          db.exec("UPDATE sessions SET seen=0")
+          if(replaced)assert.equal((await link("attach",{version},"a",randomUUID())).status,200)
+        }
+        const r=await link(action,payload)
+        if(!r.ok)throw new LinkError(r.status)
+        return r.json()
+      }
+    })
+    await transport.start()
+    suspend=true
+    await transport.tick()
+    assert.equal(signals.at(-1),"offline")
+    transport.policy(false)
+    now+=120000
+    const before=actions.length
+    await transport.tick()
+    assert.equal(actions.length,before)
+    transport.policy(true)
+    await transport.tick()
+    assert.equal(signals.at(-1),replaced?"stopped":"online")
+    assert.equal(actions.filter(a=>a==="attach").length,1)
+    assert.equal(actions.filter(a=>a==="refresh").length,1)
+    assert.equal(writes,0)
+    assert.equal((await call("connection")).linked,true)
+    if(replaced){
+      const stopped=actions.length
+      now+=120000
+      await transport.tick()
+      assert.equal(actions.length,stopped)
+      continue
+    }
+    const result=call("execute",{operation:"example.setting"})
+    await delay(50)
+    await transport.tick()
+    assert.equal((await result).writes,1)
+    await transport.tick()
+    assert.equal(writes,1)
+  }
+})
+
+test("a queued command delivered after the desktop goes stale cannot run on wake",async()=>{
+  const {link,call,db}=make()
+  let now=1, writes=0
+  const transport=desktopTransport({
+    tools:["get_it_taxed_execute"],now:()=>now,signal:()=>{},
+    local:async a=>a==="ping"?{version}:{ok:true,result:{writes:++writes}},
+    cloud:async (action,payload)=>{
+      const r=await link(action,payload)
+      if(!r.ok)throw new LinkError(r.status)
+      const data=await r.json()
+      if(data.job){
+        // The relay already claimed this job, but the desktop went to sleep
+        // before WebView delivered the poll callback to the local controller.
+        now+=120000
+        db.exec("UPDATE sessions SET seen=0")
+      }
+      return data
+    }
+  })
+  await transport.start()
+  const result=call("execute",{operation:"example.setting"})
+  await delay(50)
+  await transport.tick()
+  await transport.tick()
+  assert.equal((await result).error,true)
+  assert.equal(writes,0)
+  assert.equal((await call("connection")).linked,true)
+  assert.equal(db.prepare("SELECT count(*) n FROM messages").get().n,0)
+})

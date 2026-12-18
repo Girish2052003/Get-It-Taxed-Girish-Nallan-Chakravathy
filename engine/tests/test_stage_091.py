@@ -111,7 +111,7 @@ class PatchDelivery(unittest.TestCase):
             "notification_icon_callbacks": "verified" if arch == "x64" else "taskbar_fallback",
             "taskbar_background_fallback": True, "hidden_startup_restore": True,
             "background_preference_roundtrip": True, "taskbar_restore_hidden": True, "background_exit_guards": True,
-            "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True,
+            "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True, "audit_idle_policy": True,
                               "assistant_inline_connections": True, "assistant_background_controls": True,
                               "assistant_user_duration": True, "account_pin_isolation": True,
                               "embedded_webview_probe": arch == "x64"}},
