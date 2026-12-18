@@ -58,6 +58,24 @@ receives a verified cache, it retains its established formatting contract; a
 receipt records that basis. This exemption does not accept a replacement formula
 or an explicitly conflicting percentage-point unit.
 
+## Numeric results and calendar displays
+
+The same publication checks reject a numeric amount if the active section
+would render it as a date, clock time or elapsed time. An empty numeric
+section that hides the result is also a conflict. The check covers inherited
+row and column styles. If the first section causes the workbook reader to
+reopen an ordinary number as a date, the result stays unresolved even when
+Excel could select a different numeric section. The app preserves the style
+and identifies the conflicting cell for review.
+
+An unchanged, independently evaluated outer `DATE`, `EDATE`, `EOMONTH`,
+`WORKDAY` or `WORKDAY.INTL` can populate a calendar display with a whole-day
+serial. An unchanged `TIME` can populate a clock or elapsed display with a
+fraction of a day. An arithmetic expression containing one of these calls
+does not establish that unit. Text dates remain text. The regression tests
+in `test_temporal_output_formats.py` include all known built-in styles,
+conditional numeric sections, preserved formulas and saved-report tampering.
+
 ## Verification
 
 `workbooks.number_format_issues(template, writes)` runs alongside numeric

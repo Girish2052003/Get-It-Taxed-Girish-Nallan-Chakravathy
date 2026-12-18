@@ -1,5 +1,6 @@
 """Empty grids with explicitly defined arithmetic, without a separate caption."""
 import copy
+import json
 from pathlib import Path
 import tempfile
 import time
@@ -126,6 +127,37 @@ class InlineReportGrids(unittest.TestCase):
             source["scope_fields"]["branch"] = "Gross"
             with self.assertRaises(execution.EvidenceError):
                 execution.validate_task_grounding(spoofed, context)
+
+    def test_repair_cannot_rebind_physical_company_or_pad_the_heading_citations(self):
+        (self.folder / "ledger.xlsx").unlink()
+        (self.folder / "ledger.json").write_text(json.dumps([
+            {"Ref": "007", "Company": "X", "Branch": "A", "Other": "X", "Gross": 10, "Discount": 1},
+            {"Ref": "007", "Company": "Y", "Branch": "X", "Other": "X", "Gross": 5, "Discount": 1},
+        ]))
+        self.book.active.append(["Company: X"])
+        self.book.active.append(["Ref", "Net = [Gross] - [Discount]"])
+        self.book.create_sheet("Totals").append(["Ref", "Sales = SUM([Gross])"])
+        plan = self.compile()
+        self.assertEqual(2, len(plan["tasks"]))
+        context = dict(inventory=self.inv, scope=plan["scope"], template_path=str(self.path))
+        for task in plan["tasks"]:
+            good = execution.execute_task(task, context)
+            self.assertTrue(execution.verify_task(task, good, context)["passed"], good)
+            self.assertEqual([["007", "10" if task["sheet"] == "Totals" else "9"]], good["value"])
+            for name in ("scope", "physical", "citation"):
+                candidate = copy.deepcopy(task)
+                candidate.pop("deterministic")
+                op = candidate["operation"]
+                node = op["relation"].get("input", op["relation"])
+                if name == "scope":
+                    node["scope_fields"]["company"] = "Branch"
+                elif name == "physical":
+                    node["fields"]["Company"] = "Other"
+                else:
+                    candidate["requirement_refs"].append({"sheet": "Settlement", "cell": "A1", "text": "Company: X"})
+                    op["columns"][0]["value_type"] = "decimal"
+                self.assertFalse(execution.execute_task(candidate, context)["writes"])
+                self.assertFalse(execution.verify_task(candidate, good, context)["passed"])
 
     def test_no_guessing_for_assignments_collisions_and_unknown_operands(self):
         for i, caption in enumerate(("Net = 9999", "Net = [Missing] - [Discount]",

@@ -25,7 +25,7 @@ class ProviderUnavailable(ProviderError):
 
 
 class TransportInterrupted(ProviderUnavailable):
-    """Only these redacted transport failures are eligible for planning recovery."""
+    """Redacted transport failure. Planning decides which kinds can be retried."""
 
     category = "model_interrupted"
 
@@ -464,10 +464,19 @@ class ProviderGateway:
                         raise TransportInterrupted("unreadable", "The AI service sent an unreadable reply. Test the connection and response format before resuming.") from None
         except ProviderError:
             raise
+        except (httpx.ConnectTimeout, httpx.PoolTimeout):
+            # A connection was never established. Splitting the workbook or
+            # replaying the same request cannot fix a connection deadline.
+            raise TransportInterrupted("connection", "The connection to the AI service timed out. "
+                                       "Check the connection and address in Connect AI before resuming.") from None
+        except (httpx.WriteTimeout, httpx.WriteError):
+            # We cannot know how much of the upload reached the service.
+            raise TransportInterrupted("upload", "The request upload to the AI service was interrupted. "
+                                       "Check the connection before resuming. The request may be billed.") from None
         except httpx.TimeoutException:
             raise TransportInterrupted("timeout", f"The AI did not reply in time (limit {float(profile.get('timeout_seconds', 120)):g} seconds). "
                                        "Increase the request timeout in Connect AI or choose a faster model.") from None
-        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+        except (httpx.ReadError, httpx.RemoteProtocolError):
             raise TransportInterrupted("disconnected", "The AI connection closed before the reply arrived. Check your connection before resuming.") from None
         except (httpx.HTTPError, OSError):
             raise ProviderUnavailable("Could not reach the AI service. Check the connection and address in Connect AI.") from None

@@ -67,9 +67,15 @@ class KeyedOutputs(unittest.TestCase):
         self.assertEqual({"B2": "40.5", "B3": "6.25"}, values)
 
     def test_saved_workbooks_preserve_prefill_and_unrelated_columns_in_both_modes(self):
+        # A conflicting alternate region must be excluded by G5. B7 has no
+        # physical style or marker but does have a complete row identity.
+        self.raw.write_text(json.dumps(self.records + [
+            {"Ref": "007", "Amount": "100", "Fee": "2", "Region": "West"},
+        ]))
         self.tab["E4"], self.tab["B4"], self.tab["G4"] = "Ref", "Sum of Amount", "Region"
         self.tab["E5"], self.tab["B5"], self.tab["G5"] = "007", "[output]", "East"
         self.tab["E6"], self.tab["G6"] = "7", "<output>"
+        self.tab["E7"], self.tab["G7"] = "7", "West"
         self.tab["B6"].number_format = "0.00"
         self.tab["F5"].fill = self.fill
         self.book.save(self.path)
@@ -87,13 +93,15 @@ class KeyedOutputs(unittest.TestCase):
                 self.assertNotIn(run, app.active)
                 record = app.record(run)
                 self.assertEqual(record["status"], "verified", record["issues"])
-                self.assertEqual(record["summary"]["verified_cells"], 3)
+                self.assertEqual(record["summary"]["required_cells"], 4)
+                self.assertEqual(record["summary"]["verified_cells"], 4)
                 for path in [*record["reports"], record["result_workbook"]]:
                     report = load_workbook(path, data_only=True)
                     self.addCleanup(report.close)
                     page = report[self.tab.title]
                     self.assertEqual([page[c].value for c in ("B5", "B6", "E5", "E6", "G5", "G6")],
                                      [40.5, 6.25, "007", "7", "East", "West"])
+                    self.assertEqual([page[c].value for c in ("B7", "E7", "G7")], [6.25, "7", "West"])
                     self.assertIsNone(page["F5"].value)
                     self.assertEqual(page["F5"].fill.fgColor.rgb[-6:], "E4EEFF")
                     self.assertEqual(page["B6"].number_format, "0.00")
@@ -129,8 +137,139 @@ class KeyedOutputs(unittest.TestCase):
             page.append([key, "?"])
             page.append(["7", "?"])
             tasks = [t for t in self.plan()["tasks"] if t["sheet"] == page.title]
-            self.assertEqual({"B2": "unresolved", "B3": "unresolved"},
+            self.assertEqual({"B2": "unresolved", "B3": "aggregate" if heading else "unresolved"},
                              {t["target"]: t["kind"] for t in tasks})
+            if heading:
+                self.assertEqual("6.25", self.run_checked(next(t for t in tasks if t["target"] == "B3"))["value"])
+
+    def test_empty_identity_in_single_or_multiple_rows_never_authorizes_a_total(self):
+        for last in (None, [None, "?"], ["7", None]):
+            page = self.book.create_sheet("Incomplete")
+            page.append(["Ref", "Sum of Amount"])
+            page.append([None, "?"])
+            if last:
+                page.append(last)
+            tasks = [t for t in self.plan()["tasks"] if t["sheet"] == page.title]
+            first, = [t for t in tasks if t["target"] == "B2"]
+            self.assertEqual("unresolved", first["kind"], first)
+            self.assertFalse(execution.execute_task(first, self.context)["writes"])
+
+    def test_repair_cannot_replace_a_missing_identifier_with_an_unfiltered_total(self):
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append([None, "?"])
+        self.tab.append(["007", "?"])
+        tasks = {t["target"]: t for t in self.plan()["tasks"]}
+        self.assertEqual("unresolved", tasks["B2"]["kind"])
+        self.assertEqual("40.5", self.run_checked(tasks["B3"])["value"])
+        candidate = copy.deepcopy(tasks["B2"])
+        candidate.pop("deterministic")
+        candidate["kind"] = "aggregate"
+        candidate["operation"] = {**tasks["B3"]["operation"], "filters": []}
+        result = execution.execute_task(candidate, self.context)
+        self.assertEqual("unresolved", result["status"])
+        self.assertFalse(result["writes"])
+
+    def test_explicit_repeated_column_accounts_for_unstyled_slots(self):
+        for slots in ((None, "?"), ("?", None)):
+            page = self.book.create_sheet("Repeated")
+            page.append(["Ref", "Sum of Amount"])
+            page.append(["007", slots[0]])
+            page.append(["7", slots[1]])
+            tasks = [t for t in self.plan()["tasks"] if t["sheet"] == page.title]
+            self.assertEqual({"B2": "40.5", "B3": "6.25"},
+                             {t["target"]: self.run_checked(t)["value"] for t in tasks})
+
+    def test_explicit_measure_and_fixed_keys_take_priority_over_a_styled_spacer(self):
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab["C1"].fill = self.fill
+        self.tab.append(["7", None])
+        self.tab.append(["007", None])
+        plan = self.plan()
+        self.assertEqual({"B2": "6.25", "B3": "40.5"},
+                         {t["target"]: self.run_checked(t)["value"] for t in plan["tasks"]})
+
+    def add_regions(self):
+        self.raw.write_text(json.dumps([
+            {"Ref": "007", "Region": "East", "Amount": 5},
+            {"Ref": "007", "Region": "West", "Amount": 7},
+            {"Ref": "008", "Region": "West", "Amount": 1},
+        ]))
+
+    def test_prefilled_lookup_constrains_other_outputs_with_independent_citations(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Region", "Sum of Amount"])
+        self.tab.append(["007", "East", "?"])
+        self.tab.append(["008", "?", "?"])
+        self.tab.append(["007", "North", "?"])
+        tasks = {t["target"]: t for t in self.plan()["tasks"]}
+        self.assertEqual({"C2", "B3", "C3", "C4"}, set(tasks))
+        self.assertEqual("West", self.run_checked(tasks["B3"])["value"])
+        self.assertEqual("1", self.run_checked(tasks["C3"])["value"])
+        self.assertFalse(execution.execute_task(tasks["C4"], self.context)["writes"])
+        good = self.run_checked(tasks["C2"])
+        self.assertEqual("5", good["value"])
+        for remove_refs in (True, False):
+            forged = copy.deepcopy(tasks["C2"])
+            forged.pop("deterministic")
+            forged["operation"]["filters"] = [c for c in forged["operation"]["filters"] if c["field"] != "Region"]
+            if remove_refs:
+                forged["requirement_refs"] = [r for r in forged["requirement_refs"] if r["cell"] not in {"B1", "B2"}]
+            self.assertFalse(execution.execute_task(forged, self.context)["writes"])
+            self.assertFalse(execution.verify_task(forged, good, self.context)["passed"])
+
+    def test_unprojected_source_predicate_on_another_sheet_blocks_a_row_default(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        rules = self.book.create_sheet("Rules")
+        for predicate in ("Region = West", "Only include Region West", "Region is equal to West"):
+            with self.subTest(predicate=predicate):
+                rules["A4"] = predicate
+                task, = [t for t in self.plan()["tasks"] if t["target"] == "B2"]
+                self.assertEqual("unresolved", task["kind"], task)
+                self.assertFalse(execution.execute_task(task, self.context)["writes"])
+
+    def test_foreign_predicate_blocks_inferred_raw_grouped_and_calculated_reports(self):
+        self.add_regions()
+        self.book.create_sheet("Rules")["A4"] = "Region = West"
+        for title in ("Amount", "Sum of Amount", "Double = [Amount] * 2", "Sales = SUM([Amount])"):
+            self.book.create_sheet("Report").append(["Ref", title])
+        tasks = self.plan()["tasks"]
+        self.assertEqual(4, len(tasks))
+        self.assertTrue(all(t["kind"] == "unresolved" for t in tasks), tasks)
+
+    def test_extra_true_reference_does_not_authorize_an_unfiltered_total(self):
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        self.tab.append(["7", "?"])
+        first = next(t for t in self.plan()["tasks"] if t["target"] == "B2")
+        good = self.run_checked(first)
+        for ref in ({"sheet": self.tab.title, "cell": "A3", "text": "7"},
+                    {"sheet": self.tab.title, "cell": "B3", "text": "?"}):
+            forged = copy.deepcopy(first)
+            forged.pop("deterministic")
+            forged["operation"]["filters"] = []
+            forged["requirement_refs"].append(ref)
+            self.assertFalse(execution.execute_task(forged, self.context)["writes"])
+            self.assertFalse(execution.verify_task(forged, good, self.context)["passed"])
+
+    def test_current_physical_company_binding_cannot_be_substituted(self):
+        self.raw.write_text(json.dumps([
+            {"Ref": "007", "Company": "X", "Branch": "A", "Other": "X", "Amount": 10},
+            {"Ref": "007", "Company": "Y", "Branch": "X", "Other": "X", "Amount": 5},
+        ]))
+        self.tab.append(["Company: X"])
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        task, = self.plan()["tasks"]
+        good = self.run_checked(task)
+        self.assertEqual("10", good["value"])
+        for alter in (lambda r: r["scope_fields"].update(company="Branch"),
+                      lambda r: r["fields"].update(Company="Other")):
+            forged = copy.deepcopy(task)
+            alter(forged["operation"]["relation"])
+            self.assertFalse(execution.execute_task(forged, self.context)["writes"])
+            self.assertFalse(execution.verify_task(forged, good, self.context)["passed"])
 
     def test_permutation_and_identity_domain(self):
         for columns in permutations(("Ref", "Sum of Amount", "Count of rows")):

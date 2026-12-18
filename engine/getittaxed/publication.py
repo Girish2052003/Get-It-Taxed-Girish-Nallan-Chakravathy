@@ -440,6 +440,10 @@ def verify_saved_report(template_path, report_path, writes, annotations):
                 node = cells.get(loc)
                 actual = wb.read_cell(node, strings) if node is not None else {"value": None}
                 saved_write = {**write, "cached_value" if write["kind"] == "formula" else "value": actual["value"]}
+                # OOXML numeric literals are read as strings. Keep the saved
+                # cell type even for integer/Decimal writes with no type tag.
+                if actual.get("data_type") == "n" and actual["value"] is not None:
+                    saved_write["value_type"] = "decimal"
                 issue, observation = wb.check_write_format(saved_write, formatter.fields(loc),
                                                           original_formula=original_formula, overrides=formatter.overrides)
                 _check(issue is None, f"Number format or percentage unit at {name}!{loc}: " + (issue["reason"] if issue else ""))

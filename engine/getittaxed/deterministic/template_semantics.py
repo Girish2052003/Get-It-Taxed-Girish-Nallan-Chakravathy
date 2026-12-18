@@ -781,6 +781,13 @@ def _heading_tables(sheets, entries, inventory):
         if inline:
             intent["heading_equations"] = True
             intent["heading_operands"] = sorted(operands)
+        from .keyed_rows import external_condition
+        required = operands if inline else needed if measures else keys & available
+        source_fields = {field for schema in names if required <= schema for field in schema}
+        if any(ref["sheet"] != name and not cell.get("formula") and
+               external_condition(ref["text"], source_fields) for ref, cell in entries):
+            intent["error"] = {"category": "ambiguous",
+                               "reason": "A condition on another worksheet could restrict this report."}
         if not measures and not any((keys & available) <= schema for schema in names):
             intent["error"] = {"category": "ambiguous",
                                "reason": "The requested headings span different source tables without a declared join."}
@@ -907,7 +914,7 @@ def discover(template, *, inventory=None):
             if target is None:
                 target = _adjacent_target(ref, sheets[ref["sheet"]], original)
                 if (target and key in suspect and not error and intent["kind"] in {"aggregate", "lookup"}
-                        and coordinate_to_tuple(target)[0] > coordinate_to_tuple(ref["cell"])[0]):
+                        and (suspect[key] or coordinate_to_tuple(target)[0] > coordinate_to_tuple(ref["cell"])[0])):
                     error = RuleError("ambiguous", "The adjacent row identifier has no confirmed row selection.")
                 if target and error and original[target_sheet, target].get("value") is None:
                     # Styling alone cannot turn an unparsed instruction into a

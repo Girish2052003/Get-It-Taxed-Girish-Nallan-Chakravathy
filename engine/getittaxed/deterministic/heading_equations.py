@@ -7,6 +7,7 @@ from ..contracts import PlanError, query_output_offsets
 from ..expressions import inspect_expression
 from ..relation_schema import relation_specs
 from .language import aggregate, field_key, heading_definition
+from .keyed_rows import external_condition, verify_source_scope
 
 
 def cites_equations(task):
@@ -18,15 +19,18 @@ def cites_equations(task):
     if (task.get("kind") != "table" or not task.get("target") or len(refs) < 2
             or not any("=" in ref.get("text", "") for ref in refs)):
         return False
-    row, col = coordinate_to_tuple(task["target"])
-    if not all(ref.get("sheet") == task.get("sheet") and ref.get("cell") for ref in refs):
+    # A separate, explicit list instruction is a different contract. Its
+    # own filters must not be mistaken for an invented heading-only query.
+    if any(re.match(r"\s*(?:list|select|table of|details of)\s+", ref["text"], re.I) for ref in refs):
         return False
-    coords = [coordinate_to_tuple(ref["cell"]) for ref in refs]
-    return (len(set(coords)) == len(coords) and (row - 1, col) in coords
-            and all(r == row - 1 and c >= col for r, c in coords))
+    row, col = coordinate_to_tuple(task["target"])
+    headings = {coordinate_to_tuple(ref["cell"]): ref["text"] for ref in refs
+                if ref.get("sheet") == task.get("sheet") and ref.get("cell")}
+    return (row - 1, col) in headings and any(
+        r == row - 1 and c >= col and "=" in value for (r, c), value in headings.items())
 
 
-def verify_equations(task, cells, policy):
+def verify_equations(task, cells, policy, inventory):
     from ..execution import static_input_allowed
 
     sheet, op = task["sheet"], task["operation"]
@@ -79,6 +83,13 @@ def verify_equations(task, cells, policy):
     for node in relation_specs(source):
         if node["type"] == "union" and not node.get("types"):
             continue
+        verify_source_scope(node, inventory)
         if node["type"] != "source" or any(
                 field_key(field) != field_key(node.get("fields", {}).get(field, "")) for field in fields):
             raise PlanError("The reported field does not match the original source operand.")
+    selected = {n["table_id"] for n in relation_specs(source) if n["type"] == "source"}
+    available = {field_key(name) for table in (inventory or {}).get("tables", [])
+                 if table["id"] in selected for name in table["columns"]}
+    if any(owner != sheet and not cell.get("formula") and isinstance(cell.get("value"), str)
+           and external_condition(cell["value"], available) for (owner, _), cell in cells.items()):
+        raise PlanError("A condition on another worksheet could restrict this report.")

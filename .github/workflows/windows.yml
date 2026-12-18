@@ -383,7 +383,7 @@ jobs:
         if-no-files-found: ignore
     name: Windows (${{ matrix.architecture }}; ${{ matrix.execution }})
     # Include the complete financial sample budget before the native suite.
-    timeout-minutes: 110
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -693,8 +693,22 @@ jobs:
       run: |
         python -B scripts/stage_091.py stage --incoming incoming --release release-files --source "$GITHUB_SHA" --run "$GITHUB_RUN_ID" --repository "$GITHUB_REPOSITORY"
         python -B scripts/stage_091.py verify --release release-files --repository "$GITHUB_REPOSITORY"
+    - name: Retain the exact source and test commitments before drafting
+      uses: actions/upload-artifact@v4
+      with:
+        name: Offline-signing-receipts-${{ github.run_attempt }}
+        path: |
+          release-files/BUILD-RECEIPT.txt
+          release-files/SHA256SUMS.txt
+          release-files/patch-validation.json
+          release-files/universal-build.json
+          release-files/installed-assessment.json
+          release-files/universal-acceptance.json
+          release-files/bounded-workbook-checks.json
+          release-files/workbook-coverage-smt.json
+        if-no-files-found: error
+        retention-days: 30
     - name: Stage the tested version as a source-bound draft
-      id: draft
       env:
         GH_TOKEN: ${{ github.token }}
         GH_REPO: ${{ github.repository }}
@@ -740,16 +754,3 @@ jobs:
         version = next(line.split(': ', 1)[1] for line in Path('BUILD-RECEIPT.txt').read_text().splitlines() if line.startswith('Version: '))
         subprocess.run(['gh', 'release', 'create', 'v' + version, '--draft', '--target', os.environ['RELEASE_COMMIT'], '--title', 'Get It Taxed ' + version, '--notes-file', os.path.join(os.environ['RUNNER_TEMP'],'stable-notes.md'), *assets], check=True)
         PY
-
-        echo 'created=true' >> "$GITHUB_OUTPUT"
-    - name: Preserve the draft commitments alongside the native Windows build artifacts
-      if: steps.draft.outputs.created == 'true'
-      uses: actions/upload-artifact@v4
-      with:
-        name: Offline-signing-receipts
-        path: |
-          release-files/BUILD-RECEIPT.txt
-          release-files/SHA256SUMS.txt
-          release-files/patch-validation.json
-        if-no-files-found: error
-        retention-days: 30

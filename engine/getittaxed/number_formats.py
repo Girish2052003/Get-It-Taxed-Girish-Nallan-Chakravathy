@@ -1,4 +1,4 @@
-"""Resolve workbook number formats and inspect percentage scaling without rendering.
+"""Resolve numeric display units, including percentages and calendar serials.
 
 This module reads the captured workbook's styles. It never changes styles or
 converts financial values. Unsupported or value-dependent formatting remains
@@ -10,7 +10,7 @@ import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 
-from openpyxl.styles.numbers import BUILTIN_FORMATS
+from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -56,8 +56,12 @@ def _sections(code):
                 condition = {"operator": matched[1], "value": matched[2]}
             elif content[:1] in ("<", ">", "="):
                 raise ValueError("Number-format condition is not a supported exact numeric comparison.")
-            # Color, locale, currency and elapsed-time brackets are not percent
-            # operators. Their original text remains available in the receipt.
+            elif re.fullmatch(r"hh?|mm?|ss?", content, re.I):
+                tokens.append("[" + content + "]")
+            elif content.upper() in {"$-F800", "$-F400"}:
+                # System long-date and time codes can appear without an
+                # explicit pattern. Ordinary locale/currency tags stay inert.
+                tokens.append("d" if content.upper() == "$-F800" else "h")
             raw.extend(code[index:end + 1]); index = end + 1; continue
         if character == ";":
             sections.append({"code": "".join(raw), "tokens": "".join(tokens), "condition": condition, "printed_percent": printed_percent})
@@ -79,6 +83,17 @@ def _accept(value, condition):
     expected = Decimal(condition["value"])
     return {"<": value < expected, "<=": value <= expected, ">": value > expected,
             ">=": value >= expected, "=": value == expected, "<>": value != expected}[condition["operator"]]
+
+
+def _temporal_display(tokens):
+    """Classify only unquoted, unescaped operators in the selected section."""
+    tokens = tokens.lower()
+    if "[" in tokens:
+        return "elapsed time"
+    clock = "h" in tokens or "s" in tokens or "a/p" in tokens or "am/pm" in tokens
+    if "d" in tokens or "y" in tokens or ("m" in tokens and not clock):
+        return "date and time" if clock else "date"
+    return "time" if clock else None
 
 
 def analyze_number_format(code, value):
@@ -120,6 +135,8 @@ def analyze_number_format(code, value):
         answer.update(status="resolved", section=chosen, section_code=part["code"], conditional=conditional,
                       printed_percent=part["printed_percent"], percentage_scaling=count == 1, display_multiplier="100" if count else "1",
                       required_unit="fraction" if count else None)
+        if display := _temporal_display(part["tokens"]):
+            answer["temporal_display"] = display
     except (ValueError, InvalidOperation) as exc:
         answer["reason"] = str(exc)
     return answer
@@ -271,7 +288,7 @@ def covers(area, address):
 
 
 def check_write_format(write, fields, *, original_formula=None, overrides=()):
-    """Return an explicit issue, or a successful percentage-unit observation."""
+    """Return an explicit issue, or a successful display-unit observation."""
     formula = write.get("kind") == "formula"
     value = write.get("cached_value") if formula else write.get("value")
     numeric = write.get("value_type") in ("decimal", "number") or type(value) in (Decimal, int)
@@ -292,6 +309,32 @@ def check_write_format(write, fields, *, original_formula=None, overrides=()):
         return {**observed, "category": "number_format_unsupported", "reason": analysis["reason"]}, None
     observed["format_analysis"] = analysis
     unit = write.get("unit")
+    unchanged_formula = formula and write.get("value") == original_formula and original_formula
+    if not analysis["section_code"].strip():
+        return {**observed, "category": "number_format_unsupported",
+                "reason": "The selected number format section hides the numeric output."}, None
+    if display := analysis.get("temporal_display"):
+        # A verified calendar function can supply an Excel serial. An
+        # arithmetic result, including a difference of two dates, cannot be
+        # treated as one just because the template retained a date style.
+        from .formula_arrays import outer_function
+        name = outer_function(original_formula) if unchanged_formula else None
+        number = Decimal(str(value))
+        date = (display in {"date", "date and time"} and name in {"DATE", "EDATE", "EOMONTH", "WORKDAY", "WORKDAY.INTL"}
+                and number >= 0 and number == number.to_integral_value())
+        clock = display in {"time", "elapsed time"} and name == "TIME" and 0 <= number < 1
+        if unit is None and not analysis["percentage_scaling"] and (date or clock):
+            return None, {**observed, "unit_basis": "preserved_temporal_formula", "function": name}
+        return {**observed, "category": "number_format_unsupported",
+                "reason": f"The destination format displays a number as {display}. "
+                          "This result has no matching verified calendar or time unit. "
+                          "Use a numeric format for an amount."}, None
+    if is_date_format(analysis["number_format"]):
+        # Some readers infer the cell type from the first section regardless
+        # of sign, condition or a quoted semicolon. Never certify a number
+        # that reopens as a date in the application's own workbook reader.
+        return {**observed, "category": "number_format_unsupported",
+                "reason": "The workbook reader interprets this numeric format as a date or time."}, None
     if unit is not None and unit not in {"fraction", "percent_points"}:
         return {**observed, "category": "percentage_unit", "reason": "The numeric output declares an unsupported percentage unit."}, None
     if unit == "fraction" and analysis["printed_percent"] and not analysis["percentage_scaling"]:
@@ -299,7 +342,6 @@ def check_write_format(write, fields, *, original_formula=None, overrides=()):
                 "reason": "A literal percent sign displays the stored fraction without multiplying by 100. "
                           "Use a percentage format or supply verified percentage points."}, None
     if analysis["percentage_scaling"] and unit != "fraction":
-        unchanged_formula = formula and write.get("value") == original_formula and original_formula
         if unit is None and unchanged_formula:
             observed["unit_basis"] = "preserved_user_authored_formula"
         else:

@@ -606,7 +606,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         if cites_row(task):
             verify_row(task, current_cells(), policy, (context or {}).get("inventory"))
         if cites_equations(task):
-            verify_equations(task, current_cells(), policy)
+            verify_equations(task, current_cells(), policy, (context or {}).get("inventory"))
     except ValueError as exc:
         raise EvidenceError("ungrounded_requirement", str(exc)) from exc
 

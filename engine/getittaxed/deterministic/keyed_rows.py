@@ -8,7 +8,7 @@ import re
 from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter
 
 from ..contracts import PlanError
-from .language import AGG_PATTERN, aggregate, field_key, normalized, RuleError
+from .language import AGG_PATTERN, COMPARISON_PATTERN, aggregate, field_key, normalized, RuleError
 
 _MARKERS = {"[output]", "<output>", "?", "tbd", "to be calculated"}
 _UNSAFE = re.compile(r"[;:=!<>\n\r]|\b(?:manual|reserved|leave blank|do not|never|where|exclude|filter|only|except|unless)\b", re.I)
@@ -27,8 +27,9 @@ def _slot(cell, *, explicit):
         return False
     if _literal(cell) and normalized(cell["value"]) in _MARKERS:
         return True
-    # Raw field names alone cannot authorize a lookup into a styled spacer.
-    return explicit and cell.get("kind") == "blank" and cell.get("value") is None and bool(cell.get("style"))
+    # A direct measure plus an independently confirmed row identity also
+    # covers unformatted blanks. A plain raw heading needs an output marker.
+    return explicit and cell.get("value") is None
 
 
 def _measure(title):
@@ -43,11 +44,53 @@ def _measure(title):
     return {"kind": "lookup", "field": title}, False
 
 
+_COMPARISON = re.compile(r"(?:\b(?:" + COMPARISON_PATTERN + r")\b|[=<>≥≤≠]|\b(?:is|only|filter|exclude|include|where)\b|\bin\s*\()", re.I)
+
+
+def external_condition(text, fields):
+    """An unplaced predicate may constrain a field absent from the output."""
+    from .template_semantics import SCOPE_LABELS
+
+    left, sep, _ = text.partition(":")
+    if sep and normalized(left) in SCOPE_LABELS:
+        return False  # Explicit scope settings already bind via the scope engine.
+    if not (_COMPARISON.search(text) or sep):
+        return False
+    name, assign, expression = text.partition("=")
+    if assign and field_key(name) not in fields and not _COMPARISON.search(name):
+        # A calculated heading on another report is not a predicate.
+        if _MEASURE.match(expression.strip()) or re.search(r"\[[^\]]+\]\s*[+*/-]", expression):
+            return False
+    words = " " + field_key(text) + " "
+    return any(" " + name + " " in words for name in fields if name)
+
+
+def verify_source_scope(node, inventory):
+    """Recover physical dimensions independently of the model's field map."""
+    from .source_binding import SCOPE_HEADINGS
+
+    if inventory is None:
+        return
+    table = next((t for t in inventory.get("tables", []) if t["id"] == node.get("table_id")), None)
+    if table is None:
+        raise PlanError("The cited source does not exist in this inventory.")
+    expected = {}
+    for dimension, labels in SCOPE_HEADINGS.items():
+        matches = [name for name in table["columns"] if field_key(name) in labels]
+        if len(matches) > 1:
+            raise PlanError("The current source has competing scope headings.")
+        if matches:
+            expected[dimension] = matches[0]
+    actual = {dim: node.get("fields", {}).get(field) for dim, field in node.get("scope_fields", {}).items()}
+    if expected != actual:
+        raise PlanError("The query does not preserve the current physical scope headings.")
+
+
 def discover_rows(sheets, entries, original, inventory):
     """One header and one literal identifier column in an isolated report.
 
-    Keep a separate set of suspected row headings. If positive recognition
-    fails, a single-cell fall-back below one of them must not sum all rows.
+    Keep suspected row headings even when the layout cannot be resolved.
+    A companion key heading also rules out writing a total to the right.
     """
     from .template_semantics import MATERIAL, OUTPUT_MARKERS, SCOPE_LABELS, _scope_row
 
@@ -60,7 +103,7 @@ def discover_rows(sheets, entries, original, inventory):
         if "cell" in ref:
             row, col = coordinate_to_tuple(ref["cell"])
             grids[ref["sheet"]][row][col] = ref, cell
-    found, suspect = [], set()
+    found, suspect = [], {}
     for name, grid in grids.items():
         sheet = sheets[name]
         for row, columns in grid.items():
@@ -74,11 +117,14 @@ def discover_rows(sheets, entries, original, inventory):
             following = grid.get(row+2, {})
             later = {c for c, (ref, _) in following.items()
                      if normalized(ref["text"]) not in OUTPUT_MARKERS}
+            identifiers = {c for c, (ref, header) in columns.items() if _literal(header)
+                           and not _MEASURE.match(ref["text"].strip()) and not _LOOKUP.fullmatch(ref["text"].strip())
+                           and normalized(ref["text"]) not in OUTPUT_MARKERS}
             for col, (ref, _) in columns.items():
-                if len(adjacent) > 1 or adjacent and col not in adjacent:
-                    suspect.add((name, ref["cell"]))
-                elif later and col in following and col not in later:
-                    suspect.add((name, ref["cell"]))
+                has_key_header = bool(identifiers and col not in identifiers)
+                if (has_key_header or len(adjacent) > 1 or adjacent and col not in adjacent
+                        or later and col in following and col not in later):
+                    suspect[name, ref["cell"]] = has_key_header
         if (not available or sheet.get("state", "visible") != "visible" or sheet.get("merged_ranges")
                 or sheet.get("instructions") or sheet.get("data_validations")):
             continue
@@ -106,15 +152,20 @@ def discover_rows(sheets, entries, original, inventory):
         except RuleError:
             continue
         fields = {field_key(spec["field"]) for spec, _ in specs.values() if "field" in spec}
-        # A directive on another sheet can change both placement and scope.
-        # Include the primitive operands, e.g. Amount in "Sum of Amount".
-        terms = fields | {field_key(name), *(field_key(label) for label in labels.values())}
-        if any(ref["sheet"] != name and not cell.get("formula") and (MATERIAL.search(ref["text"]) or
-               _UNSAFE.search(ref["text"])) and any(" " + term + " " in " " + field_key(ref["text"]) + " "
-               for term in terms) for ref, cell in entries):
+        compatible = [schema for schema in schemas if all(schema[field] == 1 for field in fields)]
+        if (not fields or "" in fields or any(explicit and field_key(labels[col]) in available
+                for col, (_, explicit) in specs.items()) or not compatible):
             continue
-        keys = []
-        targets = []
+        # A directive on another sheet can change both placement and scope.
+        # Include all fields in a compatible population, not just displayed fields.
+        source_fields = {field for schema in compatible for field in schema}
+        terms = fields | {field_key(name), *(field_key(label) for label in labels.values())}
+        conflict = any(ref["sheet"] != name and not cell.get("formula") and (
+            external_condition(ref["text"], source_fields) or
+            (MATERIAL.search(ref["text"]) or _UNSAFE.search(ref["text"])) and
+            any(" " + term + " " in " " + field_key(ref["text"]) + " " for term in terms))
+            for ref, cell in entries)
+        keys, targets = [], []
         for col, (_, explicit) in specs.items():
             slots = []
             for row in body:
@@ -129,32 +180,42 @@ def discover_rows(sheets, entries, original, inventory):
         if len(keys) != 1 or not targets:
             continue
         key = keys[0]
-        if not all(key in grid[row] and _literal(grid[row][key][1]) for row in body):
-            continue
-        identifiers = [grid[row][key][0]["text"] for row in body]
-        if any(len(value) > 180 or value != value.strip() or normalized(value) in OUTPUT_MARKERS
-               or _UNSAFE.search(value) or _SUMMARY.fullmatch(value) or MATERIAL.search(value)
-               or field_key(value) == field_key(labels[key]) for value in identifiers):
-            continue
         if any(not cell.get("formula") and normalized(ref["text"]) not in OUTPUT_MARKERS and
                (MATERIAL.search(ref["text"]) or _UNSAFE.search(ref["text"]))
                for row in body for ref, cell in grid[row].values()):
             continue
-        if (not fields or "" in fields or any(explicit and field_key(labels[col]) in available
-                for col, (_, explicit) in specs.items())
-                or not any(all(schema[field] == 1 for field in fields) for schema in schemas)):
-            continue
+        # Existing values in partly filled lookup columns are additional
+        # predicates on this row. An existing *aggregate* is not a predicate.
+        identities = sorted(c for c, (spec, _) in specs.items() if spec["kind"] == "lookup")
         for col, row, address in targets:
             spec, _ = specs[col]
-            header, key_header, key_cell = headers[col][0], headers[key][0], grid[row][key][0]
-            refs = [header, key_header, key_cell]
+            refs, filters = [headers[col][0]], []
+            reason = "A condition on another worksheet could restrict this output." if conflict else None
+            for peer in identities:
+                if peer == col:
+                    continue
+                item = grid[row].get(peer)
+                if peer != key and (not item or normalized(item[0]["text"]) in OUTPUT_MARKERS):
+                    continue
+                refs.append(headers[peer][0])
+                if item:
+                    refs.append(item[0])
+                value = item[0]["text"] if item else ""
+                if (not item or not _literal(item[1]) or len(value) > 180 or value != value.strip()
+                        or normalized(value) in OUTPUT_MARKERS or _SUMMARY.fullmatch(value)
+                        or field_key(value) == field_key(labels[peer])):
+                    reason = "The row has a missing or ambiguous identifier under its heading."
+                    continue
+                filters.append({"field": specs[peer][0]["field"], "op": "eq", "value": value, "value_type": "exact"})
             if col in grid[row]:
                 refs.append(grid[row][col][0])
             req = {"sheet": name, "target": address, "metric": spec.get("aggregate", "lookup"),
-                   "description": "Use the exact identifier on the same row under its cited heading.", "refs": refs}
+                   "description": "Use every exact identifier on the same row under its cited heading.", "refs": refs}
             intent = {**spec, "group_by": [], "inferred_layout": True, "keyed_row": True,
-                      "filters": [{"field": labels[key], "op": "eq", "value": key_cell["text"], "value_type": "exact"}],
+                      "filters": filters,
                       "coverage": [{"text": ref["text"], "kind": "row_binding", "status": "inferred"} for ref in refs]}
+            if reason:
+                intent["error"] = {"category": "ambiguous", "reason": reason}
             found.append((req, intent))
     return found, suspect
 
@@ -165,24 +226,28 @@ def cites_row(task):
     if isinstance(metadata, dict) and metadata.get("keyed_row"):
         return True
     refs = task.get("requirement_refs", [])
-    if task.get("kind") not in {"aggregate", "lookup"} or len(refs) not in {3, 4}:
-        return False
-    if not task.get("target") or not all(ref.get("sheet") == task.get("sheet") and ref.get("cell") for ref in refs):
+    if task.get("kind") not in {"aggregate", "lookup"} or len(refs) < 2 or not task.get("target"):
         return False
     row, col = coordinate_to_tuple(task["target"])
-    evidence = {coordinate_to_tuple(ref["cell"]): ref["text"] for ref in refs}
-    if (row, col) in evidence and normalized(evidence.pop((row, col))) not in _MARKERS:
-        return False
-    if len(evidence) != 3:
-        return False
+    # Additional valid citations must not turn off row grounding.
+    evidence = {coordinate_to_tuple(ref["cell"]): ref["text"] for ref in refs
+                if ref.get("sheet") == task.get("sheet") and ref.get("cell")}
+    marked = normalized(evidence.get((row, col), "")) in _MARKERS
     for (r, c), title in evidence.items():
-        if r < row and c == col and (_MEASURE.match(title.strip()) or _LOOKUP.fullmatch(title.strip()) or len(refs) == 4):
-            return any((r, k) in evidence for n, k in evidence if n == row and k != col)
+        if r >= row or c != col:
+            continue
+        direct = _MEASURE.match(title.strip()) or _LOOKUP.fullmatch(title.strip())
+        # A missing row key leaves only the two heading citations. A repair
+        # must not turn that absence of evidence into an unfiltered query.
+        if direct and any(n == r and k != col for n, k in evidence):
+            return True
+        if marked and any((r, k) in evidence for n, k in evidence if n == row and k != col):
+            return True
     return False
 
 
 def verify_row(task, cells, policy, inventory):
-    """Derive the required query from the three corners opposite the target.
+    """Derive the required query from the actual row and its header cells.
 
     The planner's filter, bindings and cached key are not trusted. Checks also
     run for repaired operations on both calculation and independent readback.
@@ -203,32 +268,55 @@ def verify_row(task, cells, policy, inventory):
         cited[coordinate_to_tuple(address)] = ref["text"]
     target = cells.get((sheet, task["target"]), {})
     marker = cited.pop((row, col), None)
-    others = [(r, c) for r, c in cited if r != row and c != col]
-    if len(others) != 1:
-        raise PlanError("An output must cite its own column heading and one identifier column.")
-    top, key = others[0]
-    if top >= row or set(cited) != {(top, key), (row, key), (top, col)}:
-        raise PlanError("The identifier, requested value and heading cells are not aligned.")
+    tops = [r for r, c in cited if c == col and r < row]
+    if len(tops) != 1:
+        raise PlanError("An output must cite its own column heading.")
+    top = tops[0]
     label = cited[top, col].strip()
-    key_name, literal = cited[top, key].strip(), cited[row, key]
-    # Reconstruct a direct measure from the current heading. No additional
-    # predicate, duplicate removal, or alternate reduction is authorized.
     measure = aggregate(label) if _MEASURE.match(label) else None
     single = _LOOKUP.fullmatch(label)
     explicit = bool(measure or single)
-    if (not _slot(target, explicit=explicit) or target.get("value") != marker
-            or normalized(literal) in _MARKERS or _SUMMARY.fullmatch(literal)):
-        raise PlanError("The template does not authorize this row destination or identifier.")
+    # Reconstruct the physical row independently, including prefilled values
+    # a proposed repair might have removed from both filters and citations.
+    columns = {}
+    leaf = task["operation"].get("relation", {})
+    if not isinstance(leaf, dict) or leaf.get("type") != "source" or not isinstance(leaf.get("fields"), dict):
+        raise PlanError("A keyed row needs one unambiguous source table.")
+    verify_source_scope(leaf, inventory)
+    fields = {field_key(name) for table in (inventory or {}).get("tables", [])
+              if table["id"] == leaf.get("table_id") for name in table["columns"]}
+    for (owner, addr), cell in cells.items():
+        if owner != sheet:
+            if _literal(cell) and external_condition(cell["value"], fields):
+                raise PlanError("A condition on another worksheet could restrict this output.")
+            continue
+        if addr.endswith(str(top)) and re.fullmatch(r"[A-Z]{1,3}" + str(top), addr) and _literal(cell):
+            columns[coordinate_to_tuple(addr)[1]] = cell["value"].strip()
+    if target.get("value") != marker or not _slot(target, explicit=explicit):
+        raise PlanError("The template does not authorize this row destination.")
+    filters, required = [], {(top, col)}
+    for peer, title in sorted(columns.items()):
+        if peer == col or _MEASURE.match(title):
+            continue
+        item = cells.get((sheet, f"{get_column_letter(peer)}{row}"), {})
+        literal = item.get("value")
+        if item.get("formula") or literal is None or normalized(literal) in _MARKERS:
+            continue
+        if not _literal(item) or _SUMMARY.fullmatch(literal):
+            raise PlanError("A row constraint must be a fixed literal identifier.")
+        required.update({(top, peer), (row, peer)})
+        lookup = _LOOKUP.fullmatch(title)
+        field = lookup[1].strip("[] ") if lookup else title
+        filters.append({"field": field, "op": "eq", "value": literal, "value_type": "exact"})
+    if not filters or required != set(cited):
+        raise PlanError("The row must cite all and only its actual fixed identifiers and headings.")
     expected = ({"type": "aggregate", **measure} if measure else
                 {"type": "lookup", "field": single[1].strip("[] ") if single else label})
-    expected["filters"] = [{"field": key_name, "op": "eq", "value": literal, "value_type": "exact"}]
+    expected["filters"] = filters
     op = task["operation"]
     if task["kind"] != expected["type"] or {k: v for k, v in op.items() if k != "relation"} != expected:
         raise PlanError("The requested row identity or measure differs from the executable query.")
-    leaf = op.get("relation", {})
-    if not isinstance(leaf, dict) or leaf.get("type") != "source" or not isinstance(leaf.get("fields"), dict):
-        raise PlanError("A keyed row needs one unambiguous source table.")
-    fields = {key_name}
+    fields = {item["field"] for item in filters}
     if "field" in expected:
         fields.add(expected["field"])
     if any(field_key(leaf["fields"].get(field, "")) != field_key(field) for field in fields):

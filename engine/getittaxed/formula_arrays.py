@@ -249,6 +249,23 @@ def elementwise(a, b, calculate):
                   for c in range(cols)] for r in range(rows))
 
 
+def outer_function(formula):
+    """Identify a single outer Excel call, excluding arithmetic around it."""
+    from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
+    try:
+        tokens = [t for t in Tokenizer(normalize(formula)).items if t.type != "WSPACE"]
+    except (ValueError, TokenizerError, IndexError):
+        return None
+    if not tokens or tokens[0].type != "FUNC" or tokens[0].subtype != "OPEN":
+        return None
+    depth = 0
+    for i, t in enumerate(tokens):
+        depth += int(t.subtype == "OPEN") - int(t.subtype == "CLOSE")
+        if depth <= 0:
+            return function_name(tokens[0].value[:-1]) if depth == 0 and i == len(tokens) - 1 else None
+    return None
+
+
 def single_reduction(cell):
     """An explicit, single-cell matrix with a scalar outer reduction.
 
@@ -262,20 +279,7 @@ def single_reduction(cell):
     anchor = ref.partition(":")[0]
     if ref not in (anchor, anchor + ":" + anchor) or cell.get("address", anchor) != anchor:
         return False
-    from openpyxl.formula.tokenizer import Tokenizer, TokenizerError
-    try:
-        tokens = [t for t in Tokenizer(normalize(cell["formula"])).items if t.type != "WSPACE"]
-    except (ValueError, TokenizerError, IndexError):
-        return False
-    if (not tokens or tokens[0].type != "FUNC" or tokens[0].subtype != "OPEN"
-            or function_name(tokens[0].value[:-1]) not in fx.AGGREGATES | {"SUMPRODUCT", "ROWS", "COLUMNS"}):
-        return False
-    depth = 0
-    for i, t in enumerate(tokens):
-        depth += int(t.subtype == "OPEN") - int(t.subtype == "CLOSE")
-        if depth <= 0:
-            return depth == 0 and i == len(tokens) - 1
-    return False
+    return outer_function(cell["formula"]) in fx.AGGREGATES | {"SUMPRODUCT", "ROWS", "COLUMNS"}
 
 
 def declared(cell):

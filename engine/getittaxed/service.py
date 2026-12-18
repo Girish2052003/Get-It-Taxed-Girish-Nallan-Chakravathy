@@ -31,7 +31,7 @@ from .contracts import PlanError, empty_table_result, fingerprint, validate_plan
 from .workers import execute_task, verify_task
 from .issue_export import issue_rows, write_issues
 from .ledger import Ledger
-from .planning import PlanningBudgetInsufficient, PlanningContractIncompatible, PlanningPaused, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
+from .planning import PlanningBudgetInsufficient, PlanningContractIncompatible, PlanningInterrupted, PlanningPaused, RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, TemplatePlanner, all_cells, attach_formula_dependencies, structural_plan_check
 from .providers import ModelResponseIncomplete, ProviderBudgetExhausted, ProviderGateway, ProviderUnavailable
 from .shared_budget import SharedBudget
 from .scheduler import run_tasks
@@ -2040,7 +2040,7 @@ class Application:
             self.emit({"event": "run.completed", "run_id": run_id, "data": self.record(run_id)})
         except ProviderUnavailable as exc:
             issue = {"category": "planning_waiting", "reason": str(exc)}
-            if isinstance(exc, (PlanningContractIncompatible, PlanningBudgetInsufficient, ProviderBudgetExhausted,
+            if isinstance(exc, (PlanningContractIncompatible, PlanningBudgetInsufficient, PlanningInterrupted, ProviderBudgetExhausted,
                                 RequirementInventoryIncomplete, ScopeDeclarationsAmbiguous, ModelResponseIncomplete)):
                 issue.update(category=exc.category, **exc.details)
             message = "Planning is paused. Completed checkpoints are retained. " + str(exc)
