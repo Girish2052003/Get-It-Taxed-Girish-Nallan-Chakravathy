@@ -679,7 +679,7 @@ def _layout_name(column):
     return field_key(heading_definition(label)[0] if "=" in label else label)
 
 
-def _heading_tables(sheets, entries, inventory):
+def _heading_tables(sheets, entries, inventory, original):
     """Find empty, uncaptained reports using the current source schemas.
 
     A match only establishes a candidate operation. Normal population, scope,
@@ -781,11 +781,12 @@ def _heading_tables(sheets, entries, inventory):
         if inline:
             intent["heading_equations"] = True
             intent["heading_operands"] = sorted(operands)
-        from .keyed_rows import external_condition
+        from .keyed_rows import external_condition, has_external_settings
         required = operands if inline else needed if measures else keys & available
         source_fields = {field for schema in names if required <= schema for field in schema}
-        if any(ref["sheet"] != name and not cell.get("formula") and
-               external_condition(ref["text"], source_fields) for ref, cell in entries):
+        if has_external_settings(original, name, source_fields) or any(
+                ref["sheet"] != name and not cell.get("formula") and
+                external_condition(ref["text"], source_fields) for ref, cell in entries):
             intent["error"] = {"category": "ambiguous",
                                "reason": "A condition on another worksheet could restrict this report."}
         if not measures and not any((keys & available) <= schema for schema in names):
@@ -812,7 +813,7 @@ def discover(template, *, inventory=None):
     entries = list(records(template))
     from .keyed_rows import discover_rows
     keyed, suspect = discover_rows(sheets, entries, original, inventory)
-    inferred = list(_heading_tables(sheets, entries, inventory))
+    inferred = list(_heading_tables(sheets, entries, inventory, original))
     scope, consumed, issues = _scope(template, original, entries,
                                      ((ref["sheet"], ref["cell"]) for req, _, _ in inferred for ref in req["refs"]),
                                      [cover for _, _, covers in inferred for cover in covers])

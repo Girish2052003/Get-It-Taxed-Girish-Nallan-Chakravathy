@@ -4,6 +4,19 @@ The compiler reads the inspected workbook and a run-specific source inventory. I
 
 ## Independent requirements
 
+In a report with a fixed text identifier in each row, a two-column settings
+table on another worksheet can restrict the matching source rows. For example,
+the headings `Setting` and `Value` followed by `Region` and `West` add an exact
+region match alongside the identifier. The planner cites both cells. The
+verifier reads them again, checks the physical source columns and rejects
+repairs that remove either condition. A setting cannot supply a missing row
+identifier. Repeated, nonliteral or unclear choices require review.
+
+For an inferred table with calculations in its headings, the engine withholds
+an unrestricted query when a relevant field is selected in a settings table.
+The same check applies to a proposed repair. Company, branch and period
+continue through the existing scope checks.
+
 `TemplatePlanner.inventory_requirements(template)` returns `(manifest, scope, issues)`. The first pass receives workbook content and geometry. Its role is to identify requested outputs, current scope and contradictions. Each proposed declaration is checked against the original snapshot, then receives an independent semantic review. Existing formulas and explicit simple count instructions with a named destination also have deterministic inventory checks. Natural-language interpretation can still miss a requirement. Semantically unresolved instructions must be reported.
 
 `requirements.make_manifest(template, requirements, *, issues=None)` accepts independently authored declarations. Each declaration contains `sheet`, `target`, `metric`, `description` and `refs`. Supported metrics are count, sum, min, max, average, table, lookup, expression, observation and generic output. A reference identifies a sheet and cell, or a sheet and the content-addressed `instruction_id` for a worksheet note. The compiler retains the exact original wording. Numeric row-selection `predicates` can bind comparator, decimal value and an explicitly named logical field to the original instruction. A relation mapping can connect that logical field to a differently named physical source column. Scope aliases match complete identities in the cited wording.

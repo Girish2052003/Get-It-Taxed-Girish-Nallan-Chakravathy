@@ -229,6 +229,96 @@ class KeyedOutputs(unittest.TestCase):
                 self.assertEqual("unresolved", task["kind"], task)
                 self.assertFalse(execution.execute_task(task, self.context)["writes"])
 
+    def test_external_setting_binds_a_literal_dimension_and_survives_repair(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        settings = self.book.create_sheet("Parameters")
+        settings["D4"], settings["E4"] = "Setting", "Value"
+        settings["D5"], settings["E5"] = "Unrelated", "EUR"
+        settings["D6"], settings["E6"] = "Region", "West"
+        task, = self.plan()["tasks"]
+        result = self.run_checked(task)
+        self.assertEqual("7", result["value"])
+        self.assertEqual({"D6", "E6"}, {ref["cell"] for ref in task["requirement_refs"]
+                                       if ref["sheet"] == settings.title})
+        for alter in ("drop", "lie", "uncite", "rebind", "row"):
+            candidate = copy.deepcopy(task)
+            candidate.pop("deterministic")
+            operation = candidate["operation"]
+            if alter == "drop":
+                operation["filters"] = operation["filters"][:1]
+                candidate["requirement_refs"] = [r for r in candidate["requirement_refs"]
+                                                 if r["sheet"] == self.tab.title]
+            elif alter == "lie":
+                operation["filters"][-1]["value"] = "East"
+            elif alter == "uncite":
+                candidate["requirement_refs"] = [r for r in candidate["requirement_refs"]
+                                                 if r["sheet"] == self.tab.title]
+            elif alter == "rebind":
+                operation["relation"]["fields"]["Region"] = "Ref"
+            else:
+                operation["filters"] = operation["filters"][1:]
+            with self.subTest(alter=alter):
+                self.assertFalse(execution.execute_task(candidate, self.context)["writes"])
+                self.assertFalse(execution.verify_task(candidate, result, self.context)["passed"])
+        self.context["cell_input_policy"]["static_cells"].remove("parameters!E6")
+        self.assertFalse(execution.verify_task(task, result, self.context)["passed"])
+
+    def test_uncertain_setting_never_widens_a_keyed_output(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        for rows in ([["Region", "West"], ["Region", "East"]], [["Region", "=1+1"]],
+                     [["Region", "West, East"]], [["Region", "West", "exclude"]],
+                     [["Filter", "Region", "West"]], [["Region", None]]):
+            settings = self.book.create_sheet("Options")
+            settings.append(["Setting", "Value"])
+            for row in rows:
+                settings.append(row)
+            with self.subTest(rows=rows):
+                task, = [t for t in self.plan()["tasks"] if t["sheet"] == self.tab.title]
+                self.assertEqual("unresolved", task["kind"], task)
+                self.assertFalse(execution.execute_task(task, self.context)["writes"])
+            self.book.remove(settings)
+
+    def test_ambiguous_settings_layout_never_authorizes_a_grand_total(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append(["007", "?"])
+        task, = self.plan()["tasks"]
+        original = self.run_checked(task)
+        self.assertEqual("12", original["value"])
+        for header in (None, "Field", "Filter"):
+            rules = self.book.create_sheet("Options")
+            if header:
+                rules.append([header, "Value"])
+            rules.append(["Region", "West"])
+            with self.subTest(header=header):
+                current, = [t for t in self.plan()["tasks"] if t["sheet"] == self.tab.title]
+                self.assertEqual("unresolved", current["kind"])
+                self.assertFalse(execution.execute_task(task, self.context)["writes"])
+                self.assertFalse(execution.verify_task(task, original, self.context)["passed"])
+            self.book.remove(rules)
+
+    def test_setting_cannot_stand_in_for_missing_row_identity(self):
+        self.add_regions()
+        self.tab.append(["Ref", "Sum of Amount"])
+        self.tab.append([None, "?"])
+        self.tab.append(["008", "?"])
+        settings = self.book.create_sheet("Options")
+        settings.append(["Setting", "Value"])
+        settings.append(["Region", "West"])
+        tasks = {t["target"]: t for t in self.plan()["tasks"]}
+        self.assertEqual("1", self.run_checked(tasks["B3"])["value"])
+        candidate = copy.deepcopy(tasks["B2"])
+        self.assertEqual("unresolved", candidate["kind"])
+        candidate.pop("deterministic")
+        candidate["kind"] = "aggregate"
+        candidate["operation"] = copy.deepcopy(tasks["B3"]["operation"])
+        candidate["operation"]["filters"] = candidate["operation"]["filters"][1:]
+        self.assertFalse(execution.execute_task(candidate, self.context)["writes"])
+
     def test_foreign_predicate_blocks_inferred_raw_grouped_and_calculated_reports(self):
         self.add_regions()
         self.book.create_sheet("Rules")["A4"] = "Region = West"

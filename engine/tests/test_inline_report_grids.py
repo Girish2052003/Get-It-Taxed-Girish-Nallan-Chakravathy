@@ -97,6 +97,28 @@ class InlineReportGrids(unittest.TestCase):
         plan = self.compile()
         self.assertFalse(any(task["kind"] == "table" for task in plan["tasks"]))
 
+    def test_a_setting_outside_the_grid_cannot_silently_expand_the_population(self):
+        self.book.active.append(["Ref", "Net = [Gross] - [Discount]"])
+        self.book.create_sheet("Totals").append(["Ref", "Gross amount = SUM([Gross])"])
+        settings = self.book.create_sheet("Audit Settings")
+        settings.append(["Setting", "Value"])
+        settings.append(["Currency", "EUR"])
+        initial = self.compile()
+        self.assertEqual(2, len(initial["tasks"]))
+        context = dict(inventory=self.inv, scope=initial["scope"], template_path=str(self.path))
+        originals = [(task, execution.execute_task(task, context)) for task in initial["tasks"]]
+        for task, result in originals:
+            self.assertTrue(execution.verify_task(task, result, context)["passed"], result)
+        settings.append(["Ref", "007"])
+        self.book.save(self.path)
+        for task, result in originals:
+            candidate = copy.deepcopy(task)
+            candidate.pop("deterministic")
+            self.assertFalse(execution.execute_task(candidate, context)["writes"])
+            self.assertFalse(execution.verify_task(candidate, result, context)["passed"])
+        updated = self.compile()
+        self.assertFalse(any(task["kind"] == "table" for task in updated["tasks"]))
+
     def test_repair_cannot_invert_a_cited_operator_or_replace_a_measure(self):
         self.book.active.append(["Ref", "Net = [Gross] - [Discount]"])
         self.book.create_sheet("Totals").append(["Ref", "Sales = SUM([Gross])"])

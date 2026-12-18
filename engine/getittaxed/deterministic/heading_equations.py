@@ -7,7 +7,7 @@ from ..contracts import PlanError, query_output_offsets
 from ..expressions import inspect_expression
 from ..relation_schema import relation_specs
 from .language import aggregate, field_key, heading_definition
-from .keyed_rows import external_condition, verify_source_scope
+from .keyed_rows import external_condition, has_external_settings, verify_source_scope
 
 
 def cites_equations(task):
@@ -90,6 +90,10 @@ def verify_equations(task, cells, policy, inventory):
     selected = {n["table_id"] for n in relation_specs(source) if n["type"] == "source"}
     available = {field_key(name) for table in (inventory or {}).get("tables", [])
                  if table["id"] in selected for name in table["columns"]}
-    if any(owner != sheet and not cell.get("formula") and isinstance(cell.get("value"), str)
-           and external_condition(cell["value"], available) for (owner, _), cell in cells.items()):
+    if inventory is None:
+        available = {field_key(name) for node in relation_specs(source) if node["type"] == "source"
+                     for name in node["fields"].values()}
+    if has_external_settings(cells, sheet, available) or any(
+            owner != sheet and not cell.get("formula") and isinstance(cell.get("value"), str)
+            and external_condition(cell["value"], available) for (owner, _), cell in cells.items()):
         raise PlanError("A condition on another worksheet could restrict this report.")

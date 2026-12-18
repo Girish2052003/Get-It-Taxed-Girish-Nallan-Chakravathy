@@ -3,6 +3,7 @@
 ## What changed
 
 - In a supported grid, a total next to a row identifier now uses that identifier as a filter. Previously a row could receive the total for the whole table. A missing or ambiguous match stays visible for review.
+- A row total can also use an explicit field and text value from a settings table. For example, when the same reference appears in two regions, selecting West keeps the East amount out of the West total. A calculated heading that cannot apply a relevant setting stays open for review.
 - Local planning can read additional explicit calculations in column headings. The engine checks the original headings, inputs and operations before accepting a result.
 - Large Excel sources show progress while the engine checks formulas and merged cells. The reader skips unnecessary work on empty styled cells while checking their addresses.
 - The source reader preserves leading zeroes on integer identifiers with supported multi-section Excel formats. It flags day 60 in Excel's 1900 calendar because 29 February 1900 did not exist.

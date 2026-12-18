@@ -65,6 +65,82 @@ def external_condition(text, fields):
     return any(" " + name + " " in words for name in fields if name)
 
 
+def _external_settings(cells, sheet, fields):
+    """Recover direct field/value settings. None denotes an unsafe selection.
+
+    Inspect the actual settings block, independent of its location. A value
+    beside another report heading is not by itself a selection instruction.
+    Built-in dimensions remain the responsibility of the scope engine.
+    """
+    from .template_semantics import MATERIAL, OUTPUT_MARKERS, SCOPE_LABELS, _scope_layout
+
+    entries, rows, candidates = [], defaultdict(dict), []
+    for (owner, addr), cell in cells.items():
+        if owner == sheet or not cell.get("address"):
+            continue
+        value = cell.get("formula") or cell.get("value")
+        if value is None:
+            continue
+        ref = {"sheet": owner, "cell": addr, "text": str(value)}
+        entries.append((ref, cell))
+        row, col = coordinate_to_tuple(addr)
+        rows[owner, row][col] = ref, cell
+        if _literal(cell) and normalized(value) not in SCOPE_LABELS and field_key(value) in fields:
+            candidates.append((owner, row, col))
+    if not candidates:
+        return []
+    _, controls, _, editorial = _scope_layout(entries)
+    row_counts = Counter(owner for owner, _ in rows)
+    possible_controls = {(owner, col) for (owner, _), line in rows.items() for col, (ref, _) in line.items()
+                         if normalized(ref["text"]) in {"field", "field name", "filter", "criterion"}
+                         and col+1 in line and normalized(line[col+1][0]["text"]) in {"value", "values"}}
+    pairs, seen = [], set()
+    for owner, row, col in sorted(candidates):
+        line = rows[owner, row]
+        label, key_cell = line[col]
+        key = owner, label["cell"]
+        before = line.get(col-1)
+        if before and normalized(before[0]["text"]) in {"filter", "where", "include", "exclude", "only"}:
+            return None
+        if key not in controls or key in editorial:
+            # A lone field next to a literal may be a selection. Never treat
+            # it as a rule without a recognized settings header, or silently
+            # drop it. Distinguish explicit measures and paired field headings.
+            if (owner, col) in possible_controls:
+                return None
+            if (set(line) == {col, col+1} and
+                    (row_counts[owner] == 1 or re.search(r"\b(?:parameters|settings|filters)\b", owner, re.I))):
+                peer = line[col+1][0]["text"].strip()
+                if (field_key(peer) not in fields and not _MEASURE.match(peer)
+                        and not _LOOKUP.fullmatch(peer) and "=" not in peer):
+                    return None
+            continue
+        field = field_key(label["text"])
+        if field in seen or set(line) != {col, col + 1}:
+            return None
+        value, cell = line[col+1]
+        text = value["text"]
+        if (not _literal(cell) or key_cell.get("instruction_texts") or cell.get("instruction_texts")
+                or text != text.strip() or len(text) > 180 or normalized(text) in OUTPUT_MARKERS
+                or _SUMMARY.fullmatch(text) or _UNSAFE.search(text) or MATERIAL.search(text)
+                or _COMPARISON.search(text) or re.search(r"[,|*?]|\b(?:and|or|not)\b", text, re.I)
+                or field_key(text) in fields):
+            return None
+        seen.add(field)
+        pairs.append((label, value))
+    return pairs
+
+
+def has_external_settings(cells, sheet, fields):
+    """A heading-only report cannot silently drop any settings selection."""
+    return _external_settings(cells, sheet, fields) != []
+
+
+def _setting_filters(pairs):
+    return [{"field": label["text"].strip(), "op": "eq", "value": value["text"], "value_type": "exact"}
+            for label, value in pairs]
+
+
 def verify_source_scope(node, inventory):
     """Recover physical dimensions independently of the model's field map."""
     from .source_binding import SCOPE_HEADINGS
@@ -159,8 +235,9 @@ def discover_rows(sheets, entries, original, inventory):
         # A directive on another sheet can change both placement and scope.
         # Include all fields in a compatible population, not just displayed fields.
         source_fields = {field for schema in compatible for field in schema}
+        settings = _external_settings(original, name, source_fields)
         terms = fields | {field_key(name), *(field_key(label) for label in labels.values())}
-        conflict = any(ref["sheet"] != name and not cell.get("formula") and (
+        conflict = settings is None or any(ref["sheet"] != name and not cell.get("formula") and (
             external_condition(ref["text"], source_fields) or
             (MATERIAL.search(ref["text"]) or _UNSAFE.search(ref["text"])) and
             any(" " + term + " " in " " + field_key(ref["text"]) + " " for term in terms))
@@ -209,6 +286,9 @@ def discover_rows(sheets, entries, original, inventory):
                 filters.append({"field": specs[peer][0]["field"], "op": "eq", "value": value, "value_type": "exact"})
             if col in grid[row]:
                 refs.append(grid[row][col][0])
+            if settings:
+                refs.extend(ref for pair in settings for ref in pair)
+                filters.extend(_setting_filters(settings))
             req = {"sheet": name, "target": address, "metric": spec.get("aggregate", "lookup"),
                    "description": "Use every exact identifier on the same row under its cited heading.", "refs": refs}
             intent = {**spec, "group_by": [], "inferred_layout": True, "keyed_row": True,
@@ -257,15 +337,19 @@ def verify_row(task, cells, policy, inventory):
     sheet = task["sheet"]
     refs = task["requirement_refs"]
     row, col = coordinate_to_tuple(task["target"])
-    cited = {}
+    cited, other = {}, []
     for ref in refs:
         address = ref.get("cell")
-        cell = cells.get((sheet, address), {})
-        if (ref.get("sheet") != sheet or not _literal(cell) or cell["value"] != ref["text"]
+        owner = ref.get("sheet")
+        cell = cells.get((owner, address), {})
+        if (not _literal(cell) or cell["value"] != ref["text"]
                 or cell.get("instruction_texts")
-                or address != task["target"] and not static_input_allowed(sheet, address, policy)):
+                or (owner, address) != (sheet, task["target"]) and not static_input_allowed(owner, address, policy)):
             raise PlanError("The cited row identifier or heading is not a fixed current template input.")
-        cited[coordinate_to_tuple(address)] = ref["text"]
+        if owner == sheet:
+            cited[coordinate_to_tuple(address)] = ref["text"]
+        else:
+            other.append(ref)
     target = cells.get((sheet, task["target"]), {})
     marker = cited.pop((row, col), None)
     tops = [r for r, c in cited if c == col and r < row]
@@ -285,6 +369,11 @@ def verify_row(task, cells, policy, inventory):
     verify_source_scope(leaf, inventory)
     fields = {field_key(name) for table in (inventory or {}).get("tables", [])
               if table["id"] == leaf.get("table_id") for name in table["columns"]}
+    if inventory is None:
+        fields = {field_key(name) for name in leaf["fields"].values()}
+    settings = _external_settings(cells, sheet, fields)
+    if settings is None or other != [ref for pair in settings for ref in pair]:
+        raise PlanError("The row must preserve all applicable field/value settings.")
     for (owner, addr), cell in cells.items():
         if owner != sheet:
             if _literal(cell) and external_condition(cell["value"], fields):
@@ -310,6 +399,7 @@ def verify_row(task, cells, policy, inventory):
         filters.append({"field": field, "op": "eq", "value": literal, "value_type": "exact"})
     if not filters or required != set(cited):
         raise PlanError("The row must cite all and only its actual fixed identifiers and headings.")
+    filters.extend(_setting_filters(settings))
     expected = ({"type": "aggregate", **measure} if measure else
                 {"type": "lookup", "field": single[1].strip("[] ") if single else label})
     expected["filters"] = filters
