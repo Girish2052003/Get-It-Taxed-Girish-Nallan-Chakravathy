@@ -43,6 +43,84 @@ class BranchCleanupTest(unittest.TestCase):
         expected = options.pop("expected_main", self.main)
         return branch_cleanup.cleanup(self.repo, "origin", expected, **options)
 
+    def release_merges(self, *, unrelated_delivery=False):
+        def commit(title, *parents):
+            args = [arg for parent in parents for arg in ("-p", parent)]
+            return self.git(self.repo, "commit-tree", "HEAD^{tree}", *args, "-m", title)
+
+        audit_tip = commit("Audit", self.main)
+        audit_merge = commit("Merge audit", self.main, audit_tip)
+        delivery_tip = commit("Delivery", self.main if unrelated_delivery else audit_merge)
+        self.main = commit("Merge delivery", audit_merge, delivery_tip)
+        self.git(self.repo, "push", "origin", f"{self.main}:refs/heads/main")
+        # Substitute the two immutable release IDs with this isolated Git history.
+        self.enterContext(patch.object(branch_cleanup, "AUDIT_MERGE_093", audit_merge))
+        self.enterContext(patch.object(branch_cleanup, "AUDIT_TIP_093", audit_tip))
+        return {branch_cleanup.AUDIT_REF_093: audit_tip, branch_cleanup.DELIVERY_REF_093: delivery_tip}
+
+    def retire_release(self):
+        return branch_cleanup.retire_093_candidates(self.repo, "origin", self.main)
+
+    def test_release_cleanup_accepts_only_exact_merged_heads_or_already_retired(self):
+        refs = self.release_merges()
+        for remaining in (refs, *({ref: tip} for ref, tip in refs.items()), {}):
+            with self.subTest(remaining=remaining):
+                for ref, tip in remaining.items():
+                    self.ref(ref, tip)
+                result = self.retire_release()
+                self.assertTrue(result["passed"], result)
+                self.assertTrue(result["only_main_verified"])
+                self.assertEqual(result["deletion_attempted"], bool(remaining))
+                self.assertEqual(result["verified_ancestors"], remaining)
+                self.assertEqual({"refs/heads/main": self.main}, self.heads())
+
+    def test_release_cleanup_rejects_moved_merged_heads_and_unrelated_branches(self):
+        refs = self.release_merges()
+        for changed in (*refs, "refs/heads/another-review"):
+            with self.subTest(changed=changed):
+                for ref, tip in refs.items():
+                    self.ref(ref, tip)
+                self.ref(changed, self.base)
+                before = self.heads()
+                with self.assertRaises(branch_cleanup.CleanupError):
+                    self.retire_release()
+                self.assertEqual(before, self.heads())
+
+    def test_release_cleanup_rejects_wrong_merge_chain_even_after_one_retirement(self):
+        refs = self.release_merges()
+        self.ref(branch_cleanup.DELIVERY_REF_093, refs[branch_cleanup.DELIVERY_REF_093])
+        before = self.heads()
+        for pin in ("AUDIT_MERGE_093", "AUDIT_TIP_093"):
+            with self.subTest(pin=pin), patch.object(branch_cleanup, pin, self.base):
+                with self.assertRaises(branch_cleanup.CleanupError):
+                    self.retire_release()
+                self.assertEqual(before, self.heads())
+
+    def test_release_cleanup_rejects_unrelated_delivery_with_exact_second_parent(self):
+        for ref, tip in self.release_merges(unrelated_delivery=True).items():
+            self.ref(ref, tip)
+        before = self.heads()
+        with self.assertRaisesRegex(branch_cleanup.CleanupError, "must build on"):
+            self.retire_release()
+        self.assertEqual(before, self.heads())
+
+    def test_release_cleanup_rechecks_inventory_before_issuing_leased_push(self):
+        for ref, tip in self.release_merges().items():
+            self.ref(ref, tip)
+        original = branch_cleanup.cleanup
+
+        def race(*args, **kwargs):
+            self.ref(branch_cleanup.DELIVERY_REF_093, self.base)
+            return original(*args, **kwargs)
+
+        with patch.object(branch_cleanup, "cleanup", side_effect=race):
+            result = self.retire_release()
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["deletion_attempted"])
+        self.assertIn("audited head inventory", result["error"])
+        self.assertEqual(self.base, self.heads()[branch_cleanup.DELIVERY_REF_093])
+        self.assertIn(branch_cleanup.AUDIT_REF_093, self.heads())
+
     def test_only_the_unchanged_tested_second_parent_may_be_retired(self):
         ref = "refs/heads/candidate"
         def retire():

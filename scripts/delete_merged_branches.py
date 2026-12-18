@@ -13,6 +13,10 @@ import tempfile
 
 MAIN = "refs/heads/main"
 SHA = re.compile(r"[0-9a-f]{40}")
+AUDIT_MERGE_093 = "85cd089076083be61b697df3ae1acfbdea13b330"
+AUDIT_TIP_093 = "4659aae8fe8b0e4498d3ed5f6086a2ab11f6efce"
+AUDIT_REF_093 = "refs/heads/codex/audit-completion-0.9.3"
+DELIVERY_REF_093 = "refs/heads/codex/verified-delivery-093"
 
 
 class CleanupError(RuntimeError):
@@ -150,6 +154,34 @@ def retire_candidate(repo, remote, tested_main, candidate):
     parents = git(repo, "rev-list", "--parents", "-n", "1", tested_main).stdout.split()
     if len(parents) != 3 or parents[0] != tested_main or parents[2] != heads[candidate]:
         raise CleanupError("The release branch is not the exact merged head of the tested commit.")
+    return cleanup(repo, remote, tested_main, apply=True, audited_heads=heads)
+
+
+def retire_093_candidates(repo, remote, tested_main):
+    """Retire the two reviewed Windows 0.9.3 heads after the follow-up merge.
+
+    Both merges must be intact. GitHub may already have retired either ref.
+    Any remaining ref must still point to its own exact merged commit.
+    """
+    heads = remote_heads(repo, remote)
+    verify_main(heads, tested_main)
+    if heads == {MAIN: tested_main}:
+        return cleanup(repo, remote, tested_main, require_only_main=True)
+    if set(heads) - {MAIN, AUDIT_REF_093, DELIVERY_REF_093}:
+        raise CleanupError("Other work is present. Leave every branch in place.")
+    delivery = git(repo, "rev-list", "--parents", "-n", "1", tested_main).stdout.split()
+    if len(delivery) != 3 or delivery[:2] != [tested_main, AUDIT_MERGE_093]:
+        raise CleanupError("Expected the delivery merge directly on the reviewed audit merge.")
+    audit = git(repo, "rev-list", "--parents", "-n", "1", AUDIT_MERGE_093).stdout.split()
+    if len(audit) != 3 or audit[0] != AUDIT_MERGE_093 or audit[2] != AUDIT_TIP_093:
+        raise CleanupError("The audit merge does not match the reviewed release head.")
+    delivery_tip = delivery[2]
+    if delivery_tip == AUDIT_MERGE_093 or git(
+            repo, "merge-base", "--is-ancestor", AUDIT_MERGE_093, delivery_tip, check=False).returncode:
+        raise CleanupError("The delivery head must build on the reviewed audit merge.")
+    for ref, tip in ((AUDIT_REF_093, AUDIT_TIP_093), (DELIVERY_REF_093, delivery_tip)):
+        if ref in heads and heads[ref] != tip:
+            raise CleanupError("A release branch differs from its exact merged head.")
     return cleanup(repo, remote, tested_main, apply=True, audited_heads=heads)
 
 

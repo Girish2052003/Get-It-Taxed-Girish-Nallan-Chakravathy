@@ -710,14 +710,13 @@ jobs:
           release-files/workbook-coverage-smt.json
         if-no-files-found: error
         retention-days: 30
-    - name: Retire only the unchanged 0.9.3 candidate after full main validation
+    - name: Retire only the unchanged 0.9.3 audit and delivery heads after full main validation
       run: |
         python -B - <<'PY'
         import os
         from pathlib import Path
-        from scripts.delete_merged_branches import retire_candidate, write_receipt
-        receipt = retire_candidate(Path.cwd(), "origin", os.environ["GITHUB_SHA"],
-                                   "refs/heads/codex/audit-completion-0.9.3")
+        from scripts.delete_merged_branches import retire_093_candidates, write_receipt
+        receipt = retire_093_candidates(Path.cwd(), "origin", os.environ["GITHUB_SHA"])
         write_receipt(Path(os.environ["RUNNER_TEMP"]) / "candidate-retirement.json", receipt)
         if not receipt["passed"] or not receipt["only_main_verified"]:
             raise SystemExit("Release branch changed. Review the exact remote heads before retrying.")
