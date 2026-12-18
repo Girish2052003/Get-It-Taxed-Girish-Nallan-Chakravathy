@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 
 from .audit_exports import _load_bound
 from .audit_memory import checked_path
@@ -32,20 +33,61 @@ def _plan_lines(plan, scopes):
         yield {"issue": issue.get("category"), "reason": issue.get("reason")}
 
 
-def _ledger_lines(ledger):
-    for cell in ledger["cells"]:
-        if cell.get("status") == "preserved":
-            continue
-        result = ledger["tasks"].get("results", {}).get(cell.get("task_id")) or {}
-        evidence = result.get("evidence") or {}
+def _cell_evidence(tasks, cell):
+    """Project recorded inputs only. Never promote a partial or failed task."""
+    task = cell.get("task_id")
+    if not task:
+        return {}
+    ref = cell.get("evidence_ref", "")
+    if isinstance(ref, str) and ref.startswith("tasks.issues["):
+        # A failed task can have several attempts, each with a different
+        # selection. Resolve only the precise failure the final gate cited.
+        match = re.fullmatch(r"tasks\.issues\[(0|[1-9][0-9]{0,9})\]\.evidence", ref)
+        if not match or cell.get("status") != "unresolved":
+            return {}
+        issues = tasks.get("issues", ())
+        index = int(match[1])
+        if index >= len(issues) or issues[index].get("task_id") != task:
+            return {}
+        return issues[index].get("evidence") or {}
+    complete = tasks.get("results", {}).get(task)
+    partial = tasks.get("partial_results", {}).get(task)
+    if complete is not None and partial is not None:
+        return {}
+    return (complete or partial or {}).get("evidence") or {}
+
+
+def _ledger_page(ledger, page):
+    # A table can have many cells backed by large multi-input receipts.
+    # Count the reviewed population once. Only project evidence for this page.
+    selection = _page((c for c in ledger["cells"] if c.get("status") != "preserved"), page)
+    lines = []
+    for cell in selection["items"]:
+        evidence = _cell_evidence(ledger["tasks"], cell)
         line = {k: cell.get(k) for k in ("sheet", "cell", "status", "reason", "task_id")}
         line["sources"] = []
         for source in evidence.get("inputs") or [evidence]:
             if isinstance(source.get("selected_rows"), list):
                 rows = source["selected_rows"]
-                line["sources"].append({"name": Path(source.get("path") or "").name, "sheet": source.get("sheet"),
-                                        "count": len(rows), "first_rows": rows[:10]})
-        yield line
+                count, first = len(rows), rows[:10]
+            elif (source is evidence and cell.get("status") == "unresolved" and
+                  str(cell.get("evidence_ref", "")).startswith("tasks.issues[") and
+                  source.get("selection_complete") is True and source.get("table_id")):
+                # Direct failures retain a bounded sample. A short sample
+                # cannot stand in for all matching records or a verified value.
+                count, first = source.get("matching_records"), source.get("selected_row_examples")
+                total = source.get("source_count")
+                if (type(count) is not int or type(total) is not int or not 0 <= count <= total
+                        or not isinstance(source.get("path"), str) or not isinstance(first, list)
+                        or len(first) != min(count, 10)
+                        or any(type(row) is not int or row <= 0 for row in first)):
+                    continue
+            else:
+                continue
+            line["sources"].append({"name": PureWindowsPath(source.get("path") or "").name,
+                                    "sheet": source.get("sheet"), "count": count, "first_rows": first})
+        lines.append(line)
+    return {**selection, "items": lines}
 
 
 def _page(lines, page):
@@ -85,7 +127,7 @@ def review(app, params):
         ledger = _load_bound(Path(record["output_dir"]) / name, receipt["sha256"])
         if ledger.get("scope") != branch["scope"]:
             raise ValueError("The selected report and recorded scope disagree.")
-        result = {"scope": _scope(branch["scope"]), **_page(_ledger_lines(ledger), page)}
+        result = {"scope": _scope(branch["scope"]), **_ledger_page(ledger, page)}
     else:
         committed = directory / "input-commitment.json"
         if not committed.is_file():

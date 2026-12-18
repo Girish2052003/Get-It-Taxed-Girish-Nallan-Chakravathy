@@ -147,16 +147,23 @@ class RequestAdmissionTests(unittest.TestCase):
             retained = registry.execution_parameters("admission_builtin", self.service.config(), {})
         self.assertNotIn("_dependency_paths", retained)
         empty_model = {"id": "retained-empty", "parameters": {}, "state": {}}
+        # Exercise admission with real workers at both roots. Keep cold Windows
+        # process creation outside the request clock for this routing test.
+        # test_intelligence_deadlines checks the separate cold-start deadline.
+        self.service.executor._start(())
         with patch.object(self.service.orchestrator, "_models", return_value={"admission_builtin": empty_model}), \
                 patch.object(self.service.executor, "execute", wraps=self.service.executor.execute) as execute:
             result = self.request()
         self.assertEqual("executed", result["status"], result)
         self.assertNotIn("resolve_current_dependencies", execute.call_args.kwargs)
         self.assertEqual({}, empty_model["parameters"])
+        self.assertEqual((), self.service.executor.runtime_roots)
+        self.service.executor._start(self.service.library_packs.paths())
         with patch.object(self.service.executor, "execute", wraps=self.service.executor.execute) as execute:
             result = self.request()
         self.assertEqual("executed", result["status"], result)
         self.assertIs(True, execute.call_args.kwargs["resolve_current_dependencies"])
+        self.assertEqual((str(self.payload_root),), self.service.executor.runtime_roots)
 
 
 if __name__ == "__main__":

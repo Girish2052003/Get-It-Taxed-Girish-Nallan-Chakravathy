@@ -245,45 +245,5 @@ jobs:
           tested/universal-${{ matrix.case }}-desktop-demo/**/run-manifest.json
         if-no-files-found: warn
   interactive:
-    name: Verify the restart window and the running version (${{ matrix.arch }})
     needs: windows
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 18
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {arch: x64, runner: windows-2022}
-          - {arch: arm64, runner: windows-11-arm}
-    steps:
-    - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: 3.12.10
-        architecture: ${{ matrix.arch }}
-    - uses: actions/download-artifact@v4
-      with:
-        name: GetItTaxed-Windows-${{ matrix.arch }}
-        path: tested
-    - name: Install inspection dependencies and verify the exact portable
-      shell: pwsh
-      run: |
-        $arch = '${{ matrix.arch }}'
-        python scripts/windows_runtime.py requirements --architecture $arch --requirements engine/requirements.txt --output tested/deps.txt
-        if ($LASTEXITCODE) { throw 'Dependency selection failed.' }
-        python -m pip install -r tested/deps.txt
-        if ($LASTEXITCODE) { throw 'Dependency installation failed.' }
-        $version = python -c "import sys; sys.path.insert(0,'engine'); from getittaxed import __version__; print(__version__)"
-        if ($LASTEXITCODE) { throw 'Version discovery failed.' }
-        python -B scripts/verify_installer_architecture.py prepare-portable "tested/GetItTaxed-$version-Windows-$arch.zip" probe --expected-platform "win-$arch" --version $version --evidence tested/portable.json
-    - name: Verify an interactive restart with the installed launcher and desktop
-      run: python -B scripts/verify_interactive_windows_update.py probe tested/interactive-${{ matrix.arch }}.json
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: Interactive-update-evidence-${{ matrix.arch }}
-        path: |
-          tested/interactive-*.json
-          tested/portable.json
-          probe/update-recovery.log
-        if-no-files-found: warn
+    uses: ./.github/workflows/windows-interactive-update.yml

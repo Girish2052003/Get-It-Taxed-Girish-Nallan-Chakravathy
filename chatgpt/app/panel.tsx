@@ -128,7 +128,7 @@ export default function Panel({account,email,signIn}:{account:string,email:strin
       <div className="right">
         <h2>{linked?"Try it in ChatGPT":"How to get connected"}</h2>
         <ol>
-          {!linked && <li><div><strong>Open Get It Taxed 0.9.2</strong><p>On Windows, choose <em>Connections</em>. If you haven’t paired yet, choose <em>Allow app access</em>.</p></div></li>}
+          {!linked && <li><div><strong>Open Get It Taxed 0.9.3</strong><p>On Windows, choose <em>Connections</em>. If you haven’t paired yet, choose <em>Allow app access</em>.</p></div></li>}
           {!linked && <li><div><strong>Connect ChatGPT</strong><p>Check your account in the app and choose <em>Connect this account</em>. Keep the PC awake and the app running. You can use the system tray.</p></div></li>}
           <li><div><strong>Select Get It Taxed Chat</strong><p>In a new chat on this account, select the private plugin. If needed, install it under Plugins → Personal → Created by you.</p></div></li>
           {linked && <li><div><strong>Send this first message</strong><p className="prompt">{promptText}</p><button className="copy" onClick={async()=>{try{await navigator.clipboard.writeText(promptText);setCopied(true);setTimeout(()=>setCopied(false),2200)}catch{setCopied(false)}}}>{copied?<Check size={16}/>:<Copy size={16}/>}{copied?"Copied":"Copy message"}</button></div></li>}

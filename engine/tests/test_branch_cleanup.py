@@ -43,6 +43,36 @@ class BranchCleanupTest(unittest.TestCase):
         expected = options.pop("expected_main", self.main)
         return branch_cleanup.cleanup(self.repo, "origin", expected, **options)
 
+    def test_only_the_unchanged_tested_second_parent_may_be_retired(self):
+        ref = "refs/heads/candidate"
+        def retire():
+            return branch_cleanup.retire_candidate(self.repo, "origin", self.main, ref)
+        self.ref(ref, self.base)
+        with self.assertRaises(branch_cleanup.CleanupError):
+            retire()
+        self.git(self.repo, "checkout", "-b", "candidate", self.base)
+        self.git(self.repo, "commit", "--allow-empty", "-m", "Release")
+        branch = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "checkout", "main")
+        self.git(self.repo, "merge", "--no-ff", "candidate", "-m", "Tested merge")
+        self.main = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "origin", "main")
+        # Even a merged ancestor is not the exact approved release branch.
+        with self.assertRaises(branch_cleanup.CleanupError):
+            retire()
+        self.ref(ref, branch)
+        self.ref("refs/heads/other", self.base)
+        before = self.heads()
+        with self.assertRaises(branch_cleanup.CleanupError):
+            retire()
+        self.assertEqual(before, self.heads())
+        self.git(self.remote, "update-ref", "-d", "refs/heads/other", self.base)
+        proof = retire()
+        self.assertTrue(proof["passed"], proof)
+        self.assertEqual({ref: branch}, proof["deletion_candidates"])
+        self.assertEqual({"refs/heads/main": self.main}, self.heads())
+        self.assertFalse(retire()["deletion_attempted"])
+
     def test_plan_changes_no_local_refs_fetch_head_or_remote_heads(self):
         ref = "refs/heads/work/ready"
         self.ref(ref, self.base)

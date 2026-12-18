@@ -9,6 +9,7 @@ import itertools
 import json
 import os
 import posixpath
+import re
 import shutil
 import stat
 import tempfile
@@ -16,6 +17,7 @@ import zipfile
 from collections import OrderedDict
 from contextlib import closing
 from contextvars import ContextVar
+from decimal import Decimal
 from time import monotonic as _progress_clock
 from pathlib import Path
 
@@ -32,7 +34,7 @@ from .source_grid import grid_tables as _grid_tables, retained_header_candidate
 from .source_store import ShardWriter, content_digest, iter_rows, publish_content
 from .source_archives import ARCHIVE_CONTRACT, ArchiveBudget, archive_format, members as archive_members, retain_member, verify_membership
 
-INDEX_VERSION = "v24"
+INDEX_VERSION = "v25"
 FORMATS = {
     *source_snapshots.FORMATS,
     ".xls",
@@ -231,8 +233,22 @@ def _merged_headers(package, part):
     return result
 
 
+_ZERO_SECTION = re.compile(
+    r"(?:\[(?:black|blue|cyan|green|magenta|red|white|yellow|color ?(?:[1-9]|[1-4]\d|5[0-6])|[<>=][^\]]+)\])*"
+    r"(0{2,255})", re.I)
+
+
+def _section_width(code, value):
+    """Only a pure zero mask with optional colour and validated condition."""
+    from .number_formats import analyze_number_format
+
+    section = analyze_number_format(code, value)
+    match = _ZERO_SECTION.fullmatch(section.get("section_code", ""))
+    return len(match[1]) if match else 0
+
+
 def _zero_masks(styles):
-    """Fixed positive integer displays only. Never round a source number."""
+    """Compile the positive and zero sections without rounding a source number."""
     if styles is None:
         return {}
     codes = {int(node.get("numFmtId")): node.get("formatCode", "")
@@ -242,11 +258,42 @@ def _zero_masks(styles):
         code = codes.get(int(xf.get("numFmtId", "0")), "")
         if 2 <= len(code) <= 255 and not code.strip("0"):
             masks[index] = len(code)
+        elif "00" in code and len(code) <= 255 and (";" in code or "[" in code):
+            # Preserve the parser's handling of escaped and quoted semicolons.
+            # Only conditional masks need per-value section selection.
+            if re.search(r"\[[<>=]", code):
+                masks[index] = code
+            else:
+                widths = (_section_width(code, 1), _section_width(code, 0))
+                if any(widths):
+                    masks[index] = widths
     return masks
 
 
+def _display_width(mask, value):
+    if isinstance(mask, int):
+        return mask
+    if isinstance(mask, tuple):
+        positive, zero = mask
+        return zero if Decimal(value).is_zero() else positive
+    return _section_width(mask, value)
+
+
+def _date_styles(styles):
+    formats = {**BUILTIN_FORMATS, **{int(n.get("numFmtId")): n.get("formatCode")
+                                    for n in styles.iter(wb.tag("numFmt"))}}
+    return {i for i, xf in enumerate(styles.findall(wb.tag("cellXfs") + "/" + wb.tag("xf")))
+            if is_date_format(formats.get(int(xf.get("numFmtId", "0")), ""))}
+
+
+def _fictitious_date(value, epoch):
+    # Check the stored decimal before binary conversion or millisecond
+    # rounding. Excel's 1900 leap-year bug spans the entire fictitious day.
+    return epoch == CALENDAR_WINDOWS_1900 and 60 <= Decimal(value) < 61
+
+
 def _padded_integer(value, width):
-    from decimal import Decimal, InvalidOperation
+    from decimal import InvalidOperation
     if not isinstance(value, str) or not 2 <= width <= 255 or len(value) > 512:
         return value
     try:
@@ -267,12 +314,22 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
 
     def read_row(rn, row):
         cells, previous_col = [], 0
-        for node in row.findall(cell_tag):
+        suffix = str(rn)
+        for node in row.iterchildren(cell_tag):
             location = node.get("r")
-            n, col = wb.coordinates(location)
-            if n != rn or col <= previous_col:
-                raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
+            # The next canonical address proves both row and column in a
+            # contiguous run. Gaps and malformed addresses take the full check.
+            col = previous_col + 1
+            if col > 16384 or location != get_column_letter(col) + suffix:
+                n, col = wb.coordinates(location)
+                if n != rn or col <= previous_col:
+                    raise ValueError("Source worksheet cell coordinate differs from its row or repeats an earlier column")
             previous_col = col
+            # A style-only cell has no formula, value or inline text. Check
+            # its address above even if there is no value to retain. An error
+            # cell without a cache must still be recorded as unavailable.
+            if not len(node) and node.get("t") != "e":
+                continue
             cells.append((node, location, col))
 
         # Determine ownership before interpreting a cached value. Invalid date,
@@ -281,14 +338,15 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
         ownership = tuple(dependencies.for_row(rn))
         vals, unavailable, fixed_width = [], {}, {}
         for node, location, col in cells:
-            formula = node.find(formula_tag)
+            literal = node[0] if len(node) == 1 and node[0].tag == value_tag else None
+            formula = None if literal is not None else node.find(formula_tag)
             # A formatting-only cell does not establish a population member.
             # Preserve formula anchors and actual cached/stored content, while
             # representing wholly absent owned values through table metadata.
             owner = None
             if formula is None:
                 kind = node.get("t", "n")
-                raw = node.findtext(value_tag)
+                raw = (literal.text or "") if literal is not None else node.findtext(value_tag)
                 if kind != "e" and raw is None and not any(text.text for text in node.iter(text_tag)):
                     continue
                 if ownership:
@@ -308,14 +366,18 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
                 elif val is None:
                     continue
                 elif kind == "n" and style in date_styles:
-                    stamp = from_excel(float(val), epoch)
-                    val = (
-                        stamp.date().isoformat()
-                        if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
-                        else stamp.isoformat()
-                    )
+                    if _fictitious_date(val, epoch):
+                        unavailable[location] = f"Excel serial {val} falls on the fictitious date 1900-02-29"
+                        val = None
+                    else:
+                        stamp = from_excel(float(val), epoch)
+                        val = (
+                            stamp.date().isoformat()
+                            if isinstance(stamp, dt.datetime) and stamp.time() == dt.time()
+                            else stamp.isoformat()
+                        )
                 elif kind == "n" and zero_masks and style in zero_masks:
-                    width = zero_masks[style]
+                    width = _display_width(zero_masks[style], val)
                     displayed = _padded_integer(val, width)
                     if displayed != val:
                         fixed_width[location] = {"stored": val, "mask": "0" * width}
@@ -354,16 +416,26 @@ def _worksheet_rows(package, part, strings, date_styles, epoch, merged=None, com
 _row_progress = ContextVar("worksheet_progress", default=None)
 
 
-def _show_rows(rows, emit, started):
-    """Keep long sheets visibly active without counting a file as finished."""
-    previous = started
+def _sheet_progress(emit, field, label):
+    """Throttle each worksheet pass without counting a file as finished."""
+    previous = _progress_clock()
+
+    def report(seen):
+        nonlocal previous
+        now = _progress_clock()
+        if now - previous >= 2:
+            emit({"phase": "indexing", field: seen,
+                  "message": f"{label} · {seen:,} rows scanned in this worksheet pass."})
+            previous = now
+
+    return report
+
+
+def _show_rows(rows, emit):
+    report = _sheet_progress(emit, "worksheet_rows", "Reading Excel data")
     for seen, row in enumerate(rows, 1):
         if seen % 256 == 0:
-            now = _progress_clock()
-            if now - previous >= 2:
-                emit({"phase": "indexing", "worksheet_rows": seen,
-                      "message": f"Reading Excel data · {seen:,} rows scanned in this worksheet pass."})
-                previous = now
+            report(seen)
         yield row
 
 
@@ -385,20 +457,7 @@ def _xlsx_tables(path, fmt):
         if styles_part:
             styles = wb.xml(package, styles_part)
             zero_masks = _zero_masks(styles)
-            formats = {
-                **BUILTIN_FORMATS,
-                **{
-                    int(n.get("numFmtId")): n.get("formatCode")
-                    for n in styles.iter(wb.tag("numFmt"))
-                },
-            }
-            xfs = styles.find(wb.tag("cellXfs"))
-            if xfs is not None:
-                date_styles = {
-                    i
-                    for i, x in enumerate(xfs)
-                    if is_date_format(formats.get(int(x.get("numFmtId", "0")), ""))
-                }
+            date_styles = _date_styles(styles)
         for name, _, kind, part in layout:
             if kind != "worksheet":
                 continue
@@ -414,12 +473,13 @@ def _xlsx_tables(path, fmt):
                 if rel == "table"
             ]
             native = [node for _, node in table_parts]
-            computations, merged = inspect_computations(package, part, table_parts)
+            progress = _row_progress.get()
+            report = _sheet_progress(progress, "feature_rows", "Checking Excel formulas and merges") if progress else None
+            computations, merged = inspect_computations(package, part, table_parts, row_progress=report)
 
             def sheet_rows():
                 rows = _worksheet_rows(package, part, strings, date_styles, epoch, merged, computations, zero_masks)
-                progress = _row_progress.get()
-                return _show_rows(rows, progress, _progress_clock()) if progress else rows
+                return _show_rows(rows, progress) if progress else rows
 
             def with_features(entries, *, native_part=None, native_body=None, excluded=()):
                 def population_metadata(metadata, coverage):
@@ -1107,18 +1167,19 @@ def _indexed_records(inventory, table_id, relation):
         raise KeyError(f"Unknown source table {table_id}")
     if relation == "structural" and not table.get("metadata", {}).get("structural_counts"):
         return
-    for row, values, extra in iter_rows(table, relation):
-        yield {
-            "row": row,
-            "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
-            "evidence": {
-                "path": table["path"],
-                "sheet": table["sheet"],
+    with closing(iter_rows(table, relation)) as rows:
+        for row, values, extra in rows:
+            yield {
                 "row": row,
-                "sha256": table["sha256"],
-                **json.loads(extra),
-            },
-        }
+                "values": {**dict.fromkeys(table["columns"]), **json.loads(values)},
+                "evidence": {
+                    "path": table["path"],
+                    "sheet": table["sheet"],
+                    "row": row,
+                    "sha256": table["sha256"],
+                    **json.loads(extra),
+                },
+            }
 
 
 def _retained_grid_rows(inventory, table):
@@ -1148,29 +1209,60 @@ def _retained_grid_rows(inventory, table):
             reader.close()
 
 
-def _changed_integer_display(path):
-    """Stream old snapshots. Unused style definitions alone do not invalidate a run."""
+def _changed_numeric_display(path, previous_version):
+    """Scan retained literals only. An unused style or a formula cache is inert."""
+    from .workbook_features import RowDependencies, _relationships, inspect_computations
+
     with zipfile.ZipFile(path) as package:
-        _, links, sheets = wb.package_layout(package)
+        root, links, sheets = wb.package_layout(package)
         part = next((name for kind, name in links.values() if kind == "styles"), None)
-        widths = _zero_masks(wb.xml(package, part)) if part else {}
-        if widths:
-            for name, _, kind, part in sheets:
-                if kind != "worksheet":
-                    continue
-                with package.open(part) as stream:
-                    for _, node in ET.iterparse(stream, events=("end",), tag=wb.tag("row"),
-                                                resolve_entities=False, no_network=True, load_dtd=False):
-                        for cell in node.findall(wb.tag("c")):
-                            width = widths.get(int(cell.get("s", "0")))
-                            if width and cell.get("t", "n") == "n" and cell.find(wb.tag("f")) is None:
-                                raw = cell.findtext(wb.tag("v"))
-                                if _padded_integer(raw, width) != raw:
-                                    return {"feature": "fixed_width_numeric_display", "sheet": name,
-                                            "cell": cell.get("r"), "width": width}
-                        node.clear()
-                        while node.getprevious() is not None:
-                            del node.getparent()[0]
+        if not part:
+            return None
+        styles = wb.xml(package, part)
+        widths = _zero_masks(styles)
+        if previous_version in {"v19", "v20", "v21", "v22", "v23", "v24"}:
+            # v19 already handled plain masks like 0000.
+            widths = {index: mask for index, mask in widths.items() if not isinstance(mask, int)}
+        props = root.find(wb.tag("workbookPr"))
+        mac = props is not None and props.get("date1904") in ("1", "true")
+        dates = _date_styles(styles)
+        if (mac or not dates) and not widths:
+            return None
+        for name, _, kind, part in sheets:
+            if kind != "worksheet":
+                continue
+            dependencies = None
+            with package.open(part) as stream:
+                for _, node in ET.iterparse(stream, events=("end",), tag=wb.tag("row"),
+                                            resolve_entities=False, no_network=True, load_dtd=False):
+                    for cell in node.iterchildren(wb.tag("c")):
+                        if cell.get("t", "n") != "n" or cell.find(wb.tag("f")) is not None:
+                            continue
+                        raw = cell.findtext(wb.tag("v"))
+                        if not raw:
+                            continue
+                        style = int(cell.get("s", "0"))
+                        if not mac and style in dates and _fictitious_date(raw, CALENDAR_WINDOWS_1900):
+                            feature = {"feature": "fictitious_excel_date"}
+                        elif style in widths and style not in dates:
+                            width = _display_width(widths[style], raw)
+                            if _padded_integer(raw, width) == raw:
+                                continue
+                            feature = {"feature": "fixed_width_numeric_display", "width": width}
+                        else:
+                            continue
+                        # A follower of an array or computed column has no <f>
+                        # of its own. Establish ownership before invalidating it.
+                        if dependencies is None:
+                            tables = [(target, wb.xml(package, target))
+                                      for rel, target in _relationships(package, part).values() if rel == "table"]
+                            dependencies = RowDependencies(inspect_computations(package, part, tables)[0])
+                        row, col = wb.coordinates(cell.get("r"))
+                        if not any(first <= col <= last for first, last, _ in dependencies.for_row(row)):
+                            return {**feature, "sheet": name, "cell": cell.get("r")}
+                    node.clear()
+                    while node.getprevious() is not None:
+                        del node.getparent()[0]
     return None
 
 
@@ -1257,7 +1349,8 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
     if table_ids != {ident for source in files for ident in source.get("table_ids", [])}:
         raise ValueError("Evidence inventory has missing table identities")
     verify_membership(inventory, require_current_reader=require_current_reader)
-    if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
+    previous_version = inventory.get("index_version")
+    if require_current_reader and previous_version not in {INDEX_VERSION, "v24"}:
         from .source_artifacts import earlier_population_change
         changed = earlier_population_change(files)
         if changed:
@@ -1267,20 +1360,19 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
             if archive_format(source["path"]) and source.get("archive_contract") != ARCHIVE_CONTRACT and source.get("status") == "unsupported":
                 raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
                                                {"feature": "archive_member_population", "required_archive_contract": ARCHIVE_CONTRACT})
-    if require_current_reader and inventory.get("index_version") != INDEX_VERSION:
+    if require_current_reader and previous_version != INDEX_VERSION:
         from .workbook_features import first_snapshot_computation, first_snapshot_text_difference
 
         inspected = set()
         word_populations = {t["path"] for t in inventory.get("tables", [])
                             if t.get("metadata", {}).get("word_table_contract") == 1}
         for source in files:
-            fmt = Path(source["path"]).suffix.lower()
+            fmt = source.get("detected_format", Path(source["path"]).suffix.lower())
             snapshot = source.get("snapshot_path")
-            if snapshot and not archive_format(source["path"]):
+            if previous_version != "v24" and snapshot and not archive_format(source["path"]):
                 if not source.get("detected_format") and detected_workbook(snapshot, fmt):
                     raise SourceCompatibilityError(inventory.get("index_version"), source["path"],
                                                    {"feature": "workbook_signature_under_other_name"})
-                fmt = source.get("detected_format", fmt)
                 if fmt == ".docx" and source["path"] not in word_populations:
                     from .source_word import has_word_tables
                     try:
@@ -1331,16 +1423,20 @@ def verify_inventory_integrity(inventory, *, require_current_reader=False):
                 continue
             inspected.add(identity)
             try:
-                feature = first_snapshot_computation(source["snapshot_path"],
-                                                     previous_index_version=inventory.get("index_version"))
+                feature = None
+                if previous_version != "v24":
+                    feature = first_snapshot_computation(snapshot, previous_index_version=previous_version)
+                    if feature is None:
+                        feature = first_snapshot_text_difference(snapshot)
                 if feature is None:
-                    feature = first_snapshot_text_difference(source["snapshot_path"])
-                if feature is None:
-                    feature = _changed_integer_display(source["snapshot_path"])
-            except (ValueError, KeyError, ET.XMLSyntaxError, zipfile.BadZipFile) as exc:
+                    feature = _changed_numeric_display(snapshot, previous_version)
+            except (ValueError, ArithmeticError, KeyError, ET.XMLSyntaxError, zipfile.BadZipFile) as exc:
                 feature = {"feature": "uninterpretable_source_declaration", "reason": str(exc)}
             if feature is not None:
                 raise SourceCompatibilityError(inventory.get("index_version"), source["path"], feature)
+        if previous_version == "v24":
+            # All other v24 population, text and heading rules remain current.
+            return
         for table in inventory.get("tables", []):
             if table.get("metadata", {}).get("format") in {"json", "jsonl", "ndjson"}:
                 from .source_json import nested_scalar_fields

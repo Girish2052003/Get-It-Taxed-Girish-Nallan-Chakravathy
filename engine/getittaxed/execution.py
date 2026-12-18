@@ -9,6 +9,7 @@ import sqlite3
 import string
 import unicodedata
 from collections import Counter, defaultdict
+from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
@@ -599,6 +600,16 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
         if template_cells is None:
             template_cells = _template_cells(context)
         return template_cells
+
+    from .deterministic.heading_equations import cites_equations, verify_equations
+    from .deterministic.keyed_rows import cites_row, verify_row
+    try:
+        if cites_row(task):
+            verify_row(task, current_cells(), policy, (context or {}).get("inventory"))
+        if cites_equations(task):
+            verify_equations(task, current_cells(), policy, (context or {}).get("inventory"))
+    except ValueError as exc:
+        raise EvidenceError("ungrounded_requirement", str(exc)) from exc
 
     from .bound_parameters import cites_reference, verify_bound_parameters
     verified_bound_days = set()
@@ -2117,7 +2128,30 @@ def _missing_values(rows, op, table):
             "missing_locations": locations, "missing_locations_truncated": sum(by_field.values()) > len(locations)}
 
 
-def _failure_evidence(task, context, rows, excluded):
+def _locate_source_blanks(evidence, inventory):
+    """Enrich a plain source scan without guessing through joins or transformations."""
+    op = evidence["operation"]
+    relation = op["relation"]
+    inputs = evidence.get("inputs", [])
+    if (not evidence["missing_locations"] or relation.get("type") != "source" or len(inputs) != 1
+            or any(key in op for key in ("observed_comparison", "sales_return_report", "observed_scheme_listing",
+                                         "invoice_margin"))):
+        return
+    source = inputs[0]
+    table = next((t for t in inventory["tables"] if t["id"] == source["id"]), None)
+    if (not table or table["metadata"].get("format") not in {"xlsx", "xlsm"}
+            or source["id"] != relation["table_id"]):
+        return
+    for location in evidence["missing_locations"]:
+        refs = location["row"]
+        column = source["column_positions"].get(source["fields"].get(location["field"]))
+        if not column or len(refs) != 1 or refs[0][0] != source["id"]:
+            continue
+        row = refs[0][1]
+        location.update(source_row=row, column=column, cell=address(row, column), sheet=source["sheet"])
+
+
+def _failure_evidence(task, context, rows, excluded, *, relation_inputs=()):
     inventory = context.get("inventory", {})
     files, tables = inventory.get("files", []), inventory.get("tables", [])
     statuses = Counter(f.get("status", "unknown") for f in files)
@@ -2130,12 +2164,18 @@ def _failure_evidence(task, context, rows, excluded):
     op = task.get("operation", {})
     table_id = op.get("table_id")
     table = next((t for t in tables if t.get("id") == table_id), None) if table_id else None
-    others = (t for t in tables if t is not table)
-    evidence["other_catalog_tables_not_examined"] = len(tables) - int(table is not None)
-    evidence["other_catalog_table_examples"] = [
-        {"id": other.get("id"), "path": other.get("path"), "sheet": other.get("sheet")}
-        for _, other in zip(range(10), others)
-    ]
+    # A completed relation can feed a failed calculation. Only its actual
+    # input receipts establish what it read, including expanded families.
+    examined = {entry["id"] for entry in relation_inputs}
+    others, examples = 0, []
+    for candidate in tables:
+        if candidate is table or candidate.get("id") in examined:
+            continue
+        others += 1
+        if len(examples) < 10:
+            examples.append({k: candidate.get(k) for k in ("id", "path", "sheet")})
+    evidence["other_catalog_tables_not_examined"] = others
+    evidence["other_catalog_table_examples"] = examples
     if task.get("kind") not in ("aggregate", "lookup", "table"):
         return evidence
     evidence.update(table_id=table_id, operation=op, search_scope="the mapped table only")
@@ -2147,6 +2187,9 @@ def _failure_evidence(task, context, rows, excluded):
     if rows is None:
         return evidence
     evidence["matching_records"] = len(rows)
+    # A direct-table calculation may fail after successful selection. Keep the
+    # bounded review sample distinct from a complete, verified row population.
+    evidence["selected_row_examples"] = [row["row"] for row in rows[:10]]
     evidence["excluded_counts"] = {k: len(v) for k, v in excluded.items()}
     available = _FAILURE_LOCATION_LIMIT
     excluded_examples = {}
@@ -2221,7 +2264,10 @@ def execute_task(task, context):
                 table = table_for(op, context)
                 need(not (set(op.get("constants", {})) & set(table["columns"])), "ambiguous", "Projection constants cannot replace source fields")
                 clauses = predicates(op, scope)
-                rows, excluded = choose(iter_records(context["inventory"], table["id"]), clauses, op)
+                # A failed predicate can leave the generator in a traceback.
+                # Release the source shard before reporting the failed task.
+                with closing(iter_records(context["inventory"], table["id"])) as records:
+                    rows, excluded = choose(records, clauses, op)
                 require_observed_scope(table, excluded, clauses)
                 evidence = lineage(table, rows, excluded, op, scope)
                 if exclusions:
@@ -2257,7 +2303,8 @@ def execute_task(task, context):
         }
     except Exception as exc:
         partial = evidence
-        evidence = _failure_evidence(task, context, rows, excluded)
+        relation_inputs = (partial or {}).get("inputs", ()) if rows is not None else ()
+        evidence = _failure_evidence(task, context, rows, excluded, relation_inputs=relation_inputs)
         if "relation" in task.get("operation", {}):
             evidence.update(operation=task["operation"], search_scope="declared source relation and catalog coverage")
             if partial and rows is not None:
@@ -2265,6 +2312,7 @@ def execute_task(task, context):
                 try:
                     columns = relations.validate_query_schema(task["operation"], context["inventory"])
                     evidence.update(_missing_values(rows, task["operation"], {"columns": columns}))
+                    _locate_source_blanks(evidence, context["inventory"])
                 except (ValueError, KeyError, TypeError, ArithmeticError):
                     evidence["missing_scan_status"] = "Could not resolve every requested projection field"
         if getattr(exc, "source_location", None):
@@ -2274,6 +2322,9 @@ def execute_task(task, context):
             fields = ", ".join(sorted(evidence["missing_values_by_field"]))
             reason += (f". Missing required values in {evidence['missing_records']} of "
                        f"{evidence['matching_records']} matching records (fields: {fields}).")
+            first = next(iter(evidence.get("missing_locations", ())), {})
+            if first.get("cell"):
+                reason += f" First missing source cell was {first['cell']}."
         return {
             "status": "unresolved",
             "category": getattr(
@@ -2355,7 +2406,8 @@ def verify_task(task, result, context):
                 relations.verify_table(table, files, {})
                 check("source_snapshot_and_index_hashes", True)
                 clauses = predicates(op, scope, independent=True)
-                rows, excluded = reconstruct_selection(iter_records(context["inventory"], table["id"]), clauses, op)
+                with closing(iter_records(context["inventory"], table["id"])) as records:
+                    rows, excluded = reconstruct_selection(records, clauses, op)
                 check("population_reconciliation", len(rows) + sum(map(len, excluded.values())) == table["row_count"])
                 require_observed_scope(table, excluded, clauses)
                 evidence = lineage(table, rows, excluded, op, scope)

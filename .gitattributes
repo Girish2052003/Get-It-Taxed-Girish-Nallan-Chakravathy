@@ -12,3 +12,6 @@ scripts/characterize_legacy_margin_cost.py -text
 scripts/characterize_legacy_stock_expiry.py -text
 docs/specs/v06-alia-architecture.md -text
 docs/specs/v06-three-modes-architecture.md -text
+# The offline proof receipt identifies both of these files by their exact bytes.
+engine/getittaxed/publication.py -text
+scripts/prove_workbook_coverage.py -text

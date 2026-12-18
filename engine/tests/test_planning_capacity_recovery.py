@@ -1,4 +1,4 @@
-"""Synthetic inventory recovery on explicit provider capacity stops."""
+"""Synthetic inventory recovery on provider stops and interrupted requests."""
 import copy
 import json
 import tempfile
@@ -101,6 +101,149 @@ class CapacityRecovery(unittest.TestCase):
 
     def state(self):
         return json.loads(self.checkpoint.read_text(encoding="utf-8"))["inventory:page:1"]
+
+    def interrupt_reads(self, *positions):
+        complete = self.endpoint
+        self.limit = 20
+        sent = []
+
+        def delayed(request):
+            sent.append(json.loads(json.loads(request.content)["input"]))
+            if len(sent) in positions:
+                raise httpx.ReadTimeout("private-network-message", request=request)
+            return complete(request)
+
+        self.endpoint = delayed
+        return sent
+
+    def test_timeout_keeps_affordable_original_with_no_room_for_an_extra_review(self):
+        self.settings["max_tool_calls"] = 4
+        sent = self.interrupt_reads(1)
+        with patch.object(self.cancel, "wait", return_value=False):
+            manifest, _, issues = self.planner().inventory_requirements(self.template)
+        self.assertEqual((16, []), (len(manifest["requirements"]), issues))
+        self.assertEqual(4, self.budget.snapshot()["calls"])
+        self.assertEqual(sent[0], sent[1])
+        self.assertEqual(sent[1]["input"], sent[2]["requirements_and_evidence"])
+        self.assertEqual("blind_verifier", sent[3]["input"]["inventory_origin"])
+        self.assertNotIn("inventory_sections", self.state())
+        self.assertEqual(1, self.state()["interrupt_retries"])
+
+    def test_one_page_timeout_cannot_commit_five_unaffordable_output_reservations(self):
+        self.settings["max_tokens_per_run"] = 205000
+        for profile in self.settings["profiles"]:
+            profile["max_output_tokens"] = 32768
+        sent = self.interrupt_reads(1)
+        with patch.object(self.cancel, "wait", return_value=False):
+            manifest, _, issues = self.planner().inventory_requirements(self.template)
+        self.assertEqual((16, []), (len(manifest["requirements"]), issues))
+        self.assertEqual(4, self.budget.snapshot()["calls"])
+        self.assertLessEqual(self.budget.snapshot()["reserved_tokens"], 205000)
+        self.assertEqual(sent[0], sent[1])
+        self.assertNotIn("inventory_sections", self.state())
+        self.assertEqual([32768] * 3, [limit for _, _, limit in self.calls])
+
+    def test_nested_timeout_does_not_spend_the_budget_on_a_new_partition(self):
+        self.settings["max_tool_calls"] = 7
+        sent = self.interrupt_reads(1, 4)
+        with patch.object(self.cancel, "wait", return_value=False):
+            manifest, _, issues = self.planner().inventory_requirements(self.template)
+        self.assertEqual((16, []), (len(manifest["requirements"]), issues))
+        self.assertEqual(7, self.budget.snapshot()["calls"])
+        self.assertEqual(2, len(self.state()["inventory_sections"]))
+        self.assertEqual(2, self.state()["interrupt_retries"])
+        self.assertEqual(sent[3], sent[4])
+        self.assertEqual(originals(sent[0]["input"]["workbook"]),
+                         originals(sent[1]["input"]["workbook"]) + originals(sent[4]["input"]["workbook"]))
+        self.assertEqual([sent[i]["input"] for i in (1, 4)], [sent[i]["requirements_and_evidence"] for i in (2, 5)])
+        self.assertEqual("blind_verifier", sent[6]["input"]["inventory_origin"])
+
+    def test_unfunded_timeout_retries_do_not_change_checkpoints_or_consume_repair_slots(self):
+        self.settings["max_tool_calls"] = 3
+        sent = self.interrupt_reads(1)
+        for _ in range(2):
+            with self.assertRaises(PlanningBudgetInsufficient) as failure:
+                self.planner().inventory_requirements(self.template)
+            self.assertEqual(3, failure.exception.details["minimum_inventory_requests"])
+            self.assertNotIn("inventory_sections", self.state())
+            self.assertNotIn("interrupt_retries", self.state())
+            self.assertEqual(1, self.budget.snapshot()["calls"])
+            self.assertEqual(1, len(sent))
+
+    def test_connection_and_upload_failures_pause_once_without_partitioning_or_losing_review(self):
+        complete = self.endpoint
+        self.limit = 20
+        errors = [httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteTimeout, httpx.WriteError]
+        for during_review in (False, True):
+            for error in errors:
+                with self.subTest(during_review=during_review, error=error):
+                    def interrupt(request):
+                        if during_review and "proposal" not in json.loads(json.loads(request.content)["input"]):
+                            return complete(request)
+                        raise error("private-network-message", request=request)
+
+                    self.endpoint = interrupt
+                    prior = self.budget.snapshot()["calls"] if hasattr(self, "budget") else 0
+                    with self.assertRaisesRegex(PlanningPaused, "connection|upload") as failure:
+                        self.planner().inventory_requirements(self.template)
+                    self.assertEqual(prior + 1 + int(during_review and error == errors[0]),
+                                     self.budget.snapshot()["calls"])
+                    self.assertEqual(during_review, "proposal" in self.state())
+                    self.assertNotIn("inventory_sections", self.state())
+                    self.assertNotIn("interrupt_retries", self.state())
+                    self.assertNotIn("private-network-message", str(failure.exception) + self.checkpoint.read_text())
+        self.endpoint = complete
+        self.planner().inventory_requirements(self.template)
+        self.assertEqual(["planner", "verifier", "verifier"], [model for model, _, _ in self.calls])
+
+    def test_stop_with_completed_reply_preserves_each_paid_step_across_cold_restarts(self):
+        complete = self.endpoint
+        self.settings["max_tool_calls"] = 3
+        self.limit = 20
+        def stop_after_reply(request):
+            response = complete(request)
+            self.cancel.set()
+            return response
+
+        self.endpoint = stop_after_reply
+        for index in range(1, 4):
+            with self.assertRaisesRegex(PlanningPaused, "cancelled"):
+                self.planner().inventory_requirements(self.template)
+            self.assertEqual(index, self.budget.snapshot()["calls"])
+            self.assertEqual(index == 1, "proposal" in self.state())
+            self.assertEqual(index >= 2, self.state().get("accepted", False))
+            self.cancel.clear()
+        manifest, _, issues = self.planner().inventory_requirements(self.template)
+        self.assertEqual((16, []), (len(manifest["requirements"]), issues))
+        self.assertEqual(["planner", "verifier", "verifier"], [model for model, _, _ in self.calls])
+        self.assertIn("proposal", self.calls[1][1])
+        self.assertEqual("blind_verifier", self.calls[2][1]["input"]["inventory_origin"])
+
+    def test_stop_with_review_rejection_never_accepts_or_repeats_that_review(self):
+        complete = self.endpoint
+        self.limit = 20
+        def reject_then_stop(request):
+            response = complete(request)
+            if "proposal" not in self.calls[-1][1]:
+                return response
+            body = response.json()
+            body["output"][0]["content"][0]["text"] = json.dumps({"accepted": False, "issues": []})
+            self.cancel.set()
+            return httpx.Response(200, json=body)
+
+        self.endpoint = reject_then_stop
+        with self.assertRaisesRegex(PlanningPaused, "cancelled"):
+            self.planner().inventory_requirements(self.template)
+        self.assertNotIn("proposal", self.state())
+        self.assertNotIn("accepted", self.state())
+        self.assertFalse(self.state()["in_flight"])
+        self.assertEqual(1, self.state()["attempts"])
+        self.cancel.clear()
+        self.endpoint = complete
+        self.planner().inventory_requirements(self.template)
+        self.assertEqual(2, self.calls[2][1]["attempt"])
+        self.assertEqual("planner", self.calls[2][0])
+        self.assertEqual(5, self.budget.snapshot()["calls"])
 
     def test_transport_timeout_splits_only_interrupted_inventory_with_full_coverage(self):
         original = self.endpoint
@@ -218,7 +361,7 @@ class CapacityRecovery(unittest.TestCase):
         self.planner().inventory_requirements(self.template)
         self.assertEqual(len(self.calls), spent)
 
-    def test_application_unknown_context_recovers_inventory_before_the_next_audit_phase(self):
+    def application_run(self):
         from openpyxl import Workbook
         from getittaxed import service
 
@@ -240,6 +383,64 @@ class CapacityRecovery(unittest.TestCase):
         with patch.object(app, "_launch"):
             run = app.start({"execution_mode": "agentic", "template_path": str(path),
                              "source_path": str(source), "output_dir": str(self.directory / "reports")})["run_id"]
+        return app, run
+
+    def test_application_reports_review_interruption_and_resumes_with_explicit_timeout_only(self):
+        from getittaxed import audit_activity, service
+
+        self.settings["profiles"][1]["timeout_seconds"] = 120
+        self.limit = 20
+        app, run = self.application_run()
+        directory = app._run_path(run)
+        reviews = []
+
+        def endpoint(request):
+            if request.method == "POST":
+                body = json.loads(json.loads(request.content)["input"])
+                if body.get("input", {}).get("phase") == "plan":
+                    raise ProviderUnavailable("Synthetic stop after inventory.")
+                if "proposal" in body:
+                    reviews.append((body, request.extensions["timeout"]["read"]))
+                    if len(reviews) <= 2:
+                        raise httpx.ReadTimeout("private-network-message", request=request)
+            return self.endpoint(request)
+
+        def factory(settings, credentials=None, **options):
+            return ProviderGateway(settings, transport=httpx.MockTransport(endpoint), **options)
+
+        with patch.object(service, "ProviderGateway", side_effect=factory), patch.object(service, "run_tasks") as tasks:
+            with patch.object(self.cancel, "wait", return_value=False):
+                app._run(run, self.cancel)
+            record = app.record(run)
+            self.assertEqual("waiting", record["status"])
+            issue = record["issues"][0]
+            self.assertEqual(("model_interrupted", "timeout", "verifier", "review", 120, 1),
+                             tuple(issue[k] for k in ("category", "interruption", "role", "stage",
+                                                      "timeout_seconds", "interrupt_retries")))
+            view = audit_activity.snapshot(record, directory, False)
+            self.assertEqual({"category": "model_interrupted"}, view["pause"])
+            self.assertEqual(3, view["usage"]["requests"])
+            self.assertNotIn("private-network-message", str(issue) + str(view))
+            self.assertNotIn("proposal", issue)
+            self.assertNotIn("requirements_and_evidence", str(view))
+            self.assertEqual([], record["reports"])
+            self.assertFalse((directory / "requirement-manifest.json").exists())
+            updated = copy.deepcopy(self.settings)
+            updated["profiles"][1]["timeout_seconds"] = 240
+            with patch.object(app, "_launch"):
+                app.reconfigure(run, updated)
+            app._run(run, self.cancel)
+            tasks.assert_not_called()
+        self.assertEqual([120, 120, 240], [timeout for _, timeout in reviews])
+        self.assertEqual([reviews[0][0]] * 3, [body for body, _ in reviews])
+        self.assertEqual(["planner", "verifier", "verifier"], [model for model, _, _ in self.calls])
+        manifest = json.loads((directory / "requirement-manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(16, len(manifest["requirements"]))
+
+    def test_application_unknown_context_recovers_inventory_before_the_next_audit_phase(self):
+        from getittaxed import service
+
+        app, run = self.application_run()
 
         def endpoint(request):
             if request.method == "POST":
@@ -262,7 +463,7 @@ class CapacityRecovery(unittest.TestCase):
                 self.assertEqual(record["reports"], [])
             tasks.assert_not_called()
         manifest = json.loads((app._run_path(run) / "requirement-manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(manifest["requirements"]), len(sheet["cells"]))
+        self.assertEqual(len(manifest["requirements"]), len(self.template["sheets"][0]["cells"]))
 
     def test_nested_stops_keep_the_same_attempt_and_understand_the_completed_prefix(self):
         self.limit = 4
@@ -339,6 +540,16 @@ class CapacityRecovery(unittest.TestCase):
             self.assertEqual(len(self.calls), 1)
             self.assertEqual(self.budget.snapshot()["calls"], 1)
             self.assertEqual(self.state()["attempts"], 1)
+            self.assertNotIn("inventory_sections", self.state())
+            self.assertEqual(ModelOutputCapacityExceeded.category, self.state()["waiting_category"])
+        # A user-selected model with greater capacity may still handle the
+        # original page within the same request ledger.
+        self.settings["profiles"][0]["max_output_tokens"] = 32768
+        self.limit = 20
+        manifest, _, issues = self.planner().inventory_requirements(self.template)
+        self.assertEqual((16, []), (len(manifest["requirements"]), issues))
+        self.assertEqual(4, self.budget.snapshot()["calls"])
+        self.assertEqual(self.calls[0][1], self.calls[1][1])
 
     def test_token_quota_failure_preserves_completed_section_and_charged_attempt(self):
         self.settings["max_tokens_per_run"] = 130000
@@ -351,16 +562,32 @@ class CapacityRecovery(unittest.TestCase):
             self.planner().inventory_requirements(self.template)
         self.assertEqual(self.budget.snapshot(), initial)
 
-    def test_cost_ceiling_denies_the_first_recovery_call_without_refunding_the_stop(self):
+    def test_cost_ceiling_denies_the_split_without_refunding_the_stop(self):
         self.settings.update(max_run_cost_usd="0.05", max_usd_per_million_tokens="1")
         for _ in range(2):
-            with self.assertRaises(ProviderBudgetExhausted):
+            with self.assertRaises(PlanningBudgetInsufficient) as failure:
                 self.planner().inventory_requirements(self.template)
+            self.assertEqual(5 * 16384, failure.exception.details["minimum_inventory_reserved_tokens"])
+            self.assertNotIn("inventory_sections", self.state())
             self.assertEqual(len(self.calls), 1)
             spent = self.budget.snapshot()
             self.assertEqual(spent["effective_max_tokens_per_run"], 50000)
             self.assertLessEqual(spent["reserved_tokens"], 50000)
             self.assertGreater(spent["reserved_tokens"], 16384)
+
+    def test_cost_ceiling_denies_the_first_recovery_call_without_refunding_the_stop(self):
+        self.settings.update(max_run_cost_usd="0.05", max_usd_per_million_tokens="1")
+        self.trigger_cancel = True
+        with self.assertRaisesRegex(PlanningPaused, "cancelled"):
+            self.planner().inventory_requirements(self.template)
+        spent = self.budget.snapshot()
+        self.cancel.clear()
+        self.settings["profiles"][0]["model"] = "replacement"
+        for _ in range(2):
+            with self.assertRaises(ProviderBudgetExhausted):
+                self.planner().inventory_requirements(self.template)
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(spent, self.budget.snapshot())
             self.assertEqual(self.state()["attempts"], 1)
 
     def test_rejected_answers_exhaust_the_original_four_attempts(self):

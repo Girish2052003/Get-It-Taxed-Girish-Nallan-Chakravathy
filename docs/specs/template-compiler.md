@@ -4,6 +4,19 @@ The compiler reads the inspected workbook and a run-specific source inventory. I
 
 ## Independent requirements
 
+In a report with a fixed text identifier in each row, a two-column settings
+table on another worksheet can restrict the matching source rows. For example,
+the headings `Setting` and `Value` followed by `Region` and `West` add an exact
+region match alongside the identifier. The planner cites both cells. The
+verifier reads them again, checks the physical source columns and rejects
+repairs that remove either condition. A setting cannot supply a missing row
+identifier. Repeated, nonliteral or unclear choices require review.
+
+For an inferred table with calculations in its headings, the engine withholds
+an unrestricted query when a relevant field is selected in a settings table.
+The same check applies to a proposed repair. Company, branch and period
+continue through the existing scope checks.
+
 `TemplatePlanner.inventory_requirements(template)` returns `(manifest, scope, issues)`. The first pass receives workbook content and geometry. Its role is to identify requested outputs, current scope and contradictions. Each proposed declaration is checked against the original snapshot, then receives an independent semantic review. Existing formulas and explicit simple count instructions with a named destination also have deterministic inventory checks. Natural-language interpretation can still miss a requirement. Semantically unresolved instructions must be reported.
 
 `requirements.make_manifest(template, requirements, *, issues=None)` accepts independently authored declarations. Each declaration contains `sheet`, `target`, `metric`, `description` and `refs`. Supported metrics are count, sum, min, max, average, table, lookup, expression, observation and generic output. A reference identifies a sheet and cell, or a sheet and the content-addressed `instruction_id` for a worksheet note. The compiler retains the exact original wording. Numeric row-selection `predicates` can bind comparator, decimal value and an explicitly named logical field to the original instruction. A relation mapping can connect that logical field to a differently named physical source column. Scope aliases match complete identities in the cited wording.
@@ -65,6 +78,33 @@ This measurement covers the initial inventory requests only. Later model proposa
 The gateway removes JSON separator whitespace without altering literal evidence whitespace or Unicode. Its explanatory schema shares identical repeated schema subtrees through local definitions; expanding those definitions reproduces the original contract exactly. Existing reference-bearing schemas remain unchanged. The constrained decoder receives the original portable schema, and local validation still applies the original response contract. This reduces repeated prompt traffic without removing workbook evidence, changing requested output limits or supplying an authored financial plan.
 
 The `planning-checkpoints.json` file retains phase identity, input fingerprint, request/verification state, selected document page and attempts. An interrupted provider call resumes the current attempt. Each actual outbound request still spends budget. A rejected proposal consumes an attempt. Task proposals stop after initial execution and three corrections. A previously accepted checkpoint creates no new request.
+
+A new AI-led run without a local preview checks the captured template before
+indexing SOURCE. This early check compares each possible page size with the
+original call limit and effective token allowance, including a configured USD
+ceiling. It takes the smallest call count and smallest reservation independently
+across the candidates. A single proven shortfall across every candidate pauses
+the run without using the provider or scanning the source folder. If any
+projection is unknown or these bounds fit, ordinary admission continues. The
+early check skips existing source commitments, model ledgers, checkpoints,
+imported plans, correction reviews, local previews and independent authored
+requirements. None of the projections establish that a run will finish.
+
+Automatic selection can now try a denser encoding if the original multi-batch
+inventory exceeds either captured limit. Adjacent records with the same keys
+can share fields across rows, including merged geometry, symbolic references,
+validation data and worksheet instructions. The encoder reconstructs and
+compares every table against its original records before use. It selects this
+layout only when at least one lower bound improves and neither increases.
+The byte ceiling, output allowance, review and blind pass remain unchanged.
+The selection and initial request digest bind the chosen encoding across
+resume and model switches, even when provider context is unknown. A retained
+layout without the new flag continues using its original encoding.
+
+The synthetic checks in `engine/tests/test_inventory_preflight.py` cover
+a nine-batch geometry fixture, preservation of citations and geometry, a
+mock provider and 1,000 bounded combinations of possible page projections.
+These checks do not establish interpretation quality for live workbooks.
 
 Before inventory dispatch, `inventory-capacity.json` records a lower bound for
 the remaining mandatory model requests against the captured run limit and actual

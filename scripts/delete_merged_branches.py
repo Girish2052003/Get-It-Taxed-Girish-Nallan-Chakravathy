@@ -133,6 +133,26 @@ def cleanup(repo, remote, expected_main, *, apply=False, audited_heads=None, req
     return proof
 
 
+def retire_candidate(repo, remote, tested_main, candidate):
+    """Retire only the named, unchanged second parent of the tested merge.
+
+    A different branch, a new commit, or an unrelated merge must be reviewed
+    separately. A rerun after successful cleanup performs only the read check.
+    """
+    if candidate == MAIN or not candidate.startswith("refs/heads/"):
+        raise CleanupError("Choose a single release branch distinct from main.")
+    heads = remote_heads(repo, remote)
+    verify_main(heads, tested_main)
+    if heads == {MAIN: tested_main}:
+        return cleanup(repo, remote, tested_main, require_only_main=True)
+    if set(heads) != {MAIN, candidate}:
+        raise CleanupError("Other work is present. Leave every branch in place.")
+    parents = git(repo, "rev-list", "--parents", "-n", "1", tested_main).stdout.split()
+    if len(parents) != 3 or parents[0] != tested_main or parents[2] != heads[candidate]:
+        raise CleanupError("The release branch is not the exact merged head of the tested commit.")
+    return cleanup(repo, remote, tested_main, apply=True, audited_heads=heads)
+
+
 def load_audited_heads(path):
     if path is None:
         return None

@@ -5,6 +5,56 @@ namespace GetItTaxed.Desktop;
 
 public partial class MainWindow
 {
+    private static void ExerciseAuditIdlePolicy()
+    {
+        // Check the installed decision path without resetting the test host's
+        // idle clock. The fake native call records the exact requested flags.
+        var source = new AuditIdlePolicy.PowerStatus { ACLineStatus = 1, BatteryFlag = 128 };
+        var calls = new List<uint>();
+        long now = 0;
+        var run = new JsonObject { ["run_id"] = "live", ["invocation_active"] = true, ["status"] = "indexing" };
+        var policy = new AuditIdlePolicy(() => source, flags => { calls.Add(flags); return 1; });
+        BindingRequire(policy.Observe("live", run, 0, 0) && !policy.Observe("live", run, 1, 1) &&
+            !policy.Observe("live", run, 0, 15_000) && !policy.Observe("other", run, 15_000, 15_000),
+            "Only a current, fresh audit status may refresh the system idle timer.");
+        now = 15_000;
+        bool Check() => policy.Observe("live", run, now, now);
+        foreach (var state in new[] { "planning", "running", "reporting" })
+        {
+            run["status"] = state;
+            BindingRequire(Check(), "An active audit lost its idle timer refresh.");
+            now += 15_000;
+        }
+        foreach (var state in new[] { "waiting", "cancelled", "failed", "interrupted", "partial", "verified", "unknown" })
+        {
+            run["status"] = state;
+            BindingRequire(!Check(), "A paused or finished audit requested a power change.");
+        }
+        run["status"] = "running";
+        run["invocation_active"] = false;
+        BindingRequire(!Check(), "Run history kept the system awake.");
+        run["invocation_active"] = true;
+        foreach (var key in new[] { "configuration_update_pending", "demonstration", "model_acceptance", "pause" })
+        {
+            run[key] = true;
+            BindingRequire(!Check(), "A sample or suspended audit requested a power change.");
+            run.Remove(key);
+        }
+        foreach (var (line, battery, saver) in new[] { (0, 1, 0), (255, 1, 0), (1, 2, 0),
+                                                      (1, 4, 0), (1, 255, 0), (1, 1, 1) })
+        {
+            source.ACLineStatus = (byte)line;
+            source.BatteryFlag = (byte)battery;
+            source.SystemStatusFlag = (byte)saver;
+            BindingRequire(!Check(), "The audit ignored the power source or battery policy.");
+            now += 15_000;
+        }
+        BindingRequire(!new AuditIdlePolicy(() => null, _ => 1).Observe("live", run, now, now) &&
+            !new AuditIdlePolicy(() => throw new EntryPointNotFoundException(), _ => 1).Observe("live", run, now, now) &&
+            calls.Count == 4 && calls.All(flags => flags == 1),
+            "An unavailable power API or a persistent or display power flag was accepted.");
+    }
+
     private async Task<JsonObject> ExerciseRunCardAsync(JsonObject original)
     {
         string template = TemplatePath.Text;
@@ -150,7 +200,9 @@ public partial class MainWindow
                 BindingRequire(refused, "A relative path or incompatible workbook was used for a formula suggestion.");
             }
             await ExerciseAssistantPairingAsync();
-            return new JsonObject { ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
+            ExerciseAuditIdlePolicy();
+            return new JsonObject { ["audit_idle_policy"] = true,
+                ["limit_persisted_in_isolation"] = true, ["heading_choice_reset"] = true, ["refresh_preserves_drafts"] = true,
                 ["sample_proposal_usage_and_eta"] = true, ["sample_capacity_guidance"] = true, ["separate_local_copy"] = true,
                 ["local_preview_while_planning"] = true, ["budget_pause_advice"] = true, ["review_only_delivery"] = true,
                 ["assistant_selection_boundaries"] = true, ["assistant_independent_app_grant"] = true,

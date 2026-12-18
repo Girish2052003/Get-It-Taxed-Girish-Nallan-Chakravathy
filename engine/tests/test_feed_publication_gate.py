@@ -1,4 +1,5 @@
-"""Run the Linux publisher's activation step against an isolated Git remote."""
+"""Run the Linux publisher's gates against an isolated Git remote."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -69,8 +70,44 @@ class FeedPublicationGate(unittest.TestCase):
         self.assertEqual('{"synthetic_original_key_feed":"preserve exact bytes"}',
                          self.git(self.remote, "show", "refs/heads/main:updates/stable.json"))
 
+    def test_receipts_must_come_from_the_successful_build_attempt(self):
+        workflow = (ROOT / ".github/workflows/publish-update.yml").read_text()
+        block = workflow.split("> tested/patch-run.json\n", 1)[1].split("      - name:", 1)[0]
+        (self.repo / "tested").mkdir()
+        (self.repo / "committed").mkdir()
+        source = "4" * 40
+        for name in ("BUILD-RECEIPT.txt", "SHA256SUMS.txt", "universal-build.json",
+                     "installed-assessment.json", "universal-acceptance.json",
+                     "bounded-workbook-checks.json", "workbook-coverage-smt.json"):
+            for folder in ("tested", "committed"):
+                (self.repo / folder / name).write_text(name)
+        def run(version, attempt):
+            for folder in ("tested", "committed"):
+                (self.repo / folder / "patch-validation.json").write_text(json.dumps(
+                    {"source": source, "run": 517, "version": version}))
+            path = "windows.yml" if version == "0.9.3" else "windows-091-release.yml"
+            (self.repo / "tested/patch-run.json").write_text(json.dumps({
+                "head_sha": source, "repository": {"full_name": "test/repo"}, "head_branch": "main",
+                "path": ".github/workflows/" + path, "status": "completed", "conclusion": "success",
+                "id": 517, "run_attempt": attempt}))
+            return subprocess.run(["bash", "-eo", "pipefail", "-c",
+                'gh() { echo "$*"; }\nrun=517\n' + textwrap.dedent(block)],
+                cwd=self.repo, capture_output=True, text=True,
+                env={**os.environ, "VERSION": version, "GH_REPO": "test/repo"})
+        for version, attempt, suffix in (("0.9.2", 2, ""), ("0.9.3", 1, "-1"), ("0.9.3", 3, "-3")):
+            result = run(version, attempt)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual("run download 517 -R test/repo -n Offline-signing-receipts" +
+                             suffix + " -D committed", result.stdout.strip())
+        for invalid in (None, True, 0, -1, "2"):
+            result = run("0.9.3", invalid)
+            self.assertNotEqual(0, result.returncode)
+            self.assertNotIn("run download", result.stdout)
+        (self.repo / "committed/installed-assessment.json").write_text("different run")
+        self.assertNotEqual(0, run("0.9.3", 3).returncode)
+
     def test_transition_and_next_patch_use_different_publication_channels(self):
-        for version in ("0.9.0", "0.9.1", "0.9.2"):
+        for version in ("0.9.0", "0.9.1", "0.9.2", "0.9.3"):
             feed = self.repo / "publisher" / ("v" + version) / "feed.json"
             feed.parent.mkdir(parents=True)
             feed.write_text('{"test": "' + version + '"}\n')
@@ -95,7 +132,7 @@ class FeedPublicationGate(unittest.TestCase):
         self.assertIn("stale info", result.stderr)
 
     def test_patch_cannot_overwrite_an_unexpected_v3_feed(self):
-        for version in ("0.9.1", "0.9.2"):
+        for version in ("0.9.1", "0.9.2", "0.9.3"):
             path = self.repo / "publisher" / ("v" + version) / "feed.json"
             path.parent.mkdir(parents=True)
             path.write_text('{"test": "' + version + '"}\n')
@@ -104,8 +141,9 @@ class FeedPublicationGate(unittest.TestCase):
         self.git(self.repo, "commit", "-m", "Unrecognized feed")
         self.tested = self.git(self.repo, "rev-parse", "HEAD")
         self.git(self.repo, "push", "origin", "main")
-        result = self.activate("0.9.2")
-        self.assertNotEqual(0, result.returncode)
+        for version in ("0.9.2", "0.9.3"):
+            with self.subTest(version=version):
+                self.assertNotEqual(0, self.activate(version).returncode)
         self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main"))
         self.assertEqual('{"test":"foreign"}', self.git(self.remote, "show", "refs/heads/main:updates/stable-v3.json"))
 
@@ -113,4 +151,18 @@ class FeedPublicationGate(unittest.TestCase):
         self.git(self.repo, "commit", "--allow-empty", "-m", "Untested local change")
         result = self.activate()
         self.assertNotEqual(0, result.returncode)
+        self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main"))
+
+
+    def test_audit_release_cannot_jump_from_091_to_093(self):
+        for version in ("0.9.1", "0.9.2", "0.9.3"):
+            feed = self.repo / "publisher" / ("v" + version) / "feed.json"
+            feed.parent.mkdir(parents=True)
+            feed.write_text('{"test": "' + version + '"}\n')
+        (self.repo / "updates/stable-v3.json").write_bytes((self.repo / "publisher/v0.9.1/feed.json").read_bytes())
+        self.git(self.repo, "add", ".")
+        self.git(self.repo, "commit", "-m", "Unactivated predecessor")
+        self.tested = self.git(self.repo, "rev-parse", "HEAD")
+        self.git(self.repo, "push", "origin", "main")
+        self.assertNotEqual(0, self.activate("0.9.3").returncode)
         self.assertEqual(self.tested, self.git(self.remote, "rev-parse", "refs/heads/main"))

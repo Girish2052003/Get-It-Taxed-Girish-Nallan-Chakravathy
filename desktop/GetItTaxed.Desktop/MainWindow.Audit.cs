@@ -531,9 +531,13 @@ public partial class MainWindow
         var query = RunParams(runId);
         query["compact"] = compact;
         query["activity"] = true;
+        long sent = Environment.TickCount64;
         JsonObject snapshot = await RequestAsync("audit.status", query);
-        snapshot["run_id"] ??= runId;
         if (!ReferenceEquals(client, engine) || request != activeRequestRevision) return;
+        if (activeRunId == runId && revision == activeEventRevision && ready && !closing &&
+            !installationProbe && !changingRuns.Contains(runId))
+            auditIdle.Observe(runId, snapshot, sent, Environment.TickCount64);
+        snapshot["run_id"] ??= runId;
         if (activeRunId == runId && revision != activeEventRevision && snapshot["usage"] is JsonNode usage && activeRun != null)
         {
             activeRun["usage"] = usage.DeepClone();

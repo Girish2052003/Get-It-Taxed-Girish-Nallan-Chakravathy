@@ -94,6 +94,17 @@ class ManagedRuntimeArchitectureTests(unittest.TestCase):
             self.assertTrue((self.root / self.foreign_path).exists())
             self.assertEqual(len(records), 2)
 
+    def test_reviewed_04024_rejects_an_earlier_dll_from_the_same_location(self):
+        # Reusing a receipt from 0.40.23 must fail before removal.
+        self.foreign_path = "lib/ollama/cuda_v13/vcruntime140_1.dll"
+        records, _ = self.population()
+        records[1]["sha256"] = "6eb05d3990e95ce45f48e9e93651b064686c28d96a3fa1d3c466389994d3b9ce"
+        archive = "e10e01b07c6d50cd744e3e4c8d0cd9e03ffc0b5e4c3c0ef810d82c6f072b7e6e"
+        with self.assertRaisesRegex(LocalModelError, "exact file receipt"):
+            _prepare_windows_runtime(self.root, records, archive, self.host)
+        self.assertTrue((self.root / self.foreign_path).exists())
+        self.assertEqual(len(records), 2)
+
     def test_direct_or_delayed_users_prevent_foreign_file_removal(self):
         for delayed in (False, True):
             with self.subTest(delayed=delayed):

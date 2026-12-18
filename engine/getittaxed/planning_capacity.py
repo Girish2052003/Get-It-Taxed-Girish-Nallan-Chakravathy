@@ -125,7 +125,7 @@ class InventorySections:
     def remaining(self):
         return sum("value" not in part for part in self.parts) if self.parts else 1
 
-    def split(self):
+    def split(self, check_capacity):
         """Return the reason to pause, or partition only the unfinished section."""
         if self.state.get("proposal") is not None:
             return "Its checked proposal is waiting for independent review."
@@ -148,8 +148,11 @@ class InventorySections:
                 return "This evidence cannot be divided into smaller requests."
             children.append({"stop": b, "fingerprint": fingerprint([self.state["fingerprint"], a, b, section])})
         index = len(self.parts) - self.remaining() if self.parts else 0
-        self.parts[index:index + 1] = children
-        self.state["inventory_sections"] = self.parts
+        parts = self.parts[:index] + children + self.parts[index + 1:]
+        # A split creates additional mandatory reviews. Never commit an
+        # unaffordable partition, including on top of a reviewed prefix.
+        check_capacity(proposed={self.identity: {**self.state, "inventory_sections": parts}})
+        self.state["inventory_sections"] = self.parts = parts
         return None
 
     def finish(self, proposal, evidence, checker):

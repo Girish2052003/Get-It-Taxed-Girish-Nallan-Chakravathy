@@ -64,8 +64,10 @@ class PC:
     chat_bridge = chat_policy = None
 
     def __init__(self, path):
-        self.data_dir = path
-        (path / "assistant").mkdir()
+        # Match Application.__init__ before creating the policy. Temporary
+        # directories on Windows may be returned through an 8.3 alias.
+        self.data_dir = Path(path).resolve()
+        (self.data_dir / "assistant").mkdir()
 
     def _stop_chat(self):
         if self.chat_bridge:

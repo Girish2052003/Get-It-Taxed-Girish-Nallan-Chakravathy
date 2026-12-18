@@ -3,12 +3,14 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import verify_installer_architecture as installer
 import verify_windows_090 as release
+from getittaxed import __version__
 
 
 class WindowsDelivery(unittest.TestCase):
@@ -100,6 +102,28 @@ class WindowsDelivery(unittest.TestCase):
                 verify()
             platforms["win-arm64"]["skipped"].clear()
         store(engine, suite)
+        # The command-line compatibility gate must check this build, while
+        # the historical Python fixture above remains pinned to the original.
+        receipt = self.root / "installed-assessment.json"
+        output = self.root / "windows-090-checks.json"
+        receipt.write_text(json.dumps({**matrix, "version": __version__}))
+        cmd = [sys.executable, "-B", release.__file__, "--directory", str(self.root),
+               "--commit", commit, "--run", "12", "--matrix", str(receipt), "--output", str(output)]
+        stale = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn("Incorrect installed program", stale.stderr)
+        for arch in ("x64", "arm64"):
+            name = f"Windows-validation-evidence-{arch}/installed-demo/desktop-integration.json"
+            entry = json.loads((self.root / name).read_bytes())
+            store(name, {**entry, "desktop_version": __version__})
+        receipt.write_text(json.dumps({**matrix, "version": __version__}))
+        candidate = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(candidate.returncode, 0, candidate.stderr)
+        self.assertEqual(json.loads(output.read_bytes())["version"], __version__)
+        for arch in ("x64", "arm64"):
+            name = f"Windows-validation-evidence-{arch}/installed-demo/desktop-integration.json"
+            entry = json.loads((self.root / name).read_bytes())
+            store(name, {**entry, "desktop_version": "0.9.0"})
         desktop = "Windows-validation-evidence-arm64/installed-demo/desktop-integration.json"
         current = json.loads((self.root / desktop).read_bytes())
         current["windows_form_bindings"]["workspace"]["windows_personalization"]["assistant_pace"] = False

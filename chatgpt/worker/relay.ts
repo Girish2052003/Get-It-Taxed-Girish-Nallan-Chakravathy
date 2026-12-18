@@ -75,7 +75,7 @@ export async function routeChat(req:Request,env:Cloudflare.Env) {
     if(input.jsonrpc!=="2.0") return error(-32600,"Use JSON-RPC 2.0.")
     const capabilities={tools:{}}
     if(input.method==="server/discover") return rpc({supportedVersions:["2026-07-28"],capabilities})
-    if(input.method==="initialize") return rpc({protocolVersion:"2025-06-18",capabilities,serverInfo:{name:"get-it-taxed-chat",version:"0.9.2"}})
+    if(input.method==="initialize") return rpc({protocolVersion:"2025-06-18",capabilities,serverInfo:{name:"get-it-taxed-chat",version:"0.9.3"}})
     if(input.method==="notifications/initialized") return new Response(null,{status:202})
     if(input.method==="ping") return rpc({})
     if(input.method==="tools/list") return rpc({tools})
