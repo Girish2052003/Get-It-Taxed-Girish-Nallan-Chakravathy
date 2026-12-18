@@ -34,3 +34,13 @@ The PC session expires after 15 minutes without a desktop tool call or four hour
 3. In each available web, desktop and mobile client, select **Get It Taxed Chat**. Call `get_it_taxed_info` and query `audit.modes`. Compare with the running desktop. Change and restore a reversible preference, checking it on the PC. A plugin name, page load or ping alone cannot pass this check.
 4. Reopen the tab. Confirm previous access fails. Stop the chat session and verify local Codex remains available. Check expiry, disconnect, emergency stop, interruption during a request and fresh approval after restart.
 5. Record unavailable clients and pending trials separately. A simulated desktop interaction or local protocol test cannot establish signed-in client availability, account eligibility or the correctness of a financial result.
+
+## Additional acceptance before release
+
+The first build is a rehearsal. The release candidate must also cover the following user feedback.
+
+- Track the local Codex plugin and regular ChatGPT separately. Show installation evidence, recent contact, actual successful use and loss of contact distinctly. Refresh while the panel is open and after returning from setup. Never infer a live chat from a cached folder.
+- Let users repair a connection or change the allowed audit files in the same window and show the result.
+- Add a visible Back action and a keyboard shortcut to the Windows workspace. Preserve update enforcement and pending work.
+- Check normal taskbar minimize and restore. Support selecting and copying displayed text without making protected values public.
+- Make connection setup account-specific. A different user needs their own eligible plugin connection and session. No shared user identity or reusable desktop password. Check support for ordinary ChatGPT conversations across browsers, phones, tablets, desktop and Codex subject to the client and account.
