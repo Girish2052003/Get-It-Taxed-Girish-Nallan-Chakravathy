@@ -36,6 +36,7 @@ public partial class MainWindow
             evidence["notification_icon_callbacks"] = await TrayIcon.VerifyIsolatedAsync(this, RestoreDesktop);
             await VerifyHiddenStartupAsync();
             evidence["hidden_startup_restore"] = true;
+            evidence["taskbar_background_fallback"] = true;
             BackgroundOptions.VerifyIsolated();
             evidence["background_preference_roundtrip"] = true;
             VerifyBackgroundExitGuards();

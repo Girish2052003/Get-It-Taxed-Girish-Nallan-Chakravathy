@@ -42,8 +42,6 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint command, ref IconData data);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string path, int index, nint large, out nint small, uint count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string className, string? windowName);
-    [DllImport("user32.dll")] private static extern nint GetShellWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint LoadIcon(nint instance, nint id);
     [DllImport("user32.dll")] private static extern nint CopyIcon(nint icon);
     [DllImport("user32.dll")] private static extern uint GetMessagePos();
@@ -85,7 +83,18 @@ internal sealed class TrayIcon : IDisposable
         Visible = modern = false;
         data.Flags = 1 | 2 | 4;
         data.Version = 0;
-        if (data.Icon == 0 || taskbarCreated == 0 || !Shell_NotifyIcon(Add, ref data)) return false;
+        if (data.Icon == 0 || taskbarCreated == 0) return false;
+        data.Size = (uint)Marshal.SizeOf<IconData>();
+        if (!Shell_NotifyIcon(Add, ref data))
+        {
+            // A restarted shell may already have the entry. Try an update
+            // before a second add with the smaller pre-GUID structure.
+            if (!Shell_NotifyIcon(Modify, ref data))
+            {
+                data.Size = (uint)Marshal.OffsetOf<IconData>(nameof(IconData.Guid));
+                if (!Shell_NotifyIcon(Add, ref data)) return false;
+            }
+        }
         // Set the callback protocol only after registration. A shell that
         // accepts the icon but declines v4 still delivers legacy messages.
         data.Version = 4;
@@ -160,24 +169,27 @@ internal sealed class TrayIcon : IDisposable
             // and restoration. Only report an icon if Windows accepted it.
             if (probe.data.Icon == 0 || probe.taskbarCreated == 0)
                 throw new InvalidOperationException("Windows could not load a notification icon or register TaskbarCreated.");
-            bool desktopShell = GetShellWindow() != 0 && FindWindow("Shell_TrayWnd", null) != 0;
-            for (int i = 0; desktopShell && !probe.Visible && i < 5; i++)
+            for (int i = 0; !probe.Visible && i < 5; i++)
             {
                 await Task.Delay(200);
                 probe.Recheck();
             }
-            if (desktopShell && !probe.Visible)
-                throw new InvalidOperationException("Explorer rejected notification icon registration after retry.");
-            window.Hide();
-            if (window.IsVisible) throw new InvalidOperationException("The tray test window did not hide.");
+            // Exercise the same close behavior the user gets. A shell that
+            // refuses the icon must retain a visible, restorable taskbar entry.
+            MainWindow.ParkWindow(window, probe.Visible);
+            if (probe.Visible ? window.IsVisible : !window.IsVisible || !window.ShowInTaskbar || window.WindowState != WindowState.Minimized)
+                throw new InvalidOperationException("Background mode lost its taskbar or tray recovery path.");
             if (!PostMessage(probe.data.Window, Callback, probe.modern ? 0 : 1,
                     probe.modern ? (1 << 16) | KeySelect : KeySelect))
                 throw new InvalidOperationException($"Windows rejected the keyboard selection message ({Marshal.GetLastWin32Error()}).");
             if (await received.Task.WaitAsync(TimeSpan.FromSeconds(5)) != Command.Open)
                 throw new InvalidOperationException("The notification keyboard action did not select Open.");
+            // SystemCommands.RestoreWindow posts a Windows system command.
+            // Wait for that message to run before observing the window state.
+            for (int i = 0; i < 80 && window.WindowState == WindowState.Minimized; i++) await Task.Delay(25);
             if (!window.IsVisible || !window.ShowInTaskbar || window.WindowState == WindowState.Minimized)
                 throw new InvalidOperationException("The notification keyboard action did not restore the main window.");
-            return probe.Visible ? "verified" : "shell_unavailable";
+            return probe.Visible ? "verified" : "taskbar_fallback";
         }
         finally { if (!window.IsVisible) restore(); }
     }

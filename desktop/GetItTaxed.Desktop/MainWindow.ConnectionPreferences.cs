@@ -118,7 +118,10 @@ public partial class MainWindow
             Startup = new CheckBox { Content = "Start with Windows", IsChecked = host.StartWithWindows };
             windows.Children.Add(KeepRunning);
             windows.Children.Add(Startup);
-            WsLabel(windows, "With tray mode on, closing this window keeps the app running. Choose Exit in the tray to quit. This PC must stay awake and online for ChatGPT.");
+            WsLabel(windows, "Closing keeps the app running when tray mode is on. If Windows blocks the tray icon, look on the taskbar. This PC must stay awake and online for ChatGPT.");
+            var exit = new Button { Content = "Exit app", Margin = new Thickness(0, 4, 8, 4) };
+            exit.Click += (_, _) => host.ExitBackgroundApp();
+            WsRow(windows).Children.Add(exit);
             backgroundFeedback = WsLabel(windows, "");
             AutomationProperties.SetLiveSetting(backgroundFeedback, AutomationLiveSetting.Polite);
             KeepRunning.Click += (_, _) => SaveBackground();

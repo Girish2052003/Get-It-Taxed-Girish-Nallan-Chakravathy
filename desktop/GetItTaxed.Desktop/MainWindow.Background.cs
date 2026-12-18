@@ -22,18 +22,18 @@ public partial class MainWindow
         if (installationProbe) return false;
         Closed += (_, _) => RemoveTray();
         if (!KeepRunningInTray && !StartWithWindows) return false;
-        if (!EnsureTray() || !logon || !StartWithWindows) return false;
-        StartHidden(this);
+        bool available = EnsureTray();
+        if (!logon || !StartWithWindows) return false;
+        StartHidden(this, available);
         return true;
     }
 
-    private static void StartHidden(Window window)
+    private static void StartHidden(Window window, bool trayAvailable = true)
     {
         // Give the embedded account view a presentation source and Loaded
-        // event without ever showing a taskbar button or stealing focus.
+        // event without stealing focus. Keep the same HWND as the tray icon.
         // The normal Loaded handler starts the engine and checks updates.
         window.ShowActivated = false;
-        window.ShowInTaskbar = false;
         // A minimized WPF window may not finish initial layout until the
         // first restore. Run one invisible, nonactivating layout instead.
         double opacity = window.Opacity;
@@ -43,7 +43,7 @@ public partial class MainWindow
         void HideAfterSignIn(object sender, RoutedEventArgs args)
         {
             window.Loaded -= HideAfterSignIn;
-            window.Hide();
+            ParkWindow(window, trayAvailable);
             window.Opacity = opacity;
             window.ShowInTaskbar = true;
             window.ShowActivated = true;
@@ -77,7 +77,7 @@ public partial class MainWindow
             throw new UserInputException("Windows startup cannot be changed during an installation check or shutdown.");
         var selected = new BackgroundOptions(keepRunning, startWithWindows);
         if ((keepRunning || startWithWindows) && !EnsureTray())
-            throw new UserInputException("Windows did not provide a notification icon. Keep the app open or minimized and try again.");
+            ShowNotice("Windows cannot display a tray icon. Closing will minimize to the taskbar. Use Exit app in Connections to quit.", applicationWide: true);
         try { selected.Save(); preferences = selected; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
         {
@@ -88,6 +88,24 @@ public partial class MainWindow
         {
             if (BackgroundChoices == default) RemoveTray();
         }
+    }
+
+    internal static void ParkWindow(Window window, bool trayAvailable)
+    {
+        if (trayAvailable) window.Hide();
+        else
+        {
+            window.ShowInTaskbar = true;
+            window.WindowState = WindowState.Minimized;
+        }
+    }
+
+    private void ExitBackgroundApp()
+    {
+        if (closing || applyingMandatoryUpdate || maintenanceBusy || flushingProviderEdits) return;
+        exitFromTray = true;
+        try { Close(); }
+        finally { exitFromTray = false; }
     }
 
     private void RestoreDesktop()
@@ -108,9 +126,7 @@ public partial class MainWindow
                 RestoreDesktop();
                 return;
             }
-            exitFromTray = true;
-            try { Close(); }
-            finally { exitFromTray = false; }
+            ExitBackgroundApp();
             return;
         }
         // Stop the connection before activation or navigation can trigger
@@ -141,10 +157,10 @@ public partial class MainWindow
             case CloseAction.Hide:
                 // Defer until WPF has cancelled Closing. Never hide without
                 // a usable way to restore or exit, even if Explorer failed.
-                if (!EnsureTray())
-                    return MessageBox.Show(this, "Windows cannot show the tray icon. Exit Get It Taxed and stop active work?",
-                        "Exit Get It Taxed", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
-                Dispatcher.InvokeAsync(() => { if (!closing && tray?.Visible == true && KeepRunningInTray) Hide(); });
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (!closing && KeepRunningInTray) ParkWindow(this, EnsureTray());
+                });
                 return false;
             case CloseAction.Confirm:
                 return MessageBox.Show(this, "Work or unsaved changes may be lost. Exit Get It Taxed anyway?",
@@ -178,6 +194,12 @@ public partial class MainWindow
             probe.Show();
             await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             if (!probe.IsVisible) throw new InvalidOperationException("Restoring a sign-in window hid it again.");
+            ParkWindow(probe, false);
+            if (!probe.ShowInTaskbar || !probe.IsVisible || probe.WindowState != WindowState.Minimized)
+                throw new InvalidOperationException("A missing notification icon left the app inaccessible.");
+            probe.WindowState = WindowState.Normal;
+            if (!probe.IsVisible || probe.WindowState != WindowState.Normal)
+                throw new InvalidOperationException("Could not restore the background window from the taskbar.");
         }
         finally { probe.Close(); }
     }

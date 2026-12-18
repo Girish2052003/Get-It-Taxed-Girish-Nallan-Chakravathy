@@ -42,6 +42,8 @@ PATCH_CHECKS = (
     "windows_form_bindings.live_activity.assistant_background_controls",
     "windows_form_bindings.live_activity.assistant_user_duration",
     "windows_form_bindings.live_activity.account_pin_isolation",
+    "windows_form_bindings.hidden_startup_restore",
+    "windows_form_bindings.taskbar_background_fallback",
     "windows_form_bindings.background_preference_roundtrip",
     "windows_form_bindings.taskbar_restore_hidden",
     "windows_form_bindings.background_exit_guards",
@@ -118,6 +120,8 @@ def validate(release, report, repository):
         fields(item["desktop"]["windows_form_bindings"]["workspace"]["responsive_layout"], guided_pages=11)
         # A runner without the optional Evergreen Runtime can verify the package
         # and account pin. Its receipt must distinguish that from a live WebView.
+        demand(item["desktop"]["windows_form_bindings"].get("notification_icon_callbacks") in ("verified", "taskbar_fallback"),
+               f"Missing Windows background restoration evidence on {platform}")
         activity = item["desktop"]["windows_form_bindings"]["live_activity"]
         demand(type(activity.get("embedded_webview_probe")) is bool,
                f"Missing WebView2 runtime observation on {platform}")

@@ -10,12 +10,12 @@ If you have 0.9.1 or the corrected 0.9.0, finish any active work and open **Upda
 2. Select **Connect ChatGPT**. Check the account in the app and choose **Connect this account**. Use the same account that owns **Get It Taxed Chat**. Leave **Keep running in the system tray** on to keep the app available after closing its window.
 3. Close Chrome. Keep the PC awake and online. In a supported ChatGPT chat on that account, select **Get It Taxed Chat** and ask it to check the live desktop version and list audit modes without making changes. Look for an actual tool result and the version 0.9.2.
 
-The Windows app remembers your approval. The previous 15-minute idle, four-hour total and request-count cutoffs are gone. Open **Connection preferences** for optional time limits, automatic reconnection and Windows startup. Use **Pause** to suspend requests, **Resume** to continue, or **Disconnect ChatGPT** to remove access. **Exit** in the tray quits the app.
+The Windows app remembers your approval. The previous 15-minute idle, four-hour total and request-count cutoffs are gone. Open **Connection preferences** for optional time limits, automatic reconnection and Windows startup. Use **Pause** to suspend requests, **Resume** to continue, or **Disconnect ChatGPT** to remove access. **Exit** in the tray quits the app. If Windows blocks the tray icon, closing keeps the app on the taskbar. Choose **Connection preferences → Exit app** to quit.
 
 ## What changed
 
 - ChatGPT and local Codex have separate status and tool-call evidence on one page. Connection checks, repair, changing audit access and advanced setup are available there.
-- The private connection runs inside Get It Taxed using Microsoft Edge WebView2. No incoming network port is needed. A private online service still transfers requests and replies. The service encrypts queued messages. ChatGPT may retain conversation content.
+- The private connection runs inside Get It Taxed using Microsoft Edge WebView2. The PC listener uses Windows loopback only. A private online service still transfers requests and replies. The service encrypts queued messages. ChatGPT may retain conversation content.
 - Local Codex can keep using **Get It Taxed**. Other accounts need their own [private plugin setup](https://github.com/Girish2052003/Get-It-Taxed-Girish-Nallan-Chakravathy/blob/main/chatgpt/SETUP.md). Availability depends on account, client and workspace. A provider can require sign-in again. If embedded login is unavailable, the optional temporary browser session requires its tab to stay open.
 - Active desktop tasks can continue in the background. ChatGPT needs to send a request to start a new task. Check activity before repeating a change after an interruption.
 

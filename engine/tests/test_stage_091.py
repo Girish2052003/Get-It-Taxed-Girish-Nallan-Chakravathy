@@ -73,6 +73,8 @@ class PatchDelivery(unittest.TestCase):
         put(native / "installed-demo/desktop-integration.json", {"windows_form_bindings": {
             "workspace": {"responsive_layout": {"guided_pages": 11}},
             "taskbar_minimize_restore": True, "page_back_navigation": True, "page_back_update_guard": True,
+            "notification_icon_callbacks": "verified" if arch == "x64" else "taskbar_fallback",
+            "taskbar_background_fallback": True, "hidden_startup_restore": True,
             "background_preference_roundtrip": True, "taskbar_restore_hidden": True, "background_exit_guards": True,
             "live_activity": {"assistant_live_evidence": True, "assistant_access_editor": True,
                               "assistant_inline_connections": True, "assistant_background_controls": True,
