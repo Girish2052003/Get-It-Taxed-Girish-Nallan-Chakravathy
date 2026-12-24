@@ -62,7 +62,7 @@ def grounded_refs(refs, evidence):
 # A narrow, deterministic backstop for an explicit destination. Ordinary
 # prose, adjacent headings and scope language are interpreted by the blind pass.
 _EXPLICIT_DESTINATION = re.compile(
-    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?"
+    r"(?:^|(?<=[.!?\n]))\s*(?:write|enter|report|record|display|show|put|calculate|compute|find|obtain|retrieve|fetch|extract|get|pull)\s+(?:the\s+)?"
     r"(?P<metric>count|number|sum|total|average|mean|minimum|maximum|median)\s+of\b"
     r"(?P<subject>[^.!?\n]{1,260}?)\s+(?:in|into|at)\s+(?:cell\s+)?(?P<target>\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6})(?=\s*(?:[.!?]\s*|$))",
     re.IGNORECASE,
@@ -165,7 +165,7 @@ def _addressed_scalar(sheet, ref):
     target = target.upper().replace("$", "")
     op_words = "|".join(re.escape(token) for words in _COMPARATORS.values() for token in words)
     parts = re.fullmatch(
-        r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+        r"(?:(?:write|enter|report|record|display|show|put|calculate|compute|find|obtain|retrieve|fetch|extract|get|pull)\s+(?:the\s+)?)?"
         r"(count|number|sum|total|average|mean|minimum|maximum|median)\s+(?:of\s+)?"
         r"(\[[^\[\]]+\]|rows|records|transactions|entries|items|instances|occurrences)"
         r"(?:\s+where\s+\[([^\[\]]+)\]\s*(?:is\s+)?(" + op_words + r")\s*([+-]?\d+(?:\.\d+)?))?",

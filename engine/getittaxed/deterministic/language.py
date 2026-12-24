@@ -684,6 +684,16 @@ def parse_instruction(text, *, scope=None):
                     raise RuleError("ambiguous", "The instruction names conflicting source populations.", clause=clause)
                 result["source"] = source_match[2].strip(' []"')
             primary = re.sub(r"^the\s+", "", primary, flags=re.I)
+            # Retrieval verbs can introduce a metric, an explicit list or a
+            # bracketed field. Preserve all predicates and the original citation.
+            # Do not interpret a vague request as an unfiltered financial value.
+            retrieval = re.fullmatch(r"(?:find|obtain|retrieve|fetch|extract|get|pull)\s+(?:the\s+)?(.+)", primary, re.I)
+            if retrieval:
+                subject = retrieval[1]
+                if re.match(r"(?:" + AGG_PATTERN + r")\b", subject, re.I) or re.match(r"(?:all|each|list|select|table of|details of)\s+", subject, re.I):
+                    primary = subject
+                elif re.fullmatch(r"\[[^\[\]\r\n]+\]", subject):
+                    primary = "lookup " + subject
             metric = None if re.match(r"(?:list|select|table of|details of|all|each)\s+", primary, re.I) else aggregate(primary)
             if "kind" in result:
                 raise RuleError("ambiguous", "One output instruction contains multiple primary operations.", clause=clause)

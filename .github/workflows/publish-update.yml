@@ -60,8 +60,8 @@ jobs:
               assert active_version in {TRANSITION_BASE, FIRST_WINDOWS64}, 'Unexpected transition baseline'
           else:
               assert Path('updates/stable-v2.json').read_bytes() == Path('publisher/v' + FIRST_WINDOWS64 + '/feed.json').read_bytes()
-          if version in {"0.9.2", "0.9.3"}:
-              previous = {"0.9.2": "0.9.1", "0.9.3": "0.9.2"}[version]
+          if version in {"0.9.2", "0.9.3", "0.9.4"}:
+              previous = {"0.9.2": "0.9.1", "0.9.3": "0.9.2", "0.9.4": "0.9.3"}[version]
               assert active_version in {previous, version}, "Unexpected stable-v3 baseline"
               assert not previous_path.is_symlink() and previous_path.read_bytes() == Path(
                   f"publisher/v{active_version}/feed.json").read_bytes(), "Active feed differs from signed history"
@@ -119,13 +119,13 @@ jobs:
                   assert hashlib.file_digest(stream, 'sha256').hexdigest() == hashes[path.name], 'Candidate portable differs from its native build receipt.'
           PY
       - name: Require patch evidence for the exact release and successful workflow
-        if: steps.release.outputs.version == '0.9.2' || steps.release.outputs.version == '0.9.3'
+        if: steps.release.outputs.version == '0.9.2' || steps.release.outputs.version == '0.9.3' || steps.release.outputs.version == '0.9.4'
         env:
           VERSION: ${{ steps.release.outputs.version }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if [[ "$VERSION" == 0.9.3 ]]; then
+          if [[ "$VERSION" == 0.9.3 || "$VERSION" == 0.9.4 ]]; then
             gh release download "v$VERSION" --pattern installed-assessment.json --pattern universal-acceptance.json \
               --pattern bounded-workbook-checks.json --pattern workbook-coverage-smt.json --dir tested
           fi
@@ -142,11 +142,11 @@ jobs:
           assert run["head_sha"] == report["source"] and run["id"] == report["run"]
           assert run["repository"]["full_name"] == os.environ["GH_REPO"]
           assert report["version"] == os.environ["VERSION"]
-          workflow = {"0.9.2": "windows-091-release.yml", "0.9.3": "windows.yml"}[report["version"]]
+          workflow = {"0.9.2": "windows-091-release.yml", "0.9.3": "windows.yml", "0.9.4": "windows.yml"}[report["version"]]
           assert run["path"] == ".github/workflows/" + workflow and run["head_branch"] == "main"
           assert run["status"] == "completed" and run["conclusion"] == "success"
           name = "Offline-signing-receipts"
-          if report["version"] == "0.9.3":
+          if report["version"] in {"0.9.3", "0.9.4"}:
               attempt = run.get("run_attempt")
               assert type(attempt) is int and attempt > 0, "Missing successful attempt"
               name += f"-{attempt}"
@@ -155,7 +155,7 @@ jobs:
           )
           gh run download "$run" -R "$GH_REPO" -n "$artifact" -D committed
           files=(BUILD-RECEIPT.txt SHA256SUMS.txt patch-validation.json)
-          if [[ "$VERSION" == 0.9.3 ]]; then
+          if [[ "$VERSION" == 0.9.3 || "$VERSION" == 0.9.4 ]]; then
             files+=(universal-build.json installed-assessment.json universal-acceptance.json
                     bounded-workbook-checks.json workbook-coverage-smt.json)
           fi
@@ -229,7 +229,7 @@ jobs:
           PORTABLE: ${{ matrix.asset }}
         run: gh release download "v$PREVIOUS" --pattern "$PORTABLE" --dir tested
       - name: Rehearse the signed updater with real progress, restart and private engine confirmation
-        if: matrix.to_version == '0.9.2' || matrix.to_version == '0.9.3'
+        if: matrix.to_version == '0.9.2' || matrix.to_version == '0.9.3' || matrix.to_version == '0.9.4'
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -499,7 +499,7 @@ jobs:
           TESTED_MAIN: ${{ github.sha }}
         run: |
           python scripts/delete_merged_branches.py --tested-main "$TESTED_MAIN" --require-only-main
-          if [[ "$VERSION" == 0.9.2 || "$VERSION" == 0.9.3 ]]; then
+          if [[ "$VERSION" == 0.9.2 || "$VERSION" == 0.9.3 || "$VERSION" == 0.9.4 ]]; then
             gh release view "v$VERSION" --json assets,targetCommitish > tested/draft-assets.json
             python - <<'PY'
           import json, os
@@ -511,9 +511,9 @@ jobs:
           names = {asset["name"] for asset in release["assets"]}
           expected = {f"GetItTaxed-{version}.gitu", f"GetItTaxed-{version}-Windows-arm64.gitu"}
           assert {name for name in names if name.endswith(".gitu")} == expected
-          disposable = {"0.9.2": "0.9.3", "0.9.3": "0.9.4"}[version]
+          disposable = {"0.9.2": "0.9.3", "0.9.3": "0.9.4", "0.9.4": "0.9.5"}[version]
           assert not any(disposable in name for name in names)
-          if version == "0.9.3":
+          if version in {"0.9.3", "0.9.4"}:
               assert {"installed-assessment.json", "universal-acceptance.json", "bounded-workbook-checks.json",
                       "v06-requirements-release.json", "workbook-coverage-smt.json"} <= names
           assert "ML-Catalogue.json" in names and "patch-validation.json" in names
@@ -542,11 +542,12 @@ jobs:
           mkdir -p updates
           feeds=$(python scripts/release_trust.py activation-paths --version "$VERSION")
           test -n "$feeds"
-          if [[ "$VERSION" == 0.9.2 || "$VERSION" == 0.9.3 ]]; then
+          if [[ "$VERSION" == 0.9.2 || "$VERSION" == 0.9.3 || "$VERSION" == 0.9.4 ]]; then
             test "$feeds" = updates/stable-v3.json
             test ! -L "$feeds"
             previous=0.9.1
             if [[ "$VERSION" == 0.9.3 ]]; then previous=0.9.2; fi
+            if [[ "$VERSION" == 0.9.4 ]]; then previous=0.9.3; fi
             cmp -s "$feeds" "publisher/v$previous/feed.json" || cmp "$feeds" "publisher/v$VERSION/feed.json"
           fi
           while IFS= read -r feed; do

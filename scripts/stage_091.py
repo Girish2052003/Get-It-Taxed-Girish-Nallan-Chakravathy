@@ -33,7 +33,7 @@ ALIAS = "GetItTaxed-Setup.exe"
 PATCH = "patch-validation.json"
 SCOPE = ("Windows x64 and ARM64, four installer cases, connection controls, background behavior and isolated recovery. "
          "Production signing, live ChatGPT connections and financial acceptance are separate.")
-if VERSION == "0.9.3":
+if VERSION in {"0.9.3", "0.9.4"}:
     SCOPE = ("Windows x64 and ARM64, four installer cases, desktop controls, isolated recovery and "
              "a synthetic three-mode workbook assessment. Production signing and private financial acceptance "
              "are separate.")
@@ -57,7 +57,7 @@ PATCH_CHECKS = (
     "text_selection.drag_range", "text_selection.reverse_drag", "text_selection.binding_preserved",
     "text_selection.stale_cleared", "text_selection.native_controls_unchanged",
 )
-if VERSION == "0.9.3":
+if VERSION in {"0.9.3", "0.9.4"}:
     PATCH_CHECKS += ("windows_form_bindings.live_activity.audit_idle_policy",)
 EVIDENCE = ("native-architecture", "installed-native-architecture", "update-validation",
             "runtime-preparation", "crt-bundle-validation", "portable-integrity")
@@ -156,7 +156,7 @@ def assessment(release, source, run, repository):
     if VERSION == "0.9.2":
         return dict(full_financial_assessment_rerun=False,
                     historical_assessment=f"https://github.com/{repository}/actions/runs/50048322291")
-    demand(VERSION == "0.9.3", "An unreviewed patch cannot reuse these release checks")
+    demand(VERSION in {"0.9.3", "0.9.4"}, "An unreviewed patch cannot reuse these release checks")
     # The installed suite, randomized workbook trial and signed-draft inputs must
     # refer to the exact same binaries, commit, test run and source tree.
     suite = read(release / "installed-assessment.json")
@@ -250,7 +250,7 @@ def receipt(report, release):
             f"Build and acceptance workflow: https://github.com/{repo}/actions/runs/{report['run']}\n"
             f"Scope: {SCOPE}\nBinary hashes: SHA256SUMS.txt\n"
             + (f"Installed assessment SHA256: {sha256(release / 'installed-assessment.json')}\n"
-               if VERSION == "0.9.3" else "")
+               if VERSION in {"0.9.3", "0.9.4"} else "")
             + f"Patch validation SHA256: {sha256(release / PATCH)}\n"
             f"Binary hash list SHA256: {sha256(release / 'SHA256SUMS.txt')}\n")
 
@@ -281,7 +281,7 @@ def stage(incoming, release, source, run, repository):
         for name in EVIDENCE:
             shutil.copyfile(folder / (name + ".json"), release / f"{name}-{arch}.json")
         managed = folder / "managed-runtime-validation.json"
-        if VERSION == "0.9.3" or managed.is_file():
+        if VERSION in {"0.9.3", "0.9.4"} or managed.is_file():
             shutil.copyfile(managed, release / f"managed-runtime-validation-{arch}.json")
         desktop = folder / "installed-demo/desktop-integration.json"
         shutil.copyfile(desktop, release / f"desktop-learning-win-{arch}.json")

@@ -328,7 +328,44 @@ def cites_row(task):
     return False
 
 
-def verify_row(task, cells, policy, inventory):
+class KeyedRowEvidence:
+    """Index unchanged snapshot evidence once per independent validation pass.
+
+    Never reused across audits, edits, calculation or verification requests.
+    Nothing in the candidate plan is cached as evidence.
+    """
+    def __init__(self, cells, inventory):
+        self.cells, self.inventory = cells, inventory
+        self.settings = {}
+        self.foreign_conditions = {}
+        self.headings = defaultdict(dict)
+        for (owner, addr), cell in cells.items():
+            if _literal(cell) and re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]*", addr):
+                row, col = coordinate_to_tuple(addr)
+                self.headings[owner, row][col] = cell["value"].strip()
+        self.schemas = [(table["id"], Counter(field_key(n) for n in table["columns"]))
+                        for table in (inventory or {}).get("tables", [])
+                        if table.get("metadata", {}).get("record_type", "table") == "table"]
+        self.populations = {}
+
+    def external(self, sheet, fields):
+        key = sheet, frozenset(fields)
+        if key not in self.settings:
+            self.settings[key] = _external_settings(self.cells, sheet, fields)
+        if key not in self.foreign_conditions:
+            self.foreign_conditions[key] = any(owner != sheet and _literal(cell) and external_condition(cell["value"], fields)
+                                                for (owner, _), cell in self.cells.items())
+        return self.settings[key], self.foreign_conditions[key]
+
+    def matching(self, fields):
+        key = frozenset(field_key(field) for field in fields)
+        if key not in self.populations:
+            self.populations[key] = [(identifier, schema) for identifier, schema in self.schemas
+                                     if key <= schema.keys()]
+        return self.populations[key]
+
+
+def verify_row(task, cells, policy, inventory, *, evidence=None):
     """Derive the required query from the actual row and its header cells.
 
     The planner's filter, bindings and cached key are not trusted. Checks also
@@ -368,21 +405,27 @@ def verify_row(task, cells, policy, inventory):
     leaf = task["operation"].get("relation", {})
     if not isinstance(leaf, dict) or leaf.get("type") != "source" or not isinstance(leaf.get("fields"), dict):
         raise PlanError("A keyed row needs one unambiguous source table.")
+    if evidence is not None and (evidence.cells is not cells or evidence.inventory is not inventory):
+        raise PlanError("Row evidence must belong to this exact current validation snapshot.")
     verify_source_scope(leaf, inventory)
     fields = {field_key(name) for table in (inventory or {}).get("tables", [])
               if table["id"] == leaf.get("table_id") for name in table["columns"]}
     if inventory is None:
         fields = {field_key(name) for name in leaf["fields"].values()}
-    settings = _external_settings(cells, sheet, fields)
+    if evidence is None:
+        settings = _external_settings(cells, sheet, fields)
+        conflict = any(owner != sheet and _literal(cell) and external_condition(cell["value"], fields)
+                       for (owner, _), cell in cells.items())
+        for (owner, addr), cell in cells.items():
+            if owner == sheet and re.fullmatch(r"[A-Z]{1,3}" + str(top), addr) and _literal(cell):
+                columns[coordinate_to_tuple(addr)[1]] = cell["value"].strip()
+    else:
+        settings, conflict = evidence.external(sheet, fields)
+        columns = evidence.headings.get((sheet, top), {})
     if settings is None or other != [ref for pair in settings for ref in pair]:
         raise PlanError("The row must preserve all applicable field/value settings.")
-    for (owner, addr), cell in cells.items():
-        if owner != sheet:
-            if _literal(cell) and external_condition(cell["value"], fields):
-                raise PlanError("A condition on another worksheet could restrict this output.")
-            continue
-        if addr.endswith(str(top)) and re.fullmatch(r"[A-Z]{1,3}" + str(top), addr) and _literal(cell):
-            columns[coordinate_to_tuple(addr)[1]] = cell["value"].strip()
+    if conflict:
+        raise PlanError("A condition on another worksheet could restrict this output.")
     if target.get("value") != marker or not _slot(target, explicit=explicit):
         raise PlanError("The template does not authorize this row destination.")
     filters, required = [], {(top, col)}
@@ -414,13 +457,16 @@ def verify_row(task, cells, policy, inventory):
     if any(field_key(leaf["fields"].get(field, "")) != field_key(field) for field in fields):
         raise PlanError("The physical row heading does not match the cited template field.")
     if inventory is not None:
-        candidates = []
-        for table in inventory.get("tables", []):
-            if table.get("metadata", {}).get("record_type", "table") != "table":
-                continue
-            schema = Counter(field_key(n) for n in table["columns"])
-            if all(field_key(field) in schema for field in fields):
-                candidates.append((table["id"], schema))
+        if evidence is not None:
+            candidates = evidence.matching(fields)
+        else:
+            candidates = []
+            for table in inventory.get("tables", []):
+                if table.get("metadata", {}).get("record_type", "table") != "table":
+                    continue
+                schema = Counter(field_key(n) for n in table["columns"])
+                if all(field_key(field) in schema for field in fields):
+                    candidates.append((table["id"], schema))
         if (len(candidates) != 1 or candidates[0][0] != leaf.get("table_id")
                 or any(candidates[0][1][field_key(field)] != 1 for field in fields)):
             raise PlanError("The keyed output requires one complete current source population.")

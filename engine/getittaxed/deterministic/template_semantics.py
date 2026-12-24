@@ -1,6 +1,7 @@
 """Position-independent inventory of supported template meaning and outputs."""
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import defaultdict
 import copy
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ SCOPE_LABELS = {
     "duplicate source rows": "source_row_policy",
 }
 OUTPUT_MARKERS = {"?", "tbd", "[output]", "<output>", "output", "result", "to be calculated"}
-MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize)\b", re.I)
+MATERIAL = re.compile(r"\b(?:write|enter|report|record|display|show|put|list|select|lookup|calculate|compute|where|include|exclude|must|should|having|threshold|group by|sort by|deduplicate|closing stock basis|source header|detail records|apply|use approved|review|reassess|reconcile|identify|assess|investigate|verify|ensure|check|prepare|populate|provide|obtain|derive|normalize|find|retrieve|fetch|extract|get|pull)\b", re.I)
 _ADDRESS = (r"(?:cell\s+)?(?:(?:'(?P<quoted>(?:[^']|'')+)'|(?P<plain>[A-Za-z_][\w .-]*))!)?"
             r"(?P<cell>\$?[A-Za-z]{1,3}\$?[1-9][0-9]{0,6})")
 DESTINATION = re.compile(r"\s+(?:(?:starting|beginning)\s+)?(?:in|into|at)\s+" + _ADDRESS + r"\s*\.?$", re.I)
@@ -45,7 +46,7 @@ _PROHIBITED = re.compile(r"(?:do\s+not|don['’]t|never|avoid)\s+(?:output|popul
 _TO = re.compile(r"\s+to\s+" + _ADDRESS + r"\s*\.?$", re.I)
 _DELIVERY = re.compile(r"\s+and\s+(?:put|enter|write|place|display|show|record|report)\s+"
                        r"(?:the\s+)?(?:result|answer|value|total)\s*$", re.I)
-_SCALAR = re.compile(r"(?:(?:write|enter|report|record|display|show|put|calculate|compute)\s+(?:the\s+)?)?"
+_SCALAR = re.compile(r"(?:(?:write|enter|report|record|display|show|put|calculate|compute|find|obtain|retrieve|fetch|extract|get|pull)\s+(?:the\s+)?)?"
                      r"(?:" + AGG_PATTERN + r")\s+(?:of\s+)?"
                      r"(?:\[[^\[\]\r\n]+\]|rows|records|transactions|entries|items|instances|occurrences)"
                      r"(?:\s+where\s+.+)?\.?$", re.I)
@@ -405,26 +406,36 @@ def _adjacent_target(ref, sheet, original):
     return None
 
 
-def _table_columns(ref, sheet, original, intent, target=None):
-    rows = defaultdict(list)
+class _SheetRows:
+    """Immutable occupied-row view, shared by every caption on a worksheet."""
+    def __init__(self, sheet):
+        self.rows = defaultdict(list)
+        for cell in sheet.get("cells", []):
+            if cell.get("value") not in (None, "") and not cell.get("formula"):
+                row, col = coordinate_to_tuple(cell["address"])
+                self.rows[row].append((col, cell))
+        self.ordered = sorted(self.rows)
+        for values in self.rows.values():
+            values.sort(key=lambda item: item[0])
+
+    def after(self, row):
+        for index in range(bisect_right(self.ordered, row), len(self.ordered)):
+            number = self.ordered[index]
+            yield number, self.rows[number]
+
+
+def _table_columns(ref, sheet, original, intent, target=None, *, row_index=None):
+    rows = row_index if row_index is not None else _SheetRows(sheet)
     requested = intent.get("requested_fields", [])
     requested_keys = {field_key(value) for value in requested}
     anchor = coordinate_to_tuple(ref["cell"])[0] if "cell" in ref else 0
     target_row, target_col = coordinate_to_tuple(target) if target else (None, None)
-    for cell in sheet.get("cells", []):
-        if not isinstance(cell.get("value"), str) or cell.get("formula") or not cell["value"].strip():
-            continue
-        row, col = coordinate_to_tuple(cell["address"])
-        if (target_row is None and row <= anchor) or (target_row is not None and row != target_row - 1):
-            continue
-        if target_col is not None and col < target_col:
-            continue
-        if (len(cell["value"]) > 180 or
-                MATERIAL.search(cell["value"]) and field_key(cell["value"]) not in requested_keys):
-            continue
-        rows[row].append((col, cell))
-    for row in sorted(rows):
-        found = sorted(rows[row], key=lambda item: item[0])
+    candidates = rows.after(anchor) if target_row is None else [(target_row - 1, rows.rows.get(target_row - 1, []))]
+    for row, values in candidates:
+        found = [(col, cell) for col, cell in values
+                 if isinstance(cell.get("value"), str) and cell["value"].strip()
+                 and (target_col is None or col >= target_col) and len(cell["value"]) <= 180
+                 and (not MATERIAL.search(cell["value"]) or field_key(cell["value"]) in requested_keys)]
         minimum = 1 if target and len(requested) == 1 else 2
         if len(found) < minimum or len({normalized(cell["value"]) for _, cell in found}) != len(found):
             continue
@@ -461,19 +472,13 @@ def _table_columns(ref, sheet, original, intent, target=None):
 MODIFIER = re.compile(r"^(?:where|having|with|filter|include|exclude|group by|summarize source|sort by|order by|top|bottom|source\s*:|from\s*:|(?:company|branch|date) field|date basis|date format|as of|as at|source header|header row|detail records|calculate .+?=|compute .+?=|define .+?=|alias|field alias|map field|round|deduplicate|remove duplicates|(?:inner|left|right|full|semi|anti) join|join|normalize case|ignore case|unit of|.+? is (?:a )?fraction|.+? is percentage points)(?=\s|$)", re.I)
 
 
-def _following_modifiers(ref, sheet, original):
+def _following_modifiers(ref, sheet, original, *, row_index=None):
     if "cell" not in ref:
         return []
     row, col = coordinate_to_tuple(ref["cell"])
-    rows = defaultdict(list)
-    for cell in sheet.get("cells", []):
-        if cell.get("value") not in (None, "") and not cell.get("formula"):
-            r, c = coordinate_to_tuple(cell["address"])
-            if r > row:
-                rows[r].append((c, cell))
+    rows = row_index if row_index is not None else _SheetRows(sheet)
     modifiers = []
-    for r in sorted(rows):
-        values = rows[r]
+    for r, values in rows.after(row):
         if len(values) != 1:
             break
         c, cell = values[0]
@@ -840,13 +845,24 @@ def _scope_row(items):
     return normalized(label) in SCOPE_LABELS and ordered[1][0] == ordered[0][0] + 1
 
 
-def discover(template, *, inventory=None):
+def discover(template, *, inventory=None, progress=None):
+    def stage(message, completed=None, total=None):
+        if progress is not None:
+            progress(message, completed, total)
+    stage("Reading current template cells and instructions.")
     original = {(sheet["name"], cell["address"]): cell for sheet in template["sheets"] for cell in sheet.get("cells", [])}
     sheets = {sheet["name"]: sheet for sheet in template["sheets"]}
     entries = list(records(template))
+    row_indexes = {}
+    for index, (name, sheet) in enumerate(sheets.items(), 1):
+        row_indexes[name] = _SheetRows(sheet)
+        stage("Indexing occupied worksheet rows.", index, len(sheets))
+    stage("Discovering current keyed-row requirements.")
     from .keyed_rows import discover_rows
     keyed, suspect = discover_rows(sheets, entries, original, inventory)
+    stage("Discovering current output-heading layouts.")
     inferred = list(_heading_tables(sheets, entries, inventory, original))
+    stage("Resolving current audit scope and settings.")
     scope, consumed, issues = _scope(template, original, entries,
                                      ((ref["sheet"], ref["cell"]) for req, _, _ in inferred for ref in req["refs"]),
                                      [cover for _, _, covers in inferred for cover in covers])
@@ -857,6 +873,7 @@ def discover(template, *, inventory=None):
     from ..sales_return_reports import discover as sales_return_reports
     from ..comparison_reports import discover as comparison_reports
     from ..scheme_reports import discover as scheme_reports
+    stage("Discovering specialized report requirements.")
     for requirement, intent, review in (*invoice_reports(entries), *scheme_reports(entries),
                                         *sales_return_reports(entries), *comparison_reports(entries)):
         requirements.append(requirement)
@@ -880,7 +897,9 @@ def discover(template, *, inventory=None):
             continue
         layouts[requirement["sheet"], requirement["target"]] = (requirement, intent)
         used_labels.update(keys)
-    for ref, cell in entries:
+    for index, (ref, cell) in enumerate(entries, 1):
+        if index == 1 or index % 128 == 0 or index == len(entries):
+            stage("Interpreting current template wording.", index, len(entries))
         key = (ref["sheet"], ref.get("cell") or ref.get("instruction_id"))
         if key in consumed or key in used_labels or cell.get("formula"):
             continue
@@ -913,7 +932,7 @@ def discover(template, *, inventory=None):
             continue
         consumed.add(key)
         error, intent = None, None
-        associated = _following_modifiers(ref, sheets[ref["sheet"]], original)
+        associated = _following_modifiers(ref, sheets[ref["sheet"]], original, row_index=row_indexes[ref["sheet"]])
         if associated:
             text = "; ".join([text, *(item["text"] for item in associated)])
             for item in associated:
@@ -923,7 +942,7 @@ def discover(template, *, inventory=None):
         except RuleError as exc:
             error = exc
         if target is None and (intent or {}).get("kind") == "table":
-            target, columns = _table_columns(ref, sheets[ref["sheet"]], original, intent)
+            target, columns = _table_columns(ref, sheets[ref["sheet"]], original, intent, row_index=row_indexes[ref["sheet"]])
             # A separate instructions sheet may name every output field
             # without giving coordinates. A unique complete layout binds the
             # original caption, including all of its predicates, before any
@@ -942,7 +961,7 @@ def discover(template, *, inventory=None):
                         layouts[place][1]["error"] = {"category": "ambiguous",
                             "reason": "A table instruction matches multiple output sheets without naming its destination."}
         elif target and (intent or {}).get("kind") == "table":
-            target, columns = _table_columns({**ref, "sheet": target_sheet}, sheets[target_sheet], original, intent, target)
+            target, columns = _table_columns({**ref, "sheet": target_sheet}, sheets[target_sheet], original, intent, target, row_index=row_indexes[target_sheet])
         else:
             columns = []
             if target is None:
@@ -984,7 +1003,7 @@ def discover(template, *, inventory=None):
         req = {"sheet": target_sheet, "target": target, "metric": metric, "description": text, "refs": [ref, *associated]}
         if metric == "table":
             if not columns:
-                _, columns = _table_columns(ref, sheets[target_sheet], original, intent, target)
+                _, columns = _table_columns(ref, sheets[target_sheet], original, intent, target, row_index=row_indexes[target_sheet])
             if columns:
                 req["output_columns"] = columns
                 used_labels.update((item["sheet"], item["cell"]) for col in columns for item in col["refs"])
@@ -1036,8 +1055,10 @@ def discover(template, *, inventory=None):
                        "reason": "A qualified listing above matching headings has no confirmed source, "
                                  "selection rule or output mapping."})
         consumed.add((ref["sheet"], ref["cell"]))
+    stage("Validating complete template requirement coverage.")
     try:
         manifest = make_manifest(template, requirements, issues=issues)
     except PlanError:
         raise
+    stage("Current template discovery complete.", len(entries), len(entries))
     return Discovery(manifest, scope, manifest["issues"], intents, consumed | used_labels)

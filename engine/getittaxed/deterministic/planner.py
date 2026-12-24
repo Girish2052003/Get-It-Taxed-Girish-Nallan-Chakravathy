@@ -142,7 +142,12 @@ class DeterministicPlanner:
 
     def inventory_requirements(self, template, *, allow_partial=False, for_execution=False, inventory=None):
         self._active()
-        discovery = discover(template, inventory=inventory)
+        def progress(message, completed, total):
+            self._active()
+            self.emit({"phase": "deterministic_discovery", "message": message,
+                       **({"completed": completed, "total": total} if total is not None else {})})
+            self._active()
+        discovery = discover(template, inventory=inventory, progress=progress)
         self._discovery = discovery
         self._discovery_source = (inventory or {}).get("sha256")
         self.reviewed_scope = copy.deepcopy(discovery.scope)
@@ -161,8 +166,21 @@ class DeterministicPlanner:
         from ..intelligence.integration import retained_audit_intelligence
         self._guidance = retained_guidance(self.memory_store, self.run_dir, template, inventory, scope, phase="deterministic_planning")
         service = self.memory_store._learning_service() if self.memory_store is not None else None
+        # Keep the optional local intelligence complement within an audit-wide
+        # foreground allowance. The current source, math and verification gates
+        # never depend on an advisory ranking being available.
+        remaining = max(0.0, self.settings.get("run_timeout_seconds", 7200) - (time.monotonic() - self.started))
+        deadline = time.monotonic() + min(60.0, remaining * 0.1)
+        last_event = [0.0]
+        def progress(message):
+            self._active()
+            now = time.monotonic()
+            if now - last_event[0] >= 0.5:
+                self.emit({"phase": "deterministic_intelligence", "message": message})
+                last_event[0] = now
         self._advice = retained_audit_intelligence(service, self.run_dir, template, inventory, scope,
-                                                 self.settings, phase="deterministic_planning")
+                                                 self.settings, phase="deterministic_planning",
+                                                 foreground_deadline=deadline, progress=progress)
         self.emit({"phase": "deterministic_intelligence", "message": "Pinned shared intelligence candidates and approved methods for current-source validation.",
                    "memory_available": bool(self._guidance), "intelligence_available": bool(self._advice)})
 
@@ -232,7 +250,10 @@ class DeterministicPlanner:
         scope = copy.deepcopy(scope or {})
         self.active_manifest_sha256 = manifest["sha256"]
         self.reviewed_scope = copy.deepcopy(scope)
+        self.emit({"phase": "deterministic_intelligence", "message": "Preparing current local learning and evidence candidates."})
+        self._active()
         self._intelligence(template, inventory, scope)
+        self._active()
         plan = {"version": 1, "template_sha256": template["sha256"], "scope": scope,
                 "tasks": [], "cells": [], "issues": copy.deepcopy(issues), "requirement_manifest": copy.deepcopy(manifest),
                 "deterministic": {"compiler_contract": COMPILER_CONTRACT, "model_calls": 0, "agent_invocations": 0,
@@ -244,6 +265,7 @@ class DeterministicPlanner:
         if self.revision:
             self.revision.prepare(self, template, inventory, scope, grouped, original, issues)
         uncertain_scope = any(issue.get("category") == "scope_ambiguous" for issue in issues)
+        last_progress = 0.0
         for index, (key, requirements) in enumerate(grouped.items(), 1):
             self._active()
             if original.get(key, {}).get("formula"):
@@ -258,8 +280,11 @@ class DeterministicPlanner:
             else:
                 task = self._checkpoint_task(req, template, inventory, scope)
             plan["tasks"].append(task)
-            self.emit({"phase": "deterministic_compile", "message": "Compiled a current requirement or retained its explicit unresolved reason.",
-                       "completed": index, "total": len(grouped), "task_id": task["id"], "status": task["kind"]})
+            now = time.monotonic()
+            if index == 1 or index == len(grouped) or now - last_progress >= 0.5:
+                self.emit({"phase": "deterministic_compile", "message": "Compiled a current requirement or retained its explicit unresolved reason.",
+                           "completed": index, "total": len(grouped), "task_id": task["id"], "status": task["kind"]})
+                last_progress = now
         owners = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
         prepared = _prepared_table_cells(template, original, grouped, owners, issues)
         owners.update(prepared)
@@ -284,13 +309,17 @@ class DeterministicPlanner:
                 if (key in unknown and not cell.get("formula") and cell.get("data_type") in {"s", "inlineStr", "str"}
                         and isinstance(cell.get("value"), str) and any(ch.isalpha() for ch in cell["value"])):
                     plan["cells"][-1]["classification_unknown"] = True
+        self._active()
+        self.emit({"phase": "deterministic_compile", "message": "Binding current Excel formula dependencies."})
         attach_formula_dependencies(plan, template, revision=self.revision)
+        self._active()
         if self.revision:
             self.revision.retain(plan["tasks"])
+        task_by_cell = {(task["sheet"], task["target"]): task for task in plan["tasks"]}
         for req in manifest["requirements"]:
             if not original.get((req["sheet"], req["target"]), {}).get("formula"):
                 continue
-            task = next(item for item in plan["tasks"] if (item["sheet"], item["target"]) == (req["sheet"], req["target"]))
+            task = task_by_cell[req["sheet"], req["target"]]
             task["requirement_refs"].extend(ref for ref in req["refs"] if ref not in task["requirement_refs"])
             if req["metric"] not in {"expression", "output"} or req.get("predicates"):
                 task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": "contradictory",
@@ -298,20 +327,29 @@ class DeterministicPlanner:
         self.repair_dependencies(plan, template, inventory)
         policy = build_cell_input_policy(plan, template)
         grounded = grounding_cells(template)
-        for task in plan["tasks"]:
+        from .keyed_rows import KeyedRowEvidence, cites_row
+        keyed_evidence = KeyedRowEvidence(grounded, inventory) if any(cites_row(task) for task in plan["tasks"]) else None
+        for index, task in enumerate(plan["tasks"], 1):
+            self._active()
+            if index == 1 or index % 128 == 0 or index == len(plan["tasks"]):
+                self.emit({"phase": "deterministic_validation", "message": "Validating task grounding against the current evidence.",
+                           "completed": index, "total": len(plan["tasks"])})
             if task["kind"] == "unresolved":
                 continue
             try:
                 validate_task_grounding(task, {"template_snapshot": template, "inventory": inventory, "scope": scope},
-                                        template_cells=grounded, cell_policy=policy)
+                                        template_cells=grounded, cell_policy=policy, keyed_evidence=keyed_evidence)
             except ValueError as exc:
                 task.update(kind="unresolved", depends_on=[], operation={"type": "unresolved", "category": getattr(exc, "category", "ungrounded_requirement"), "reason": str(exc)})
         owner_by_id = {task["id"]: task for task in plan["tasks"]}
         for cell in plan["cells"]:
             if cell.get("task_id") and owner_by_id[cell["task_id"]]["kind"] == "unresolved":
                 cell["kind"] = "unresolved"
+        self._active()
+        self.emit({"phase": "deterministic_validation", "message": "Checking complete requirement coverage and plan structure."})
         validate_requirement_mapping(plan, manifest, template)
         structural_plan_check(plan, template, inventory)
+        self._active()
         plan["deterministic"].update(compiled=sum(task["kind"] != "unresolved" for task in plan["tasks"]),
                                      unresolved=sum(task["kind"] == "unresolved" for task in plan["tasks"]))
         atomic_json(self.run_dir / "deterministic-compilation.json", {

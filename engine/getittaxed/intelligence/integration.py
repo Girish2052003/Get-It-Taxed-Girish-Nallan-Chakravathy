@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from datetime import datetime
 import json
 import math
+import time
 from pathlib import Path
 import re
 import sqlite3
@@ -450,7 +451,8 @@ def _compact_decision(capability, result, input_items=(), *, context=None):
     return value
 
 
-def retained_audit_intelligence(service, run_dir, template, inventory, scope, settings, *, phase="planning", tasks=None):
+def retained_audit_intelligence(service, run_dir, template, inventory, scope, settings, *, phase="planning", tasks=None,
+                                foreground_deadline=None, progress=None):
     """Run actual current-evidence algorithms and pin bounded advice for resume.
 
     The retained envelope includes all action receipts; the smaller prompt view
@@ -478,6 +480,8 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
             return None
         if record.get("execution_mode_contract") and scope.get("branch"):
             branch_options["branch"] = scope["branch"]
+    if progress is not None:
+        progress("Pinning current local intelligence configuration.")
     snapshot = _optional(service.pin, directory.name, company=scope.get("company") or "", **branch_options)
     config = snapshot.get("config")
     if (snapshot.get("status") == "fallback" or not isinstance(config, dict)
@@ -489,18 +493,31 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     per_table = _bounded_int(config, "sample_rows_per_table", 32, maximum=10000)
     text_limit = _bounded_int(config, "max_text_chars", 2048, maximum=100000)
     numeric_groups = _bounded_int(config, "max_numeric_groups", 8, maximum=128)
+    if progress is not None:
+        progress("Sampling current evidence for advisory learning; all financial records remain in scope.")
     evidence = _current_evidence(inventory, maximum, per_table, text_limit, numeric_groups,
         store=getattr(service, "store", None), scope=snapshot.get("scope", {}).get("key"), config=config)
     query = _query(template, text_limit)
     actions = []
+    deferred = defaultdict(int)
     company = scope.get("company") or ""
     base_evidence = [str(x) for x in (template.get("sha256"), inventory.get("sha256")) if x]
     def ask(capability, payload, context=None):
+        if progress is not None:
+            progress("Checking local advisory capability: " + capability.replace("_", " ") + ".")
+        # Advisory algorithms are not a precondition for compiling the complete
+        # financial population. Respect both the aggregate foreground budget and
+        # each admitted algorithm's own runtime cap. No fabricated ranking.
+        if foreground_deadline is not None and time.monotonic() >= foreground_deadline:
+            deferred[capability] += 1
+            return {"status": "deferred", "ranking": []}
         request_id = fingerprint([directory.name, snapshot.get("scope"), identity, capability, context, payload])
         response = _optional(service.request, capability, payload, company=company, run_id=directory.name,
             evidence_ids=base_evidence, request_id=request_id, snapshot=snapshot)
         action = _compact_decision(capability, response, payload.get("items", []), context=context)
         actions.append(action)
+        if progress is not None:
+            progress("Local advisory capability completed: " + capability.replace("_", " ") + ".")
         return response
     docs, tables, rows = evidence["documents"], evidence["tables"], evidence["rows"]
     if docs:
@@ -591,7 +608,12 @@ def retained_audit_intelligence(service, run_dir, template, inventory, scope, se
     advice = {"schema": 1, "enabled": True, "policy": POLICY, "actions": actions, "sampling": evidence["sampling"],
               "task_ordering": ordering, "snapshot": snapshot, "source_sha256": inventory.get("sha256"),
               "template_sha256": template.get("sha256"), "phase": phase}
+    if foreground_deadline is not None:
+        advice["foreground_budget"] = {"deferred_actions": sum(deferred.values()), "by_capability": dict(deferred),
+                                       "financial_population_changed": False}
     if settings.get("execution_mode_contract") == 1:
+        if progress is not None:
+            progress("Recording current ALIA context and authorized background preparation.")
         try:
             cognitive = service.cognitive
             captured = cognitive.capture(company=company, branch=scope.get("branch") or "",

@@ -7,7 +7,7 @@ name: Build and verify Windows
       - '!publisher/**'
       - '!updates/**'
       - '!docs/screenshots/**'
-      - 'updates/reports/0.9.3-build.md'
+      - 'updates/reports/0.9.4-build.md'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -42,15 +42,15 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         python -m pip install -r engine/requirements.txt
-        gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.9.2" > "$RUNNER_TEMP/predecessor.json"
+        gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.9.3" > "$RUNNER_TEMP/predecessor.json"
         python -B scripts/verify_windows_predecessor.py --repository "$GITHUB_REPOSITORY" \
-          --release "$RUNNER_TEMP/predecessor.json" --version 0.9.2
+          --release "$RUNNER_TEMP/predecessor.json" --version 0.9.3
     - name: Prepare disposable successor packages for rollback tests
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         version=$(PYTHONPATH=engine python -c 'from getittaxed import __version__; print(__version__)')
-        test "$version" = "0.9.3"
+        test "$version" = "0.9.4"
         next=$(PYTHONPATH=scripts python -c 'from release_trust import acceptance_version; import sys; print(acceptance_version(sys.argv[1]))' "$version")
         gh workflow run trust-migration-acceptance.yml -R "$GITHUB_REPOSITORY" \
           --ref main -f source_commit="$GITHUB_SHA" -f production_version="$version" -f acceptance_version="$next"
@@ -712,17 +712,8 @@ jobs:
           release-files/workbook-coverage-smt.json
         if-no-files-found: error
         retention-days: 30
-    - name: Retire only the unchanged 0.9.3 audit and delivery heads after full main validation
-      run: |
-        python -B - <<'PY'
-        import os
-        from pathlib import Path
-        from scripts.delete_merged_branches import retire_093_candidates, write_receipt
-        receipt = retire_093_candidates(Path.cwd(), "origin", os.environ["GITHUB_SHA"])
-        write_receipt(Path(os.environ["RUNNER_TEMP"]) / "candidate-retirement.json", receipt)
-        if not receipt["passed"] or not receipt["only_main_verified"]:
-            raise SystemExit("Release branch changed. Review the exact remote heads before retrying.")
-        PY
+    - name: Confirm the tested main is the only release branch
+      run: python scripts/delete_merged_branches.py --tested-main "$GITHUB_SHA" --require-only-main --receipt "$RUNNER_TEMP/candidate-retirement.json"
     - name: Stage the tested version as a source-bound draft
       env:
         GH_TOKEN: ${{ github.token }}
@@ -734,10 +725,10 @@ jobs:
           echo "Only the Windows patch workflow can stage this release with four installer checks."
           exit 0
         fi
-        test "$version" = "0.9.3"
-        gh api "repos/$GH_REPO/releases/tags/v0.9.2" > "$RUNNER_TEMP/predecessor.json"
+        test "$version" = "0.9.4"
+        gh api "repos/$GH_REPO/releases/tags/v0.9.3" > "$RUNNER_TEMP/predecessor.json"
         python -B scripts/verify_windows_predecessor.py --repository "$GH_REPO" \
-          --release "$RUNNER_TEMP/predecessor.json" --version 0.9.2
+          --release "$RUNNER_TEMP/predecessor.json" --version 0.9.3
         tag="v$version"
         if gh release view "$tag" --json isDraft,targetCommitish > existing-release.json 2>/dev/null; then
           if python -c 'import json,sys; sys.exit(0 if json.load(open("existing-release.json"))["isDraft"] else 1)'; then

@@ -232,6 +232,8 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
     tasks = {task["id"]: task for task in plan["tasks"]}
     evidence = evidence_index(template)
     grounding = grounding_cells(template)
+    from .deterministic.keyed_rows import KeyedRowEvidence, cites_row
+    keyed_evidence = KeyedRowEvidence(grounding, inventory) if any(cites_row(task) for task in plan["tasks"]) else None
     for task in plan["tasks"]:
         if task["sheet"] not in sheets:
             raise PlanError("Task target worksheet does not exist.")
@@ -249,7 +251,7 @@ def structural_plan_check(plan, template, inventory, *, require_coverage=True, c
                 raise PlanError("Every computed variable must have a declared dependency.")
         try:
             validate_task_grounding(task, {"template_snapshot": template, "inventory": inventory, "scope": plan.get("scope", {})},
-                                    template_cells=grounding, cell_policy=cell_policy)
+                                    template_cells=grounding, cell_policy=cell_policy, keyed_evidence=keyed_evidence)
         except ValueError as exc:
             raise PlanError(str(exc)) from exc
     covered = {(cell["sheet"], cell["cell"]): cell for cell in plan["cells"]}

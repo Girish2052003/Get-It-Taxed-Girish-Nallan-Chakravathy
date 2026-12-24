@@ -581,7 +581,7 @@ def _citation_numbers(text):
     return values + prose("".join(masked))
 
 
-def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None):
+def validate_task_grounding(task, context=None, *, template_cells=None, cell_policy=None, keyed_evidence=None):
     """Reject generated amounts/thresholds lacking actual template provenance.
 
     A requirement citation is checked against the snapshot before its literal values
@@ -605,7 +605,7 @@ def validate_task_grounding(task, context=None, *, template_cells=None, cell_pol
     from .deterministic.keyed_rows import cites_row, verify_row
     try:
         if cites_row(task):
-            verify_row(task, current_cells(), policy, (context or {}).get("inventory"))
+            verify_row(task, current_cells(), policy, (context or {}).get("inventory"), evidence=keyed_evidence)
         if cites_equations(task):
             verify_equations(task, current_cells(), policy, (context or {}).get("inventory"))
         from .deterministic.filtered_grids import check_grid_context, verify_filtered_grid
