@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+from functools import partial
 from pathlib import Path
 import subprocess
 import sys
@@ -90,7 +91,11 @@ class OfflineReleaseSigning(unittest.TestCase):
         self.git("restore", ".")
         root = patch.object(offline, "ROOT", self.repo)
         version = patch.object(offline, "__version__", "0.9.3")
-        for p in (root, version):
+        # The fixture upgrades a synthetic 0.9.2 client. Keep the real
+        # version comparison while isolating it from the live release history.
+        history = patch.object(offline, "require_newer_release",
+                               partial(offline.require_newer_release, previous_versions=("0.9.2",)))
+        for p in (root, version, history):
             p.start()
             self.addCleanup(p.stop)
 

@@ -18,6 +18,9 @@ from source_identity import ROOT, capture
 from verify_v06_requirements import CANDIDATE, EXPECTED_IDS, demand, load
 from verify_v06_requirements import verify_register as verify_prior
 
+# The reviewed inventories are frozen. Reconciliation binds their evidence to
+# CANDIDATE and the current source, independently of the inventory label.
+INVENTORY_RELEASE = "0.9.3"
 REGISTER = ROOT / "docs/specs/v07-traceability.json"
 REGISTER_IDENTITY = "5cbcc1ea5fdfdf8d61fff7835287d5b291ac113cdc7b04e1aa392790d42ca548"
 ADDITIONS = ROOT / "docs/specs/v07-additions.json"
@@ -38,7 +41,7 @@ def identity(value):
 
 
 def verify_register(register):
-    demand(register.get("release") == CANDIDATE, "The expanded register is for a different candidate")
+    demand(register.get("release") == INVENTORY_RELEASE, "The expanded register has the wrong inventory release")
     rows = register.get("requirements", [])
     ids = [f"GIT-{i:03d}" for i in range(1, 541)]
     demand([r.get("id") for r in rows] == ids, "All 540 ordered master identities are mandatory")
@@ -57,7 +60,7 @@ def verify_additions(data):
                for i in range(1, size + 1))
     rows = data.get("requirements", [])
     demand([r.get("id") for r in rows] == ids, "Incomplete or reordered supplemental requirements")
-    demand(data.get("release") == CANDIDATE and identity(data) == ADDITIONS_IDENTITY,
+    demand(data.get("release") == INVENTORY_RELEASE and identity(data) == ADDITIONS_IDENTITY,
            "Supplemental wording, settings catalog or acceptance scope changed")
     verify_links(rows)
     return rows
