@@ -23,7 +23,8 @@ from engine.tests.update_fixtures import pe_header, elf_header, macho_header
 from getittaxed.architecture import architecture_info, pe_architecture
 from getittaxed.config import DEFAULTS, SettingsStore
 from getittaxed.local_models import (DEFAULT_STARTUP_TIMEOUT_SECONDS, LocalModelError, LocalModelManager,
-                                    _official_windows_asset, _validate_windows_runtime)
+                                    _official_windows_asset, _validate_windows_runtime,
+                                    _prepare_windows_runtime, _REVIEWED_WINDOWS_RUNTIME_EXTRAS)
 
 
 class LocalModelTests(unittest.TestCase):
@@ -246,6 +247,29 @@ class LocalModelTests(unittest.TestCase):
             with self.subTest(host=host):
                 with self.assertRaises(LocalModelError):
                     _official_windows_asset({"assets": [arm]}, host)
+
+    def test_reviewed_04025_runtime_extra_is_bound_to_exact_archive_and_file(self):
+        digest = "52b7b14809a96b14f982600a73dac4d23b9d53bdda49ead6018ea0fdb8570d3a"
+        reviewed = _REVIEWED_WINDOWS_RUNTIME_EXTRAS[digest]
+        self.assertEqual(reviewed, {
+            "architecture": "arm64",
+            "source": "https://github.com/ollama/ollama/releases/download/v0.40.25/ollama-windows-arm64.zip",
+            "path": "lib/ollama/cuda_v13/vcruntime140_1.dll",
+            "sha256": "ab2c1fe3c8666c0a9aabd68a9f924164ad93fc3f0d9067e90d193c893bfd8dce",
+            "foreign_architecture": "x64",
+        })
+        host = {"system": "Windows", "native_arch": "arm64"}
+        target = self.root / reviewed["path"]
+        target.parent.mkdir(parents=True)
+        target.write_bytes(pe_header("x64"))
+        records = [{"path": reviewed["path"], "sha256": hashlib.sha256(target.read_bytes()).hexdigest()}]
+        self.assertEqual(_prepare_windows_runtime(self.root, records, "0" * 64, host),
+                         {"removed_unused_foreign_files": []})
+        with self.assertRaisesRegex(LocalModelError, "exact file receipt"):
+            _prepare_windows_runtime(self.root, records, digest, host)
+        with self.assertRaisesRegex(LocalModelError, "has changed"):
+            _prepare_windows_runtime(self.root, [{**records[0], "sha256": reviewed["sha256"]}], digest, host)
+        self.assertTrue(target.is_file())
 
     def test_windows_runtime_headers_are_checked_before_replacing_an_installation(self):
         host = {"system": "Windows", "native_arch": "arm64", "process_arch": "x64", "source": "fixture: native ARM64 API observation"}
