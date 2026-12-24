@@ -39,7 +39,9 @@ const make=()=>{
   }
   return {db,env,session,send,rpc,link,call,take}
 }
-const version="0.9.3"
+const versionMatch=readFileSync(new URL("../engine/getittaxed/__init__.py",import.meta.url),"utf8").match(/^__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$/m)
+assert.ok(versionMatch,"Expected an exact engine release version")
+const version=versionMatch[1]
 test("cloud discovery and account boundaries",async()=>{
   const {send,rpc,link,call,session,db}=make()
   assert.deepEqual((await rpc("server/discover",{},"")).supportedVersions,["2026-07-28"])
